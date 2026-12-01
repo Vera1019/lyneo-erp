@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-01-fe316cf"/>
+<meta name="lyneo-build" content="BUILD:2026-12-01-be535e6"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -2877,7 +2877,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-01-fe316cf';
+const APP_BUILD = 'BUILD:2026-12-01-be535e6';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -3237,12 +3237,16 @@ new MutationObserver(()=>{
 }).observe(document.body, {childList:true, subtree:true});
 
 // ══════════════════════════════════════════════════════════════════════════════════════════════
-// CONGÉS (30/11/2026) : registre des congés des salariés, planning (mois / année), soldes au 31/12
+// CONGÉS (30/11/2026, en HEURES depuis le 01/12/2026) : registre des congés des salariés, planning (mois / année), soldes au 31/12
 // Tables conges + conges_droits (migration-conges.sql). Accès : parametres_app 'conges_acces' = {gestion:[e-mails], lecture:[e-mails]}
-// (tant que la liste n'est pas enregistrée : les administrateurs). Jours = jours ouvrés (lun–ven hors fériés luxembourgeois).
+// (tant que la liste n'est pas enregistrée : les administrateurs). Jours comptés = jours ouvrés (lun–ven hors fériés luxembourgeois),
+// chaque jour compte « heures par jour » (8 h par défaut). Droit : 26 j × 8 h = 208 h / an au prorata. Pas de report avant 2027 (société créée en 2026).
+// Reprise : solde d'heures relevé sur la fiche de salaire à une date (ex. 30/11/2026) ; le restant = ce solde − les congés après cette date.
 // ══════════════════════════════════════════════════════════════════════════════════════════════
 const CG_SQL = 'migration-conges.sql';
-const CG_DROIT_DEFAUT = 26;
+const CG_DROIT_DEFAUT = 26;           // jours ouvrés par an (minimum légal)
+const CG_HJ = 8;                      // heures par jour de congé (journée complète)
+const CG_ANNEE_DEBUT = 2026;          // première année : pas de report de l'année précédente
 const CG_TYPES = {
   conge:{lib:'Congé payé', court:'C', coul:'#2563EB', decompte:true},
   maladie:{lib:'Maladie', court:'M', coul:'#EA580C'},
@@ -3252,13 +3256,15 @@ const CG_TYPES = {
 };
 const CG_MOIS = ['Janvier','Février','Mars','Avril','Mai','Juin','Juillet','Août','Septembre','Octobre','Novembre','Décembre'];
 const CG_JS = ['D','L','M','M','J','V','S'];
-let _cg = {acces:null, onglet:'planning', vue:'mois', annee:null, mois:null, q:'', avecConge:false, type:'', emps:[], conges:[], droits:[], users:[], erreur:'', charge:false};
+let _cg = {acces:null, onglet:'planning', vue:'mois', annee:null, mois:null, q:'', avecConge:false, type:'', emps:[], conges:[], droits:[], users:[], erreur:'', charge:false, sqlMaj:false};
 
 // ── fonctions pures ──
 const cgIso = d => d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 const cgJ10 = v => String(v||'').slice(0,10);
 const cgDateFr = iso => iso ? iso.slice(8,10)+'/'+iso.slice(5,7)+'/'+iso.slice(0,4) : '';
-const cgNb = v => { const n = Math.round((Number(v)||0)*10)/10; return String(n).replace('.',','); };
+const cgArr = v => Math.round((Number(v)||0)*100)/100;
+const cgNb = v => String(cgArr(v)).replace('.',',');
+const cgNum = v => { const t = String(v==null?'':v).trim().replace(/\s/g,'').replace(',', '.'); if(t==='') return null; const n = Number(t); return isFinite(n) ? cgArr(n) : NaN; };
 function cgPaques(y){
   const a=y%19,b=Math.floor(y/100),c=y%100,d=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25),g=Math.floor((b-f+1)/3),h=(19*a+b-d-g+15)%30,
         i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-h-k)%7,m=Math.floor((a+11*h+22*l)/451),mo=Math.floor((h+l-7*m+114)/31),da=((h+l-7*m+114)%31)+1;
@@ -3273,32 +3279,40 @@ function cgFeriesLux(y){
   return o;
 }
 const cgFeriesPlage = (y1, y2) => { let o = {}; for(let y=y1; y<=y2; y++) Object.assign(o, cgFeriesLux(y)); return o; };
-// Jours comptés d'un congé : [{d, v (1 ou 0,5), am, pm}] — lundi→vendredi hors fériés
+// Heures par jour d'un congé (anciens congés encodés en jours : 8 h, demi-journée = 4 h)
+const cgHJ = c => (c && c.heures_jour != null && c.heures_jour !== '') ? Number(c.heures_jour) : CG_HJ;
+// Jours comptés d'un congé : [{d, h}] — lundi→vendredi hors fériés
 function cgJours(c, feries){
   const out = []; if(!c || !c.date_debut || !c.date_fin) return out;
   const a = cgJ10(c.date_debut), z = cgJ10(c.date_fin); if(z < a) return out;
+  const ancien = c.heures_jour == null || c.heures_jour === '', hj = cgHJ(c);
   const d = new Date(a+'T12:00:00'), fin = new Date(z+'T12:00:00'); let n = 0;
   while(d <= fin && n++ < 800){
     const iso = cgIso(d), wd = d.getDay();
     if(wd !== 0 && wd !== 6 && !(feries && feries[iso])){
-      const am = !(iso === a && c.debut_apres_midi), pm = !(iso === z && c.fin_matin);
-      const v = (am ? 0.5 : 0) + (pm ? 0.5 : 0);
-      if(v > 0) out.push({d:iso, v, am, pm});
+      let h = hj;
+      if(ancien) h = hj * (((iso === a && c.debut_apres_midi) ? 0 : 0.5) + ((iso === z && c.fin_matin) ? 0 : 0.5));
+      if(h > 0) out.push({d:iso, h});
     }
     d.setDate(d.getDate()+1);
   }
   return out;
 }
-const cgTotal = (c, feries) => cgJours(c, feries).reduce((t,j)=>t+j.v, 0);
-// Intervalle en demi-journées [début, fin[ (pour les chevauchements, comme la base)
-function cgDemis(c){
-  const j = iso => Math.round((new Date(cgJ10(iso)+'T12:00:00') - new Date('2000-01-01T12:00:00'))/86400000);
-  return [j(c.date_debut)*2 + (c.debut_apres_midi ? 1 : 0), j(c.date_fin)*2 + (c.fin_matin ? 1 : 2)];
+const cgTotal = (c, feries) => cgArr(cgJours(c, feries).reduce((t,j)=>t+j.h, 0));
+// Un jour ne peut pas dépasser une journée (8 h) en additionnant les congés du salarié : renvoie le congé en conflit ou null
+function cgDepassement(v, autres, feries){
+  const jv = cgJours(v, feries); if(!jv.length) return null;
+  const memes = (autres||[]).filter(c=>String(c.employe_id)===String(v.employe_id) && cgJ10(c.date_debut)<=cgJ10(v.date_fin) && cgJ10(c.date_fin)>=cgJ10(v.date_debut));
+  for(const j of jv){
+    let tot = j.h, conflit = null;
+    memes.forEach(c=>{ const x = cgJours(c, feries).find(k=>k.d===j.d); if(x){ tot += x.h; conflit = conflit || c; } });
+    if(cgArr(tot) > CG_HJ) return {c:conflit, d:j.d, tot:cgArr(tot)};
+  }
+  return null;
 }
-const cgChevauche = (a, b) => { const [s1,e1] = cgDemis(a), [s2,e2] = cgDemis(b); return s1 < e2 && s2 < e1; };
-// Droit au prorata : 26 j × mois de présence (≥ 15 jours dans le mois) / 12, arrondi à la demi-journée supérieure
+// Droit au prorata : 208 h × mois de présence (≥ 15 jours dans le mois) / 12, arrondi à la demi-heure supérieure
 function cgDroitProrata(emp, y, base){
-  base = base == null ? CG_DROIT_DEFAUT : base;
+  base = base == null ? CG_DROIT_DEFAUT*CG_HJ : base;
   const deb = emp && emp.date_embauche ? cgJ10(emp.date_embauche) : null, fin = emp && emp.date_sortie ? cgJ10(emp.date_sortie) : null;
   let mois = 0;
   for(let m=0; m<12; m++){
@@ -3309,23 +3323,37 @@ function cgDroitProrata(emp, y, base){
   }
   return {droit: Math.ceil(base*mois/12*2)/2, mois};
 }
-// Soldes de l'année y (aujourd'hui = 'AAAA-MM-JJ')
-function cgSoldes(emps, conges, droits, y, feries, aujourdhui){
-  return (emps||[]).map(e=>{
-    const d = (droits||[]).find(x=>String(x.employe_id)===String(e.id) && Number(x.annee)===Number(y)) || null;
-    const pr = cgDroitProrata(e, y);
-    const auto = !(d && d.droit_jours != null && d.droit_jours !== '');
-    const droit = auto ? pr.droit : Number(d.droit_jours);
-    const report = d ? (Number(d.report_jours)||0) : 0;
-    let pris = 0, prevus = 0; const autres = {};
-    (conges||[]).filter(c=>String(c.employe_id)===String(e.id)).forEach(c=>cgJours(c, feries).forEach(j=>{
-      if(j.d.slice(0,4) !== String(y)) return;
-      if(c.type === 'conge'){ if(j.d <= aujourdhui) pris += j.v; else prevus += j.v; }
-      else autres[c.type] = (autres[c.type]||0) + j.v;
-    }));
-    return {e, d, droit, auto, mois:pr.mois, report, pris, prevus, restant: Math.round((droit + report - pris - prevus)*10)/10, autres};
-  });
+// Solde d'un salarié pour l'année y (aujourd'hui = 'AAAA-MM-JJ'). Report de y-1 automatique (= restant de y-1) sauf saisie à la main.
+function cgSoldeEmp(e, conges, droits, y, feries, aujourdhui, prof){
+  prof = prof || 0;
+  const fer = Object.assign({}, cgFeriesPlage(Math.max(CG_ANNEE_DEBUT, y-1), y), feries||{});
+  const d = (droits||[]).find(x=>String(x.employe_id)===String(e.id) && Number(x.annee)===Number(y)) || null;
+  const pr = cgDroitProrata(e, y);
+  const auto = !(d && d.droit_heures != null && d.droit_heures !== '');
+  const droit = auto ? pr.droit : Number(d.droit_heures);
+  let report = 0, reportAuto = true;
+  if(y > CG_ANNEE_DEBUT){
+    if(d && d.report_heures != null && d.report_heures !== ''){ report = Number(d.report_heures); reportAuto = false; }
+    else if(prof < 30) report = cgSoldeEmp(e, conges, droits, y-1, feries, aujourdhui, prof+1).restant;
+  }
+  const reprise = d && d.date_reprise && d.solde_reprise_heures != null && d.solde_reprise_heures !== '' && cgJ10(d.date_reprise).slice(0,4) === String(y)
+    ? {date: cgJ10(d.date_reprise), solde: Number(d.solde_reprise_heures)} : null;
+  let pris = 0, prevus = 0, apres = 0; const autres = {};
+  (conges||[]).filter(c=>String(c.employe_id)===String(e.id)).forEach(c=>cgJours(c, fer).forEach(j=>{
+    if(j.d.slice(0,4) !== String(y)) return;
+    if(c.type === 'conge'){
+      if(reprise && j.d <= reprise.date) return;            // déjà compris dans le solde de la fiche de salaire
+      if(j.d <= aujourdhui) pris += j.h; else prevus += j.h;
+    }
+    else autres[c.type] = (autres[c.type]||0) + j.h;
+  }));
+  const total = cgArr(droit + report);
+  if(reprise) pris += total - reprise.solde;                 // ce qui a été pris avant la reprise (selon la fiche de salaire)
+  pris = cgArr(pris); prevus = cgArr(prevus);
+  Object.keys(autres).forEach(k=>{ autres[k] = cgArr(autres[k]); });
+  return {e, d, droit, auto, mois:pr.mois, report, reportAuto, total, reprise, pris, prevus, restant: cgArr(total - pris - prevus), autres};
 }
+const cgSoldes = (emps, conges, droits, y, feries, aujourdhui) => (emps||[]).map(e=>cgSoldeEmp(e, conges, droits, y, feries, aujourdhui));
 
 // ── accès ──
 async function cgAccesLire(){
@@ -3347,20 +3375,26 @@ async function cgMajMenu(){
 }
 
 // ── données ──
+const cgErrSql = m => /conges|relation|does not exist|schema cache|PGRST20|column/i.test(String(m||''));
 async function cgCharger(){
   const y = _cg.annee;
   let emps = [];
   try{ emps = await lirePagine('employes_rh', 'id,nom,prenom,actif,date_embauche,date_sortie'); }
   catch(e){ try{ emps = await lirePagine('employes_rh', 'id,nom,prenom,actif'); }catch(e2){ emps = []; } }
   _cg.emps = emps;
-  _cg.erreur = ''; _cg.sqlManque = false;
+  _cg.erreur = ''; _cg.sqlManque = false; _cg.sqlMaj = false;
   try{
-    _cg.conges = await lirePagine('conges', '*', q=>q.lte('date_debut', (y+1)+'-01-31').gte('date_fin', (y-1)+'-12-01'));
-    _cg.droits = await lirePagine('conges_droits', '*', q=>q.eq('annee', y));
+    // depuis la 1re année (report automatique d'une année sur l'autre) jusqu'à janvier de l'année suivante
+    _cg.conges = await lirePagine('conges', '*', q=>q.lte('date_debut', (y+1)+'-01-31').gte('date_fin', CG_ANNEE_DEBUT+'-01-01'));
+    _cg.droits = await lirePagine('conges_droits', '*', q=>q.lte('annee', y));
   }catch(e){
     const m = String((e && e.message) || e || '');
     _cg.conges = []; _cg.droits = [];
-    if(/conges|relation|does not exist|schema cache|PGRST20/i.test(m)) _cg.sqlManque = true; else _cg.erreur = m;
+    if(cgErrSql(m)) _cg.sqlManque = true; else _cg.erreur = m;
+  }
+  if(!_cg.sqlManque && !_cg.erreur){   // mise à jour « heures » du script exécutée ?
+    try{ const r = await sb.from('conges_droits').select('id,droit_heures,solde_reprise_heures,date_reprise,report_heures').limit(1); const r2 = await sb.from('conges').select('id,heures,heures_jour').limit(1);
+         if((r.error && cgErrSql(r.error.message)) || (r2.error && cgErrSql(r2.error.message))) _cg.sqlMaj = true; }catch(e){}
   }
   _cg.charge = true;
 }
@@ -3372,7 +3406,7 @@ function cgEmpsAffiches(){
   return _cg.emps.filter(e=>(e.actif !== false || avec.has(String(e.id))) && (!_cg.avecConge || avec.has(String(e.id))) && (!q || _afNorm(cgNomEmp(e)).includes(q)))
     .sort((x,y2)=>cgNomEmp(x).localeCompare(cgNomEmp(y2),'fr'));
 }
-// Index jour → congé pour chaque salarié
+// Index jour → congés pour chaque salarié
 function cgIndex(feries){
   const idx = new Map();
   _cg.conges.forEach(c=>{
@@ -3385,7 +3419,7 @@ function cgIndex(feries){
 // ── page ──
 async function renderConges(){
   const now = new Date();
-  if(_cg.annee == null){ _cg.annee = now.getFullYear(); _cg.mois = now.getMonth(); }
+  if(_cg.annee == null){ _cg.annee = Math.max(CG_ANNEE_DEBUT, now.getFullYear()); _cg.mois = now.getMonth(); }
   el('page-content').innerHTML = '<div class="page-header"><div class="page-header-left"><h1>Congés</h1><p>Chargement…</p></div></div>';
   const a = await cgAccesLire();
   if(!a.lecture){ el('page-content').innerHTML = '<div class="page-header"><div class="page-header-left"><h1>Congés</h1></div></div><div class="alert alert-warning"><i class="ti ti-lock"></i><span>Vous n\'avez pas accès aux congés.</span></div>'; return; }
@@ -3394,22 +3428,26 @@ async function renderConges(){
   cgDessiner();
 }
 function cgDessiner(){
+  if(!document.getElementById('cg-style')){ const st = document.createElement('style'); st.id = 'cg-style';
+    st.textContent = '#cg-table td.cg-hl{box-shadow:inset 0 0 0 999px rgba(15,23,42,.10)}#cg-table td.cg-j:hover{box-shadow:inset 0 0 0 999px rgba(15,23,42,.22)!important;outline:2px solid #0F172A;outline-offset:-2px}#cg-table .cg-hl-nom{background:#DBEAFE!important;color:#1E3A8A!important}';
+    document.head.appendChild(st); }
   const a = _cg.acces || {}, y = _cg.annee;
   const ong = (id, lib, ic) => `<div class="tab-btn" id="cg-ong-${id}" onclick="cgOnglet('${id}')" style="cursor:pointer;border-bottom:2px solid ${_cg.onglet===id?'var(--blue)':'transparent'};color:${_cg.onglet===id?'var(--blue)':'var(--gray-5)'};display:flex;align-items:center;gap:6px;margin-bottom:-1px"><i class="ti ${ic}"></i> ${lib}</div>`;
   const legende = Object.entries(CG_TYPES).map(([k,t])=>`<span style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px"><span style="width:14px;height:14px;border-radius:3px;background:${t.coul}"></span>${escHtml(t.lib)}</span>`).join('')
-    + '<span style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px"><span style="width:14px;height:14px;border-radius:3px;background:linear-gradient(90deg,#2563EB 50%,#E2E8F0 50%)"></span>Demi-journée</span>'
+    + '<span style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px"><span style="width:14px;height:14px;border-radius:3px;background:linear-gradient(90deg,#2563EB 50%,#E2E8F0 50%)"></span>Moins de '+CG_HJ+' h dans la journée</span>'
     + '<span style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px"><span style="width:14px;height:14px;border-radius:3px;background:#E5E7EB"></span>Week-end / jour férié</span>';
-  // absents aujourd'hui
   const auj = cgIso(new Date()), fer = cgFeriesPlage(y-1, y+1);
-  const absents = _cg.conges.filter(c=>cgJ10(c.date_debut)<=auj && cgJ10(c.date_fin)>=auj && cgJours(c, fer).some(j=>j.d===auj))
-    .map(c=>{ const e = _cg.emps.find(x=>String(x.id)===String(c.employe_id)); return cgNomEmp(e)+' ('+(CG_TYPES[c.type]||{}).lib+')'; });
+  const absents = _cg.conges.filter(c=>cgJ10(c.date_debut)<=auj && cgJ10(c.date_fin)>=auj)
+    .map(c=>({c, j:cgJours(c, fer).find(j=>j.d===auj)})).filter(x=>x.j)
+    .map(x=>{ const e = _cg.emps.find(e2=>String(e2.id)===String(x.c.employe_id)); return cgNomEmp(e)+' ('+(CG_TYPES[x.c.type]||{}).lib+(x.j.h<CG_HJ?' '+cgNb(x.j.h)+' h':'')+')'; });
   let corps = '';
   if(_cg.sqlManque) corps = `<div class="alert alert-warning" id="cg-sql"><i class="ti ti-database"></i><span>Le module Congés n'est pas encore installé : exécutez « ${CG_SQL} » dans Supabase (projet ERP), puis rechargez la page.</span></div>`;
   else if(_cg.erreur) corps = `<div class="alert alert-error"><i class="ti ti-alert-circle"></i><span>Lecture impossible : ${escHtml(_cg.erreur)}</span></div>`;
-  else corps = _cg.onglet==='soldes' ? cgHtmlSoldes() : _cg.onglet==='liste' ? cgHtmlListe() : cgHtmlPlanning();
+  else corps = (_cg.sqlMaj ? `<div class="alert alert-warning" id="cg-sql-maj"><i class="ti ti-database"></i><span>Passage des congés en heures : exécutez à nouveau « ${CG_SQL} » (nouvelle version) dans Supabase, puis rechargez la page. En attendant, rien ne peut être enregistré.</span></div>` : '')
+    + (_cg.onglet==='soldes' ? cgHtmlSoldes() : _cg.onglet==='liste' ? cgHtmlListe() : cgHtmlPlanning());
   el('page-content').innerHTML = `
     <div class="page-header">
-      <div class="page-header-left"><h1>Congés</h1><p>Congés des salariés, planning et soldes au 31/12 — jours ouvrés (lundi → vendredi, hors jours fériés)</p></div>
+      <div class="page-header-left"><h1>Congés</h1><p>Congés des salariés en heures (${CG_HJ} h par jour ouvré, hors week-ends et jours fériés), planning et soldes au 31/12</p></div>
       <div class="page-actions">
         <button class="btn btn-secondary" id="cg-export" onclick="cgExporter()"><i class="ti ti-file-spreadsheet"></i> Exporter Excel</button>
         ${a.gestion ? '<button class="btn btn-primary" id="cg-nouveau" onclick="cgOuvrir(null)"><i class="ti ti-plus"></i> Nouveau congé</button>' : ''}
@@ -3431,20 +3469,28 @@ function cgOnglet(o){ _cg.onglet = o; cgDessiner(); }
 function cgNav(pas){
   if(_cg.onglet==='planning' && _cg.vue==='mois'){
     let m = _cg.mois + pas, y = _cg.annee; if(m < 0){ m = 11; y--; } if(m > 11){ m = 0; y++; }
+    if(y < CG_ANNEE_DEBUT) return;
     const recharger = y !== _cg.annee; _cg.mois = m; _cg.annee = y;
     if(recharger) return cgCharger().then(cgDessiner);
     return cgDessiner();
   }
-  _cg.annee += pas; return cgCharger().then(cgDessiner);
+  return cgChoisirAnnee(_cg.annee + pas);
+}
+function cgChoisirAnnee(y){
+  y = Number(y); if(!(y >= CG_ANNEE_DEBUT) || y > 2100) return;
+  _cg.annee = y; return cgCharger().then(cgDessiner);
 }
 function cgVue(v){ _cg.vue = v; cgDessiner(); }
 function cgFiltre(k, v){ _cg[k] = v; cgDessiner(); const i = el('cg-q'); if(k==='q' && i){ i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
 
 function cgBarreFiltres(titre){
+  const annees = []; for(let y=CG_ANNEE_DEBUT; y<=Math.max(new Date().getFullYear()+1, _cg.annee); y++) annees.push(y);
+  const moisAnnee = _cg.onglet==='planning' && _cg.vue==='mois';
   return `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
-    <button class="btn btn-secondary btn-sm" id="cg-prec" onclick="cgNav(-1)" aria-label="Précédent"><i class="ti ti-chevron-left"></i></button>
-    <strong id="cg-titre" style="font-size:16px;min-width:150px;text-align:center">${escHtml(titre)}</strong>
-    <button class="btn btn-secondary btn-sm" id="cg-suiv" onclick="cgNav(1)" aria-label="Suivant"><i class="ti ti-chevron-right"></i></button>
+    <button class="btn btn-secondary btn-sm" id="cg-prec" onclick="cgNav(-1)" aria-label="Précédent" title="${moisAnnee?'Mois précédent':'Année précédente'}"${(moisAnnee ? (_cg.annee===CG_ANNEE_DEBUT && _cg.mois===0) : _cg.annee===CG_ANNEE_DEBUT) ? ' disabled' : ''}><i class="ti ti-chevron-left"></i></button>
+    <strong id="cg-titre" style="font-size:16px;min-width:130px;text-align:center">${escHtml(titre)}</strong>
+    <button class="btn btn-secondary btn-sm" id="cg-suiv" onclick="cgNav(1)" aria-label="Suivant" title="${moisAnnee?'Mois suivant':'Année suivante'}"><i class="ti ti-chevron-right"></i></button>
+    <label style="display:flex;align-items:center;gap:6px;font-size:13px;white-space:nowrap">Année <select id="cg-annee" onchange="cgChoisirAnnee(this.value)" style="width:auto">${annees.map(y=>`<option value="${escHtml(String(y))}"${y===_cg.annee?' selected':''}>${y}</option>`).join('')}</select></label>
     ${_cg.onglet==='planning' ? `<div style="display:flex;gap:4px;margin-left:8px"><button class="btn btn-sm ${_cg.vue==='mois'?'btn-primary':'btn-secondary'}" id="cg-vue-mois" onclick="cgVue('mois')">Mois</button><button class="btn btn-sm ${_cg.vue==='annee'?'btn-primary':'btn-secondary'}" id="cg-vue-annee" onclick="cgVue('annee')">Année</button></div>` : ''}
     <div class="search-wrap" style="margin-left:auto"><i class="ti ti-search"></i><input id="cg-q" placeholder="Salarié…" value="${escHtml(_cg.q||'')}" oninput="cgFiltre('q',this.value)"/></div>
     <select id="cg-type" onchange="cgFiltre('type',this.value)" style="width:auto"><option value="">Tous les types</option>${Object.entries(CG_TYPES).map(([k,t])=>`<option value="${k}"${_cg.type===k?' selected':''}>${escHtml(t.lib)}</option>`).join('')}</select>
@@ -3457,15 +3503,18 @@ function cgCellule(e, iso, idx, fer, petit){
   const auj = iso === cgIso(new Date());
   let bg = we || f ? '#E5E7EB' : '#fff', txt = '', titre = cgNomEmp(e)+' — '+cgDateFr(iso)+(f ? ' — '+f : ''), cid = '';
   if(l.length){
-    const am = l.find(x=>x.j.am), pm = l.find(x=>x.j.pm);
-    const ca = am ? CG_TYPES[am.c.type].coul : '#fff', cp = pm ? CG_TYPES[pm.c.type].coul : '#fff';
-    bg = ca === cp ? ca : 'linear-gradient(90deg,'+ca+' 50%,'+cp+' 50%)';
-    const c0 = (am || pm).c; cid = String(c0.id);
-    txt = petit ? '' : CG_TYPES[c0.type].court + (l.reduce((t,x)=>t+x.j.v,0) < 1 ? '½' : '');
-    titre += ' — ' + l.map(x=>CG_TYPES[x.c.type].lib+' du '+cgDateFr(cgJ10(x.c.date_debut))+' au '+cgDateFr(cgJ10(x.c.date_fin))+' ('+cgNb(x.c.jours)+' j)'+(x.c.commentaire ? ' — '+x.c.commentaire : '')).join(' · ');
+    // couleurs proportionnelles aux heures (8 h = case pleine)
+    let pos = 0; const seg = [];
+    l.forEach(x=>{ const p = Math.min(100, x.j.h/CG_HJ*100); seg.push(CG_TYPES[x.c.type].coul+' '+pos+'%', CG_TYPES[x.c.type].coul+' '+Math.min(100,pos+p)+'%'); pos = Math.min(100, pos+p); });
+    if(pos < 100) seg.push('#E2E8F0 '+pos+'%', '#E2E8F0 100%');
+    bg = (l.length===1 && pos>=100) ? CG_TYPES[l[0].c.type].coul : 'linear-gradient(90deg,'+seg.join(',')+')';
+    cid = String(l[0].c.id);
+    const tot = cgArr(l.reduce((t,x)=>t+x.j.h,0));
+    txt = petit ? '' : CG_TYPES[l[0].c.type].court + (tot < CG_HJ ? cgNb(tot) : '');
+    titre += ' — ' + l.map(x=>CG_TYPES[x.c.type].lib+' '+cgNb(x.j.h)+' h (du '+cgDateFr(cgJ10(x.c.date_debut))+' au '+cgDateFr(cgJ10(x.c.date_fin))+', '+cgNb(cgTotal(x.c, fer))+' h)'+(x.c.commentaire ? ' — '+x.c.commentaire : '')).join(' · ');
   }
   const w = petit ? 18 : 30;
-  return `<td class="cg-j${l.length?' cg-pris':''}" data-emp="${escHtml(String(e.id))}" data-d="${iso}"${cid?' data-cg="'+escHtml(cid)+'"':''} title="${escHtml(titre)}" onclick="cgClic(this)" style="min-width:${w}px;width:${w}px;height:${petit?22:30}px;padding:0;text-align:center;font-size:11px;font-weight:700;color:#fff;cursor:pointer;background:${bg};border:1px solid #F1F5F9;${auj?'outline:2px solid #F59E0B;outline-offset:-2px;':''}">${txt}</td>`;
+  return `<td class="cg-j${l.length?' cg-pris':''}" data-emp="${escHtml(String(e.id))}" data-d="${iso}"${cid?' data-cg="'+escHtml(cid)+'"':''} title="${escHtml(titre)}" onclick="cgClic(this)" style="min-width:${w}px;width:${w}px;height:${petit?22:30}px;padding:0;text-align:center;font-size:${txt.length>2?9.5:11}px;font-weight:700;color:#fff;text-shadow:0 0 2px rgba(0,0,0,.35);cursor:pointer;background:${bg};border:1px solid #F1F5F9;${auj?'outline:2px solid #F59E0B;outline-offset:-2px;':''}">${txt}</td>`;
 }
 function cgHtmlPlanning(){
   const y = _cg.annee, fer = cgFeriesPlage(y-1, y+1), idx = cgIndex(fer), emps = cgEmpsAffiches();
@@ -3476,23 +3525,42 @@ function cgHtmlPlanning(){
   const sticky = 'position:sticky;left:0;z-index:2;background:#fff;';
   let tete = '';
   if(annee){
-    tete = '<tr><th style="'+sticky+'z-index:3;top:0"></th>' + CG_MOIS.map((m,i)=>{ const n = new Date(y,i+1,0).getDate(); return '<th colspan="'+n+'" style="position:sticky;top:0;background:var(--navy);color:#fff;font-size:12px;padding:4px;border-left:2px solid #fff">'+m+'</th>'; }).join('') + '<th style="position:sticky;top:0;background:var(--navy);color:#fff;font-size:12px;padding:4px">C. payés</th></tr>';
-    tete += '<tr><th style="'+sticky+'z-index:3;top:26px;text-align:left;padding:4px 8px;font-size:12px">Salarié</th>' + jours.map(iso=>'<th style="position:sticky;top:26px;background:#F8FAFC;font-size:10px;font-weight:600;padding:2px 0;'+(iso.slice(8)==='01'?'border-left:2px solid #CBD5E1;':'')+'">'+Number(iso.slice(8))+'</th>').join('') + '<th style="position:sticky;top:26px;background:#F8FAFC"></th></tr>';
+    tete = '<tr><th style="'+sticky+'z-index:3;top:0"></th>' + CG_MOIS.map((m,i)=>{ const n = new Date(y,i+1,0).getDate(); return '<th colspan="'+n+'" style="position:sticky;top:0;background:var(--navy);color:#fff;font-size:12px;padding:4px;border-left:2px solid #fff">'+m+'</th>'; }).join('') + '<th style="position:sticky;top:0;background:var(--navy);color:#fff;font-size:12px;padding:4px;white-space:nowrap">C. payés (h)</th></tr>';
+    tete += '<tr><th style="'+sticky+'z-index:3;top:26px;text-align:left;padding:4px 8px;font-size:12px">Salarié</th>' + jours.map(iso=>'<th data-d="'+iso+'" style="position:sticky;top:26px;background:#F8FAFC;font-size:10px;font-weight:600;padding:2px 0;'+(iso.slice(8)==='01'?'border-left:2px solid #CBD5E1;':'')+'">'+Number(iso.slice(8))+'</th>').join('') + '<th style="position:sticky;top:26px;background:#F8FAFC"></th></tr>';
   } else {
-    tete = '<tr><th style="'+sticky+'z-index:3;top:0;text-align:left;padding:6px 8px;font-size:12px;min-width:190px">Salarié</th>' + jours.map(iso=>{ const wd = new Date(iso+'T12:00:00').getDay(); return '<th style="position:sticky;top:0;background:#F8FAFC;font-size:11px;padding:3px 0;'+(fer[iso]?'color:#B91C1C':'')+'" title="'+escHtml(fer[iso]||'')+'">'+CG_JS[wd]+'<br>'+Number(iso.slice(8))+'</th>'; }).join('') + '<th style="position:sticky;top:0;background:#F8FAFC;font-size:11px;padding:3px 8px;white-space:nowrap">Jours du mois</th></tr>';
+    tete = '<tr><th style="'+sticky+'z-index:3;top:0;text-align:left;padding:6px 8px;font-size:12px;min-width:190px">Salarié</th>' + jours.map(iso=>{ const wd = new Date(iso+'T12:00:00').getDay(); return '<th data-d="'+iso+'" style="position:sticky;top:0;background:#F8FAFC;font-size:11px;padding:3px 0;'+(fer[iso]?'color:#B91C1C':'')+'" title="'+escHtml(fer[iso]||'')+'">'+CG_JS[wd]+'<br>'+Number(iso.slice(8))+'</th>'; }).join('') + '<th style="position:sticky;top:0;background:#F8FAFC;font-size:11px;padding:3px 8px;white-space:nowrap">Heures du mois</th></tr>';
   }
   const lignes = emps.map(e=>{
     let tot = {};
-    jours.forEach(iso=>(idx.get(String(e.id)+'|'+iso)||[]).forEach(x=>{ tot[x.c.type] = (tot[x.c.type]||0) + x.j.v; }));
+    jours.forEach(iso=>(idx.get(String(e.id)+'|'+iso)||[]).forEach(x=>{ tot[x.c.type] = (tot[x.c.type]||0) + x.j.h; }));
     const fin = annee ? '<td style="padding:2px 8px;font-size:12px;font-weight:700;text-align:right;white-space:nowrap">'+(tot.conge ? cgNb(tot.conge) : '')+'</td>'
-      : '<td style="padding:2px 8px;font-size:12px;white-space:nowrap">'+Object.entries(tot).map(([k,v])=>'<span style="color:'+CG_TYPES[k].coul+';font-weight:700">'+CG_TYPES[k].court+' '+cgNb(v)+'</span>').join(' · ')+'</td>';
+      : '<td style="padding:2px 8px;font-size:12px;white-space:nowrap">'+Object.entries(tot).map(([k,v])=>'<span style="color:'+CG_TYPES[k].coul+';font-weight:700">'+CG_TYPES[k].court+' '+cgNb(v)+' h</span>').join(' · ')+'</td>';
     return '<tr class="cg-ligne" data-emp="'+escHtml(String(e.id))+'"><td style="'+sticky+'padding:4px 8px;font-size:12.5px;font-weight:600;white-space:nowrap;border-bottom:1px solid #F1F5F9">'+escHtml(cgNomEmp(e))+(e.actif===false?' <span style="color:var(--gray-4);font-weight:400">(sorti)</span>':'')+'</td>'
       + jours.map(iso=>cgCellule(e, iso, idx, fer, annee)).join('') + fin + '</tr>';
   }).join('');
   return cgBarreFiltres(titre)
-    + '<div class="card" style="padding:0"><div class="table-wrap cg-wrap" id="cg-grille" style="max-height:70vh;overflow:auto"><table id="cg-table" style="border-collapse:separate;border-spacing:0;font-size:12px">'
+    + '<div class="card" style="padding:0"><div class="table-wrap cg-wrap" id="cg-grille" style="max-height:70vh;overflow:auto"><table id="cg-table" onmouseover="cgSurvol(event)" onmouseleave="cgSurvolFin()" style="border-collapse:separate;border-spacing:0;font-size:12px">'
     + '<thead>'+tete+'</thead><tbody>'+(lignes || '<tr><td colspan="'+(jours.length+2)+'" style="padding:16px;color:var(--gray-5)">Aucun salarié.</td></tr>')+'</tbody></table></div></div>'
-    + '<p style="font-size:12px;color:var(--gray-5);margin-top:6px">'+((_cg.acces||{}).gestion ? 'Cliquez sur un jour vide pour encoder un congé, sur un congé pour le modifier ou le supprimer.' : 'Cliquez sur un congé pour voir le détail.')+' Les week-ends et jours fériés ne sont pas comptés.</p>';
+    + '<p style="font-size:12px;color:var(--gray-5);margin-top:6px">'+((_cg.acces||{}).gestion ? 'Cliquez sur un jour vide pour encoder un congé, sur un congé pour le modifier ou le supprimer.' : 'Cliquez sur un congé pour voir le détail.')+' Une lettre suivie d\'un nombre = heures de la journée (ex. C4 = 4 h de congé). Les week-ends et jours fériés ne sont pas comptés.</p>';
+}
+// Repère comme dans Excel : la ligne du salarié et la colonne du jour sous la souris sont légèrement assombries
+let _cgSurvol = {emp:null, d:null};
+function cgSurvolFin(){
+  document.querySelectorAll('#cg-table .cg-hl').forEach(x=>x.classList.remove('cg-hl'));
+  document.querySelectorAll('#cg-table .cg-hl-nom').forEach(x=>x.classList.remove('cg-hl-nom'));
+  _cgSurvol = {emp:null, d:null};
+}
+function cgSurvol(ev){
+  const td = ev && ev.target && ev.target.closest ? ev.target.closest('td.cg-j') : null;
+  if(!td){ return; }
+  const emp = td.dataset.emp, d = td.dataset.d;
+  if(_cgSurvol.emp === emp && _cgSurvol.d === d) return;
+  cgSurvolFin(); _cgSurvol = {emp, d};
+  const t = el('cg-table'); if(!t) return;
+  const tr = td.parentElement;
+  tr.querySelectorAll('td.cg-j').forEach(x=>x.classList.add('cg-hl'));
+  if(tr.cells[0]) tr.cells[0].classList.add('cg-hl-nom');
+  t.querySelectorAll('[data-d="'+d+'"]').forEach(x=>x.classList.add(x.tagName==='TH' ? 'cg-hl-nom' : 'cg-hl'));
 }
 function cgClic(td){
   const id = td.dataset.cg;
@@ -3501,33 +3569,37 @@ function cgClic(td){
   cgOuvrir(null, {employe_id: td.dataset.emp, date: td.dataset.d});
 }
 function cgHtmlSoldes(){
-  const y = _cg.annee, fer = cgFeriesPlage(y, y), auj = cgIso(new Date());
+  const y = _cg.annee, fer = cgFeriesPlage(Math.max(CG_ANNEE_DEBUT, y-1), y), auj = cgIso(new Date());
   const rows = cgSoldes(cgEmpsAffiches(), _cg.conges, _cg.droits, y, fer, auj);
-  const g = (_cg.acces||{}).gestion;
+  const g = (_cg.acces||{}).gestion, avecReport = y > CG_ANNEE_DEBUT, avecReprise = rows.some(r=>r.reprise);
   const th = t => '<th style="padding:8px 10px;text-align:right;white-space:nowrap">'+t+'</th>';
   const lig = rows.map(r=>{
-    const autres = Object.entries(r.autres).filter(([k])=>k!=='maladie').map(([k,v])=>CG_TYPES[k].court+' '+cgNb(v)).join(' · ');
+    const autres = Object.entries(r.autres).filter(([k])=>k!=='maladie').map(([k,v])=>CG_TYPES[k].court+' '+cgNb(v)+' h').join(' · ');
     return '<tr class="cg-solde" data-emp="'+escHtml(String(r.e.id))+'">'
       + '<td style="padding:7px 10px;font-weight:600;white-space:nowrap">'+escHtml(cgNomEmp(r.e))+'</td>'
-      + '<td style="padding:7px 10px;text-align:right" title="'+(r.auto ? escHtml(CG_DROIT_DEFAUT+' j × '+r.mois+'/12 mois de présence') : 'Droit fixé à la main')+'">'+cgNb(r.droit)+(r.auto && r.mois<12 ? ' <span style="color:var(--gray-4);font-size:11px">(prorata '+r.mois+'/12)</span>' : '')+(r.auto ? '' : ' <i class="ti ti-pencil" style="font-size:11px;color:var(--gray-4)"></i>')+'</td>'
-      + '<td style="padding:7px 10px;text-align:right">'+cgNb(r.report)+'</td>'
-      + '<td style="padding:7px 10px;text-align:right;font-weight:600">'+cgNb(r.droit+r.report)+'</td>'
+      + '<td class="cg-droit" style="padding:7px 10px;text-align:right" title="'+(r.auto ? escHtml(CG_DROIT_DEFAUT+' j × '+CG_HJ+' h × '+r.mois+'/12 mois de présence') : 'Droit fixé à la main')+'">'+cgNb(r.droit)+(r.auto && r.mois<12 ? ' <span style="color:var(--gray-4);font-size:11px">(prorata '+r.mois+'/12)</span>' : '')+(r.auto ? '' : ' <i class="ti ti-pencil" style="font-size:11px;color:var(--gray-4)"></i>')+'</td>'
+      + (avecReport ? '<td class="cg-report" style="padding:7px 10px;text-align:right" title="'+(r.reportAuto ? 'Restant au 31/12/'+(y-1)+' (calcul automatique)' : 'Report fixé à la main')+'">'+cgNb(r.report)+(r.reportAuto ? '' : ' <i class="ti ti-pencil" style="font-size:11px;color:var(--gray-4)"></i>')+'</td>' : '')
+      + '<td style="padding:7px 10px;text-align:right;font-weight:600">'+cgNb(r.total)+'</td>'
+      + (avecReprise ? '<td class="cg-reprise" style="padding:7px 10px;text-align:right">'+(r.reprise ? cgNb(r.reprise.solde)+' <span style="color:var(--gray-4);font-size:11px">au '+cgDateFr(r.reprise.date).slice(0,5)+'</span>' : '')+'</td>' : '')
       + '<td style="padding:7px 10px;text-align:right">'+cgNb(r.pris)+'</td>'
       + '<td style="padding:7px 10px;text-align:right">'+cgNb(r.prevus)+'</td>'
-      + '<td class="cg-restant" style="padding:7px 10px;text-align:right;font-weight:700;color:'+(r.restant<0?'var(--red)':'#065F46')+'">'+cgNb(r.restant)+'</td>'
+      + '<td class="cg-restant" style="padding:7px 10px;text-align:right;font-weight:700;color:'+(r.restant<0?'var(--red)':'#065F46')+'">'+cgNb(r.restant)+' <span style="color:var(--gray-4);font-size:11px;font-weight:400">('+cgNb(r.restant/CG_HJ)+' j)</span></td>'
       + '<td style="padding:7px 10px;text-align:right;color:#EA580C">'+(r.autres.maladie ? cgNb(r.autres.maladie) : '')+'</td>'
       + '<td style="padding:7px 10px;font-size:12px">'+escHtml(autres)+'</td>'
-      + (g ? '<td style="padding:4px 8px"><button class="btn btn-ghost btn-sm cg-droit-btn" onclick="cgOuvrirDroit(\''+escHtml(String(r.e.id))+'\')" title="Droit annuel et report"><i class="ti ti-pencil"></i></button></td>' : '')
+      + (g ? '<td style="padding:4px 8px"><button class="btn btn-ghost btn-sm cg-droit-btn" onclick="cgOuvrirDroit(\''+escHtml(String(r.e.id))+'\')" title="Droit annuel, '+(avecReport?'report, ':'')+'solde de la fiche de salaire"><i class="ti ti-pencil"></i></button></td>' : '')
       + '</tr>';
   }).join('');
+  const nbCol = 8 + (avecReport?1:0) + (avecReprise?1:0) + (g?1:0);
   return cgBarreFiltres('Soldes '+y)
     + '<div class="card"><div class="table-wrap"><table id="cg-soldes" style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:var(--gray-1)">'
-    + '<th style="padding:8px 10px;text-align:left">Salarié</th>'+th('Droit '+y)+th('Report '+(y-1))+th('Total')+th('Pris au '+cgDateFr(auj).slice(0,5))+th('Planifiés')+th('Restant au 31/12')+th('Maladie')+'<th style="padding:8px 10px;text-align:left">Autres</th>'+(g?'<th></th>':'')
-    + '</tr></thead><tbody>'+(lig || '<tr><td colspan="10" style="padding:16px;color:var(--gray-5)">Aucun salarié.</td></tr>')+'</tbody></table></div></div>'
-    + '<p style="font-size:12px;color:var(--gray-5);margin-top:6px">Droit par défaut : '+CG_DROIT_DEFAUT+' jours ouvrés par an, au prorata des mois de présence (embauche / sortie de la fiche employé). Seul le « Congé payé » est déduit du solde ; maladie et autres congés sont indiqués pour information.</p>';
+    + '<th style="padding:8px 10px;text-align:left">Salarié</th>'+th('Droit '+y+' (h)')+(avecReport ? th('Report '+(y-1)+' (h)') : '')+th('Total (h)')+(avecReprise ? th('Solde fiche de salaire (h)') : '')+th('Pris au '+cgDateFr(auj).slice(0,5))+th('Planifiés')+th('Restant au 31/12 (h)')+th('Maladie (h)')+'<th style="padding:8px 10px;text-align:left">Autres</th>'+(g?'<th></th>':'')
+    + '</tr></thead><tbody>'+(lig || '<tr><td colspan="'+nbCol+'" style="padding:16px;color:var(--gray-5)">Aucun salarié.</td></tr>')+'</tbody></table></div></div>'
+    + '<p style="font-size:12px;color:var(--gray-5);margin-top:6px">Droit par défaut : '+CG_DROIT_DEFAUT+' jours × '+CG_HJ+' h = '+(CG_DROIT_DEFAUT*CG_HJ)+' h par an, au prorata des mois de présence (embauche / sortie de la fiche employé). '
+    + (avecReport ? 'Report '+(y-1)+' = restant au 31/12/'+(y-1)+' (modifiable avec ✏). ' : '')
+    + 'Avec ✏ : saisissez le solde d\'heures de la fiche de salaire à une date (ex. 30/11) ; le restant = ce solde − les congés après cette date. Seul le « Congé payé » est déduit ; maladie et autres congés sont indiqués pour information.</p>';
 }
 function cgHtmlListe(){
-  const y = _cg.annee, a = y+'-01-01', z = y+'-12-31', q = _afNorm(_cg.q||''), g = (_cg.acces||{}).gestion;
+  const y = _cg.annee, a = y+'-01-01', z = y+'-12-31', q = _afNorm(_cg.q||''), fer = cgFeriesPlage(y-1, y+1);
   const emp = id => _cg.emps.find(e=>String(e.id)===String(id));
   const l = _cg.conges.filter(c=>cgJ10(c.date_fin)>=a && cgJ10(c.date_debut)<=z && (!_cg.type || c.type===_cg.type) && (!q || _afNorm(cgNomEmp(emp(c.employe_id))).includes(q)))
     .sort((x,y2)=>cgJ10(y2.date_debut).localeCompare(cgJ10(x.date_debut)));
@@ -3535,15 +3607,15 @@ function cgHtmlListe(){
     return '<tr class="cg-liste-ligne" data-cg="'+escHtml(String(c.id))+'" style="cursor:pointer" onclick="cgOuvrir(this.dataset.cg)">'
       + '<td style="padding:7px 10px;font-weight:600">'+escHtml(cgNomEmp(emp(c.employe_id)))+'</td>'
       + '<td style="padding:7px 10px"><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:'+t.coul+';margin-right:6px"></span>'+escHtml(t.lib||c.type)+'</td>'
-      + '<td style="padding:7px 10px;white-space:nowrap">'+cgDateFr(cgJ10(c.date_debut))+(c.debut_apres_midi?' (après-midi)':'')+'</td>'
-      + '<td style="padding:7px 10px;white-space:nowrap">'+cgDateFr(cgJ10(c.date_fin))+(c.fin_matin?' (matin)':'')+'</td>'
-      + '<td style="padding:7px 10px;text-align:right;font-weight:700">'+cgNb(c.jours)+'</td>'
+      + '<td style="padding:7px 10px;white-space:nowrap">'+cgDateFr(cgJ10(c.date_debut))+'</td>'
+      + '<td style="padding:7px 10px;white-space:nowrap">'+cgDateFr(cgJ10(c.date_fin))+'</td>'
+      + '<td style="padding:7px 10px;text-align:right">'+cgNb(cgHJ(c))+'</td>'
+      + '<td style="padding:7px 10px;text-align:right;font-weight:700">'+cgNb(c.heures != null && c.heures !== '' ? c.heures : cgTotal(c, fer))+'</td>'
       + '<td style="padding:7px 10px;font-size:12.5px;color:var(--gray-6)">'+escHtml(c.commentaire||'')+'</td>'
       + '<td style="padding:7px 10px">'+tracCell(c.modifie_par || c.cree_par)+'</td></tr>'; }).join('');
   return cgBarreFiltres('Congés '+y)
-    + '<div class="card"><div class="table-wrap"><table id="cg-liste" style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:var(--gray-1)"><th style="padding:8px 10px;text-align:left">Salarié</th><th style="padding:8px 10px;text-align:left">Type</th><th style="padding:8px 10px;text-align:left">Du</th><th style="padding:8px 10px;text-align:left">Au</th><th style="padding:8px 10px;text-align:right">Jours</th><th style="padding:8px 10px;text-align:left">Commentaire</th><th style="padding:8px 10px;text-align:left">Dernière main</th></tr></thead><tbody>'
-    + (lig || '<tr><td colspan="7" style="padding:16px;color:var(--gray-5)">Aucun congé encodé pour '+y+'.</td></tr>') + '</tbody></table></div></div>'
-    + (g ? '' : '');
+    + '<div class="card"><div class="table-wrap"><table id="cg-liste" style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:var(--gray-1)"><th style="padding:8px 10px;text-align:left">Salarié</th><th style="padding:8px 10px;text-align:left">Type</th><th style="padding:8px 10px;text-align:left">Du</th><th style="padding:8px 10px;text-align:left">Au</th><th style="padding:8px 10px;text-align:right">H / jour</th><th style="padding:8px 10px;text-align:right">Heures</th><th style="padding:8px 10px;text-align:left">Commentaire</th><th style="padding:8px 10px;text-align:left">Dernière main</th></tr></thead><tbody>'
+    + (lig || '<tr><td colspan="8" style="padding:16px;color:var(--gray-5)">Aucun congé encodé pour '+y+'.</td></tr>') + '</tbody></table></div></div>';
 }
 // ── accès (réglage) ──
 function cgHtmlAcces(){
@@ -3580,19 +3652,20 @@ async function cgOuvrir(id, pre){
   const c = id ? _cg.conges.find(x=>String(x.id)===String(id)) : null;
   if(id && !c){ showToast('Congé introuvable — rechargez la page', 'error'); return; }
   if(!id && !g) return;
-  const v = c || {employe_id:(pre&&pre.employe_id)||'', type:'conge', date_debut:(pre&&pre.date)||cgIso(new Date()), date_fin:(pre&&pre.date)||cgIso(new Date()), debut_apres_midi:false, fin_matin:false, commentaire:''};
+  const v = c || {employe_id:(pre&&pre.employe_id)||'', type:'conge', date_debut:(pre&&pre.date)||cgIso(new Date()), date_fin:(pre&&pre.date)||cgIso(new Date()), heures_jour:CG_HJ, commentaire:''};
   const dis = g ? '' : ' disabled';
   _cg.edit = c ? String(c.id) : null;   // le solde affiché ne compte pas deux fois le congé en cours de modification
+  const ancienDemi = c && (c.heures_jour == null || c.heures_jour === '') && (c.debut_apres_midi || c.fin_matin);
   showModal(`<div class="modal-overlay"><div class="modal" style="max-width:620px">
     <div class="modal-header"><h3>${c ? (g?'Modifier le congé':'Congé') : 'Nouveau congé'}</h3><button class="modal-close" onclick="closeModal()"><i class="ti ti-x"></i></button></div>
     <div class="modal-body" id="cg-fen">
       <div class="form-grid">
         <div class="form-group full"><label class="field-label" for="cg-emp">Salarié *</label><select id="cg-emp" data-ordre="fixe" onchange="cgCalc()"${dis}><option value="">— Choisir —</option>${cgEmpsChoix(v.employe_id)}</select></div>
         <div class="form-group full"><label class="field-label" for="cg-typ">Type *</label><select id="cg-typ" data-ordre="fixe" onchange="cgCalc()"${dis}>${Object.entries(CG_TYPES).map(([k,t])=>'<option value="'+k+'"'+(v.type===k?' selected':'')+'>'+escHtml(t.lib)+(t.decompte?' (déduit du solde)':'')+'</option>').join('')}</select></div>
-        <div class="form-group"><label class="field-label" for="cg-du">Du *</label><input type="date" id="cg-du" value="${escHtml(cgJ10(v.date_debut))}" onchange="cgSyncAu();cgCalc()"${dis}/>
-          <label style="display:flex;gap:6px;align-items:center;font-size:12.5px;margin-top:6px"><input type="checkbox" style="width:auto;margin:0" id="cg-am"${v.debut_apres_midi?' checked':''} onchange="cgCalc()"${dis}/> à partir de l'après-midi</label></div>
-        <div class="form-group"><label class="field-label" for="cg-au">Au (inclus) *</label><input type="date" id="cg-au" value="${escHtml(cgJ10(v.date_fin))}" onchange="cgCalc()"${dis}/>
-          <label style="display:flex;gap:6px;align-items:center;font-size:12.5px;margin-top:6px"><input type="checkbox" style="width:auto;margin:0" id="cg-pm"${v.fin_matin?' checked':''} onchange="cgCalc()"${dis}/> jusqu'à midi</label></div>
+        <div class="form-group"><label class="field-label" for="cg-du">Du *</label><input type="date" id="cg-du" value="${escHtml(cgJ10(v.date_debut))}" onchange="cgSyncAu();cgCalc()"${dis}/></div>
+        <div class="form-group"><label class="field-label" for="cg-au">Au (inclus) *</label><input type="date" id="cg-au" value="${escHtml(cgJ10(v.date_fin))}" onchange="cgCalc()"${dis}/></div>
+        <div class="form-group"><label class="field-label" for="cg-hj">Heures par jour *</label><input id="cg-hj" type="text" inputmode="decimal" value="${escHtml(cgNb(cgHJ(v)))}" oninput="cgCalc()"${dis}/>
+          <span style="font-size:12px;color:var(--gray-5)">${CG_HJ} = journée complète ; ex. 4 pour une demi-journée, 2 pour deux heures</span>${ancienDemi ? '<span style="font-size:12px;color:var(--orange);display:block">Ancien congé encodé en demi-journée : vérifiez les heures avant d\'enregistrer.</span>' : ''}</div>
         <div class="form-group full"><label class="field-label" for="cg-com">Commentaire</label><input id="cg-com" maxlength="500" value="${escHtml(v.commentaire||'')}" placeholder="ex. vacances d'été, mariage…"${dis}/></div>
       </div>
       <div id="cg-calc" style="background:var(--gray-1);border-radius:8px;padding:10px 12px;font-size:13px;margin-top:4px"></div>
@@ -3607,36 +3680,40 @@ async function cgOuvrir(id, pre){
 }
 function cgSyncAu(){ const du = el('cg-du'), au = el('cg-au'); if(du && au && (!au.value || au.value < du.value)) au.value = du.value; }
 function cgLireFen(){
+  const hj = cgNum((el('cg-hj')||{}).value);
   return {employe_id: (el('cg-emp')||{}).value||'', type: (el('cg-typ')||{}).value||'conge', date_debut: (el('cg-du')||{}).value||'', date_fin: (el('cg-au')||{}).value||'',
-          debut_apres_midi: !!(el('cg-am')||{}).checked, fin_matin: !!(el('cg-pm')||{}).checked, commentaire: String((el('cg-com')||{}).value||'').trim().slice(0,500)};
+          heures_jour: hj, commentaire: String((el('cg-com')||{}).value||'').trim().slice(0,500)};
 }
-// Contrôles (purs) : {erreur} ou {jours}
+// Contrôles (purs) : {erreur} ou {heures, jours}
 function cgControler(v, autres, feries){
   if(!v.employe_id) return {erreur:'Choisissez le salarié'};
   if(!CG_TYPES[v.type]) return {erreur:'Type inconnu'};
   if(!/^\d{4}-\d{2}-\d{2}$/.test(v.date_debut) || !/^\d{4}-\d{2}-\d{2}$/.test(v.date_fin)) return {erreur:'Indiquez les dates du et au'};
   if(v.date_fin < v.date_debut) return {erreur:'La date de fin est avant la date de début'};
   if((new Date(v.date_fin+'T12:00:00') - new Date(v.date_debut+'T12:00:00'))/86400000 > 400) return {erreur:'Plus d\'un an : vérifiez les dates'};
-  if(v.date_debut === v.date_fin && v.debut_apres_midi && v.fin_matin) return {erreur:'Un seul jour ne peut pas commencer l\'après-midi et finir à midi'};
-  const jours = cgTotal(v, feries);
-  if(!(jours > 0)) return {erreur:'Aucun jour ouvré dans cette période (week-end ou jour férié)'};
-  const ch = (autres||[]).find(c=>String(c.employe_id)===String(v.employe_id) && cgChevauche(c, v));
-  if(ch) return {erreur:'Ce salarié a déjà un congé du '+cgDateFr(cgJ10(ch.date_debut))+' au '+cgDateFr(cgJ10(ch.date_fin))+' ('+((CG_TYPES[ch.type]||{}).lib||ch.type)+')'};
-  return {jours};
+  if(v.heures_jour == null || Number.isNaN(v.heures_jour) || !(v.heures_jour > 0) || v.heures_jour > CG_HJ || Math.abs(v.heures_jour*4 - Math.round(v.heures_jour*4)) > 1e-9)
+    return {erreur:'Heures par jour : entre 0,25 et '+CG_HJ+' (par quart d\'heure : 0,25 · 0,5 · 0,75…)'};
+  const jours = cgJours(v, feries);
+  if(!jours.length) return {erreur:'Aucun jour ouvré dans cette période (week-end ou jour férié)'};
+  const dep = cgDepassement(v, autres, feries);
+  if(dep) return {erreur:'Le '+cgDateFr(dep.d)+', ce salarié aurait '+cgNb(dep.tot)+' h de congé (maximum '+CG_HJ+' h) : il a déjà '+((CG_TYPES[dep.c.type]||{}).lib||dep.c.type)+' du '+cgDateFr(cgJ10(dep.c.date_debut))+' au '+cgDateFr(cgJ10(dep.c.date_fin))+' ('+cgNb(cgHJ(dep.c))+' h / jour)'};
+  const heures = cgArr(jours.reduce((t,j)=>t+j.h,0));
+  return {heures, jours: jours.length};
 }
 function cgCalc(){
   const z = el('cg-calc'); if(!z) return;
   const v = cgLireFen(); if(!v.date_debut || !v.date_fin){ z.textContent = ''; return; }
   const y1 = Number(v.date_debut.slice(0,4))||_cg.annee, y2 = Number(v.date_fin.slice(0,4))||y1, fer = cgFeriesPlage(y1, y2);
-  const jours = cgTotal(v, fer);
+  const hj = (v.heures_jour > 0) ? v.heures_jour : 0;
+  const jours = cgJours(Object.assign({}, v, {heures_jour: hj||CG_HJ}), fer).length, heures = cgArr(jours*hj);
   const exclus = []; for(const d = new Date(v.date_debut+'T12:00:00'), f = new Date(v.date_fin+'T12:00:00'); d <= f && exclus.length < 20; d.setDate(d.getDate()+1)){ const iso = cgIso(d); if(fer[iso] && d.getDay()!==0 && d.getDay()!==6) exclus.push(cgDateFr(iso).slice(0,5)+' '+fer[iso]); }
-  let html = '<strong>'+cgNb(jours)+' jour'+(jours>1?'s':'')+' ouvré'+(jours>1?'s':'')+'</strong>'+(exclus.length ? ' — férié'+(exclus.length>1?'s':'')+' non compté'+(exclus.length>1?'s':'')+' : '+escHtml(exclus.join(', ')) : '');
-  if(v.type === 'conge' && v.employe_id && y1 === y2){
+  let html = '<strong>'+jours+' jour'+(jours>1?'s':'')+' ouvré'+(jours>1?'s':'')+' × '+cgNb(hj)+' h = '+cgNb(heures)+' h</strong>'+(exclus.length ? ' — férié'+(exclus.length>1?'s':'')+' non compté'+(exclus.length>1?'s':'')+' : '+escHtml(exclus.join(', ')) : '');
+  if(v.type === 'conge' && v.employe_id && hj > 0 && y1 === y2){
     const e = _cg.emps.find(x=>String(x.id)===String(v.employe_id));
     if(e && y1 === _cg.annee){
       const autres = _cg.conges.filter(c=>!(_cg.edit && String(c.id)===String(_cg.edit)));
-      const avec = cgSoldes([e], autres.concat([Object.assign({}, v, {id:'__nouveau'})]), _cg.droits, y1, cgFeriesPlage(y1,y1), cgIso(new Date()))[0];
-      html += ' · solde '+y1+' au 31/12 après ce congé : <strong style="color:'+(avec.restant<0?'var(--red)':'#065F46')+'">'+cgNb(avec.restant)+' j</strong>';
+      const avec = cgSoldeEmp(e, autres.concat([Object.assign({}, v, {id:'__nouveau'})]), _cg.droits, y1, cgFeriesPlage(y1,y1), cgIso(new Date()));
+      html += ' · solde '+y1+' au 31/12 après ce congé : <strong style="color:'+(avec.restant<0?'var(--red)':'#065F46')+'">'+cgNb(avec.restant)+' h</strong>';
     }
   }
   z.innerHTML = html;
@@ -3644,77 +3721,95 @@ function cgCalc(){
 async function cgEnregistrer(id){
   const b = el('cg-ok'); if(b) b.disabled = true;
   const fin = msg => { if(msg) showToast(msg, 'error'); const x = el('cg-ok'); if(x) x.disabled = false; };
+  if(_cg.sqlMaj) return fin('Exécutez d\'abord la nouvelle version de « '+CG_SQL+' » dans Supabase (congés en heures)');
   const v = cgLireFen();
   const y1 = Number(String(v.date_debut).slice(0,4))||_cg.annee, y2 = Number(String(v.date_fin).slice(0,4))||y1;
   const r = cgControler(v, _cg.conges.filter(c=>!id || String(c.id)!==String(id)), cgFeriesPlage(y1, y2));
   if(r.erreur) return fin(r.erreur);
-  const ligne = Object.assign({}, v, {jours: r.jours, commentaire: v.commentaire || null});
+  const ligne = Object.assign({}, v, {heures: r.heures, jours: Math.round(r.heures/CG_HJ*10)/10, debut_apres_midi:false, fin_matin:false, commentaire: v.commentaire || null});
   const res = id ? await sb.from('conges').update(ligne).eq('id', id).select('id') : await sb.from('conges').insert(ligne).select('id');
   if(res.error){
     const m = String(res.error.message||'');
-    return fin(/CHEVAUCHEMENT/.test(m) ? m.replace(/^.*CONGES_CHEVAUCHEMENT\s*:\s*/, 'Refusé : ') : /row-level security|permission/i.test(m) ? 'Vous ne pouvez pas modifier les congés (accès en lecture)' : /relation|does not exist|schema cache/i.test(m) ? 'Exécutez d\'abord « '+CG_SQL+' » dans Supabase' : 'Erreur : '+escHtml(m));
+    return fin(/CHEVAUCHEMENT|DEPASSEMENT/.test(m) ? m.replace(/^.*CONGES_[A-Z]+\s*:\s*/, 'Refusé : ') : /row-level security|permission/i.test(m) ? 'Vous ne pouvez pas modifier les congés (accès en lecture)' : /relation|does not exist|schema cache|column/i.test(m) ? 'Exécutez d\'abord « '+CG_SQL+' » (dernière version) dans Supabase' : 'Erreur : '+escHtml(m));
   }
   if(!(res.data||[]).length) return fin('Enregistrement refusé par la base (droits)');
   closeModal();
   const e = _cg.emps.find(x=>String(x.id)===String(v.employe_id));
-  showToast((id ? 'Congé modifié' : 'Congé encodé')+' — '+cgNomEmp(e)+' · '+cgNb(r.jours)+' j');
+  showToast((id ? 'Congé modifié' : 'Congé encodé')+' — '+cgNomEmp(e)+' · '+cgNb(r.heures)+' h');
   await cgCharger(); cgDessiner();
 }
 async function cgSupprimer(id){
   const c = _cg.conges.find(x=>String(x.id)===String(id)); if(!c) return;
   const e = _cg.emps.find(x=>String(x.id)===String(c.employe_id));
-  if(!confirm('Supprimer le congé de '+cgNomEmp(e)+' du '+cgDateFr(cgJ10(c.date_debut))+' au '+cgDateFr(cgJ10(c.date_fin))+' ('+cgNb(c.jours)+' j) ?\n\nLa suppression reste visible dans le journal des modifications.')) return;
+  const h = c.heures != null && c.heures !== '' ? c.heures : cgTotal(c, cgFeriesPlage(Number(cgJ10(c.date_debut).slice(0,4)), Number(cgJ10(c.date_fin).slice(0,4))));
+  if(!confirm('Supprimer le congé de '+cgNomEmp(e)+' du '+cgDateFr(cgJ10(c.date_debut))+' au '+cgDateFr(cgJ10(c.date_fin))+' ('+cgNb(h)+' h) ?\n\nLa suppression reste visible dans le journal des modifications.')) return;
   const r = await sb.from('conges').delete().eq('id', id).select('id');
   if(r.error || !(r.data||[]).length){ showToast('Suppression impossible : '+escHtml((r.error && r.error.message) || 'droits insuffisants'), 'error'); return; }
   closeModal(); showToast('Congé supprimé');
   await cgCharger(); cgDessiner();
 }
-// ── droit annuel / report ──
+// ── droit annuel / report / solde de la fiche de salaire ──
 function cgOuvrirDroit(empId){
   const y = _cg.annee, e = _cg.emps.find(x=>String(x.id)===String(empId)); if(!e) return;
   const d = _cg.droits.find(x=>String(x.employe_id)===String(empId) && Number(x.annee)===y) || {};
   const pr = cgDroitProrata(e, y);
-  showModal(`<div class="modal-overlay"><div class="modal" style="max-width:520px">
-    <div class="modal-header"><h3>Droit ${y} — ${escHtml(cgNomEmp(e))}</h3><button class="modal-close" onclick="closeModal()"><i class="ti ti-x"></i></button></div>
+  const reportAuto = y > CG_ANNEE_DEBUT ? cgSoldeEmp(e, _cg.conges, _cg.droits.filter(x=>!(String(x.employe_id)===String(empId) && Number(x.annee)===y)), y-1, null, cgIso(new Date())).restant : 0;
+  const dateRep = d.date_reprise ? cgJ10(d.date_reprise) : (y === new Date().getFullYear() ? cgIso(new Date(y, new Date().getMonth(), 0, 12)) : '');
+  showModal(`<div class="modal-overlay"><div class="modal" style="max-width:560px">
+    <div class="modal-header"><h3>Congés ${y} — ${escHtml(cgNomEmp(e))}</h3><button class="modal-close" onclick="closeModal()"><i class="ti ti-x"></i></button></div>
     <div class="modal-body">
-      <div class="form-group"><label class="field-label" for="cgd-droit">Droit annuel (jours)</label><input id="cgd-droit" type="text" inputmode="decimal" value="${d.droit_jours!=null?escHtml(cgNb(d.droit_jours)):''}" placeholder="Automatique : ${escHtml(cgNb(pr.droit))} j (${CG_DROIT_DEFAUT} × ${pr.mois}/12)"/>
-        <span style="font-size:12px;color:var(--gray-5)">Laissez vide pour le calcul automatique (${CG_DROIT_DEFAUT} jours au prorata des mois de présence).</span></div>
-      <div class="form-group"><label class="field-label" for="cgd-report">Report de ${y-1} (jours)</label><input id="cgd-report" type="text" inputmode="decimal" value="${d.report_jours!=null?escHtml(cgNb(d.report_jours)):'0'}"/></div>
-      <div class="form-group"><label class="field-label" for="cgd-com">Commentaire</label><input id="cgd-com" maxlength="300" value="${escHtml(d.commentaire||'')}"/></div>
+      <div class="form-group"><label class="field-label" for="cgd-droit">Droit annuel ${y} (heures)</label><input id="cgd-droit" type="text" inputmode="decimal" value="${d.droit_heures!=null?escHtml(cgNb(d.droit_heures)):''}" placeholder="Automatique : ${escHtml(cgNb(pr.droit))} h (${CG_DROIT_DEFAUT*CG_HJ} h × ${pr.mois}/12)"/>
+        <span style="font-size:12px;color:var(--gray-5)">Laissez vide pour le calcul automatique (${CG_DROIT_DEFAUT} jours × ${CG_HJ} h = ${CG_DROIT_DEFAUT*CG_HJ} h au prorata des mois de présence).</span></div>
+      ${y > CG_ANNEE_DEBUT ? `<div class="form-group"><label class="field-label" for="cgd-report">Report de ${y-1} (heures)</label><input id="cgd-report" type="text" inputmode="decimal" value="${d.report_heures!=null?escHtml(cgNb(d.report_heures)):''}" placeholder="Automatique : ${escHtml(cgNb(reportAuto))} h (restant au 31/12/${y-1})"/>
+        <span style="font-size:12px;color:var(--gray-5)">Laissez vide pour reprendre automatiquement le restant de ${y-1}.</span></div>` : ''}
+      <div style="border-top:1px solid var(--gray-3);margin:12px 0 10px;padding-top:10px;font-weight:600;font-size:13px"><i class="ti ti-file-invoice"></i> Solde de la fiche de salaire (facultatif)</div>
+      <div class="form-grid">
+        <div class="form-group"><label class="field-label" for="cgd-date">Solde à la date du</label><input id="cgd-date" type="date" min="${y}-01-01" max="${y}-12-31" value="${escHtml(dateRep)}"/></div>
+        <div class="form-group"><label class="field-label" for="cgd-solde">Solde de congés (heures)</label><input id="cgd-solde" type="text" inputmode="decimal" value="${d.solde_reprise_heures!=null?escHtml(cgNb(d.solde_reprise_heures)):''}" placeholder="ex. 52,5"/></div>
+      </div>
+      <span style="font-size:12px;color:var(--gray-5)">Le restant au 31/12 = ce solde − les congés payés encodés après cette date. Les congés encodés jusqu'à cette date sont déjà compris dans le solde. Videz le solde pour revenir au calcul.</span>
+      <div class="form-group" style="margin-top:10px"><label class="field-label" for="cgd-com">Commentaire</label><input id="cgd-com" maxlength="300" value="${escHtml(d.commentaire||'')}" placeholder="ex. fiche de salaire novembre 2026"/></div>
       <div class="form-actions"><button class="btn btn-secondary" onclick="closeModal()">Annuler</button><button class="btn btn-primary" id="cgd-ok" onclick="cgEnregistrerDroit('${escHtml(String(empId))}')"><i class="ti ti-check"></i> Enregistrer</button></div>
     </div></div></div>`);
 }
 async function cgEnregistrerDroit(empId){
-  const num = v => { const t = String(v==null?'':v).trim().replace(',', '.'); if(t==='') return null; const n = Number(t); return isFinite(n) ? Math.round(n*10)/10 : NaN; };
-  const droit = num((el('cgd-droit')||{}).value), report = num((el('cgd-report')||{}).value);
-  if(Number.isNaN(droit) || (droit!=null && (droit<0 || droit>60))) return showToast('Droit annuel : un nombre entre 0 et 60', 'error');
-  if(Number.isNaN(report) || (report!=null && (report<-60 || report>60))) return showToast('Report : un nombre entre -60 et 60', 'error');
-  const r = await sb.from('conges_droits').upsert({employe_id:empId, annee:_cg.annee, droit_jours:droit, report_jours:report||0, commentaire:String((el('cgd-com')||{}).value||'').trim()||null}, {onConflict:'employe_id,annee'}).select('id');
-  if(r.error || !(r.data||[]).length){ showToast('Enregistrement impossible : '+escHtml((r.error && r.error.message) || 'droits insuffisants'), 'error'); return; }
-  closeModal(); showToast('Droit '+_cg.annee+' enregistré');
+  if(_cg.sqlMaj) return showToast('Exécutez d\'abord la nouvelle version de « '+CG_SQL+' » dans Supabase (congés en heures)', 'error');
+  const y = _cg.annee;
+  const droit = cgNum((el('cgd-droit')||{}).value), report = el('cgd-report') ? cgNum(el('cgd-report').value) : null;
+  const solde = cgNum((el('cgd-solde')||{}).value), date = String((el('cgd-date')||{}).value||'').trim();
+  if(Number.isNaN(droit) || (droit!=null && (droit<0 || droit>500))) return showToast('Droit annuel : un nombre d\'heures entre 0 et 500', 'error');
+  if(Number.isNaN(report) || (report!=null && (report<-500 || report>500))) return showToast('Report : un nombre d\'heures entre -500 et 500', 'error');
+  if(Number.isNaN(solde) || (solde!=null && (solde<-500 || solde>1000))) return showToast('Solde de la fiche de salaire : un nombre d\'heures entre -500 et 1000', 'error');
+  if(solde!=null && !(/^\d{4}-\d{2}-\d{2}$/.test(date) && date.slice(0,4)===String(y))) return showToast('Indiquez la date du solde (en '+y+')', 'error');
+  const ligne = {employe_id:empId, annee:y, droit_heures:droit, report_heures:y > CG_ANNEE_DEBUT ? report : null,
+                 solde_reprise_heures:solde, date_reprise:solde!=null ? date : null, commentaire:String((el('cgd-com')||{}).value||'').trim()||null};
+  const r = await sb.from('conges_droits').upsert(ligne, {onConflict:'employe_id,annee'}).select('id');
+  if(r.error || !(r.data||[]).length){ const m = (r.error && r.error.message) || 'droits insuffisants'; showToast(/column|schema cache/i.test(m) ? 'Exécutez d\'abord la nouvelle version de « '+CG_SQL+' » dans Supabase' : 'Enregistrement impossible : '+escHtml(m), 'error'); return; }
+  closeModal(); showToast('Congés '+y+' enregistrés — '+cgNomEmp(_cg.emps.find(x=>String(x.id)===String(empId))));
   await cgCharger(); cgDessiner();
 }
-// ── export Excel : planning de l'année + soldes + liste ──
+// ── export Excel : planning de l'année + soldes + liste (en heures) ──
 function cgExporter(){
   if(typeof XLSX === 'undefined'){ showToast("La librairie Excel n'a pas pu être chargée — vérifiez votre connexion", 'error'); return; }
   const y = _cg.annee, fer = cgFeriesPlage(y-1, y+1), idx = cgIndex(fer), emps = cgEmpsAffiches();
   const jours = []; for(const d = new Date(y,0,1,12); d <= new Date(y,11,31,12); d.setDate(d.getDate()+1)) jours.push(cgIso(d));
-  const plan = [['Salarié', ...jours.map(iso=>cgDateFr(iso).slice(0,5)), 'Congés payés']];
+  const plan = [['Salarié', ...jours.map(iso=>cgDateFr(iso).slice(0,5)), 'Congés payés (h)']];
   emps.forEach(e=>{ let tot = 0;
     plan.push([cgNomEmp(e), ...jours.map(iso=>{ const l = idx.get(String(e.id)+'|'+iso)||[]; if(!l.length){ const wd = new Date(iso+'T12:00:00').getDay(); return (wd===0||wd===6||fer[iso]) ? '·' : ''; }
-      const v = l.reduce((t,x)=>t+x.j.v,0); l.forEach(x=>{ if(x.c.type==='conge') tot += x.j.v; }); return CG_TYPES[l[0].c.type].court + (v<1?'½':''); }), tot]); });
-  plan.push([]); plan.push(['Légende : '+Object.values(CG_TYPES).map(t=>t.court+' = '+t.lib).join(' · ')+' · ½ = demi-journée · « · » = week-end / jour férié']);
-  const sol = [['Salarié','Droit '+y,'Report '+(y-1),'Total','Pris','Planifiés','Restant au 31/12','Maladie','Autres']];
-  cgSoldes(emps, _cg.conges, _cg.droits, y, fer, cgIso(new Date())).forEach(r=>sol.push([cgNomEmp(r.e), r.droit, r.report, r.droit+r.report, r.pris, r.prevus, r.restant, r.autres.maladie||0,
-    Object.entries(r.autres).filter(([k])=>k!=='maladie').map(([k,v])=>CG_TYPES[k].lib+' '+v).join(', ')]));
-  const lst = [['Salarié','Type','Du','Après-midi','Au','Jusqu\'à midi','Jours','Commentaire']];
+      const h = cgArr(l.reduce((t,x)=>t+x.j.h,0)); l.forEach(x=>{ if(x.c.type==='conge') tot += x.j.h; }); return CG_TYPES[l[0].c.type].court + (h<CG_HJ ? cgNb(h) : ''); }), cgArr(tot)]); });
+  plan.push([]); plan.push(['Légende : '+Object.values(CG_TYPES).map(t=>t.court+' = '+t.lib).join(' · ')+' · lettre seule = '+CG_HJ+' h ; lettre + nombre = heures de la journée (C4 = 4 h) · « · » = week-end / jour férié']);
+  const avecReport = y > CG_ANNEE_DEBUT;
+  const sol = [['Salarié','Droit '+y+' (h)'].concat(avecReport ? ['Report '+(y-1)+' (h)'] : []).concat(['Total (h)','Solde fiche de salaire (h)','au','Pris (h)','Planifiés (h)','Restant au 31/12 (h)','Restant (jours de '+CG_HJ+' h)','Maladie (h)','Autres'])];
+  cgSoldes(emps, _cg.conges, _cg.droits, y, fer, cgIso(new Date())).forEach(r=>sol.push([cgNomEmp(r.e), r.droit].concat(avecReport ? [r.report] : []).concat([r.total, r.reprise ? r.reprise.solde : '', r.reprise ? cgDateFr(r.reprise.date) : '', r.pris, r.prevus, r.restant, cgArr(r.restant/CG_HJ), r.autres.maladie||0,
+    Object.entries(r.autres).filter(([k])=>k!=='maladie').map(([k,v])=>CG_TYPES[k].lib+' '+cgNb(v)+' h').join(', ')])));
+  const lst = [['Salarié','Type','Du','Au','Heures par jour','Heures','Commentaire']];
   _cg.conges.filter(c=>cgJ10(c.date_fin)>=y+'-01-01' && cgJ10(c.date_debut)<=y+'-12-31').sort((a,b)=>cgJ10(a.date_debut).localeCompare(cgJ10(b.date_debut)))
-    .forEach(c=>lst.push([cgNomEmp(_cg.emps.find(e=>String(e.id)===String(c.employe_id))), (CG_TYPES[c.type]||{}).lib||c.type, cgDateFr(cgJ10(c.date_debut)), c.debut_apres_midi?'oui':'', cgDateFr(cgJ10(c.date_fin)), c.fin_matin?'oui':'', Number(c.jours)||0, c.commentaire||'']));
+    .forEach(c=>lst.push([cgNomEmp(_cg.emps.find(e=>String(e.id)===String(c.employe_id))), (CG_TYPES[c.type]||{}).lib||c.type, cgDateFr(cgJ10(c.date_debut)), cgDateFr(cgJ10(c.date_fin)), cgHJ(c), (c.heures != null && c.heures !== '') ? Number(c.heures) : cgTotal(c, fer), c.commentaire||'']));
   const wb = XLSX.utils.book_new();
-  const s1 = XLSX.utils.aoa_to_sheet(plan); s1['!cols'] = [{wch:26}, ...jours.map(()=>({wch:4})), {wch:12}]; s1['!freeze'] = {xSplit:1, ySplit:1};
+  const s1 = XLSX.utils.aoa_to_sheet(plan); s1['!cols'] = [{wch:26}, ...jours.map(()=>({wch:4})), {wch:14}]; s1['!freeze'] = {xSplit:1, ySplit:1};
   XLSX.utils.book_append_sheet(wb, s1, 'Planning '+y);
-  const s2 = XLSX.utils.aoa_to_sheet(sol); s2['!cols'] = [{wch:26},{wch:10},{wch:10},{wch:8},{wch:8},{wch:10},{wch:16},{wch:9},{wch:30}]; XLSX.utils.book_append_sheet(wb, s2, 'Soldes '+y);
-  const s3 = XLSX.utils.aoa_to_sheet(lst); s3['!cols'] = [{wch:26},{wch:20},{wch:11},{wch:10},{wch:11},{wch:12},{wch:7},{wch:40}]; XLSX.utils.book_append_sheet(wb, s3, 'Congés '+y);
+  const s2 = XLSX.utils.aoa_to_sheet(sol); s2['!cols'] = [{wch:26}].concat(sol[0].slice(1).map(()=>({wch:13}))); XLSX.utils.book_append_sheet(wb, s2, 'Soldes '+y);
+  const s3 = XLSX.utils.aoa_to_sheet(lst); s3['!cols'] = [{wch:26},{wch:20},{wch:11},{wch:11},{wch:14},{wch:9},{wch:40}]; XLSX.utils.book_append_sheet(wb, s3, 'Congés '+y);
   XLSX.writeFile(wb, 'LYNEO-Conges-'+y+'.xlsx');
 }
 
@@ -15479,8 +15574,10 @@ function updateDevisTotaux(){
     <div class="totaux-row ttc"><span>TOTAL TTC</span><span>${fmt(totD.ttc)}</span></div>`;
 }
 
-async function openDevisModal(d=null){
-  const isEdit = !!d;
+let _dvCopieDe = null;   // 01/12 : n° du devis dupliqué (formulaire « Nouveau devis » rempli par « Dupliquer »)
+async function openDevisModal(d=null, copie=null){
+  _dvCopieDe = copie ? (copie.numero || '—') : null;
+  const isEdit = !!d && !copie;
   const [{data:clientsData},{data:chantiersData}] = await Promise.all([
     sb.from('clients').select('id,nom,pays').eq('actif',true).order('nom'),
     sb.from('chantiers_lyneo').select('id,numero,nom,statut,type_centre').order('nom')
@@ -15491,7 +15588,12 @@ async function openDevisModal(d=null){
   const clientDevis = d ? clients.find(c=>c.id===d.client_id) : null;
   window._tvaDefautDoc = clientDevis ? tvaDefautPays(clientDevis.pays) : 17;
 
-  if(isEdit){
+  if(copie){
+    const L = copie.lignes || [], m = l => ({type:l.type, description:l.description, unite:l.unite, quantite:l.quantite, prix_unitaire_ht:l.prix_unitaire_ht, taux_tva:l.taux_tva});
+    _devisLignes.principal = L.filter(l=>l.bloc!=='option').map(m);
+    _devisLignes.option = L.filter(l=>l.bloc==='option').map(m);
+    if(!_devisLignes.principal.length) _devisLignes.principal = [ligneDevisVide()];
+  } else if(isEdit){
     const {data:lignes} = await sb.from('lignes_devis').select('*').eq('devis_id',d.id).order('ordre');
     _devisLignes.principal = (lignes||[]).filter(l=>l.bloc==='principal').map(l=>({_db_id:l.id,type:l.type,description:l.description,unite:l.unite,quantite:l.quantite,prix_unitaire_ht:l.prix_unitaire_ht,taux_tva:l.taux_tva}));
     _devisLignes.option = (lignes||[]).filter(l=>l.bloc==='option').map(l=>({_db_id:l.id,type:l.type,description:l.description,unite:l.unite,quantite:l.quantite,prix_unitaire_ht:l.prix_unitaire_ht,taux_tva:l.taux_tva}));
@@ -15501,7 +15603,7 @@ async function openDevisModal(d=null){
   }
 
   showModal(`<div class="modal-overlay"><div class="modal modal-lg">
-    <div class="modal-header"><h3>${isEdit?'Modifier devis '+d.numero:'Nouveau devis'}</h3><button class="modal-close" onclick="closeModal()"><i class="ti ti-x"></i></button></div>
+    <div class="modal-header"><h3>${isEdit?'Modifier devis '+d.numero:(copie?'Nouveau devis — copie de '+escHtml(copie.numero||''):'Nouveau devis')}</h3><button class="modal-close" onclick="closeModal()"><i class="ti ti-x"></i></button></div>
     <div class="modal-body">
       <div class="form-grid" style="margin-bottom:16px">
         <div class="form-group"><label class="field-label">Client *</label>
@@ -15592,7 +15694,7 @@ async function openDevisModal(d=null){
 
       <div class="form-actions">
         <button class="btn btn-secondary" onclick="closeModal()">Annuler</button>
-        <button class="btn btn-primary" id="btn-save-devis" onclick="this.disabled=true;saveDevis('${d?.id||''}')"><i class="ti ti-check"></i> Enregistrer</button>
+        <button class="btn btn-primary" id="btn-save-devis" onclick="this.disabled=true;saveDevis('${isEdit ? d.id : ''}')"><i class="ti ti-check"></i> Enregistrer</button>
       </div>
     </div>
   </div></div>`);
@@ -15633,7 +15735,7 @@ async function saveDevis(id){
     observations: el('dv-obs').value,
     attention: el('dv-attention') ? devisNotesNormaliser(el('dv-attention').value) : ''
   };
-  if(!id && !(await controlerDevisSemblable(client_id, header.objet, totalHT))){ const b=el('btn-save-devis'); if(b) b.disabled=false; return; }
+  if(!id && !_dvCopieDe && !(await controlerDevisSemblable(client_id, header.objet, totalHT))){ const b=el('btn-save-devis'); if(b) b.disabled=false; return; }
 
   // Colonnes « affaire » / « objet_court » / « attention » pas encore créées (migration-devis-affaire.sql) : le devis est enregistré quand même,
   // sans le(s) champ(s) dont la colonne manque (l'erreur de la base nomme la colonne absente ; on réessaie sans elle).
@@ -15685,7 +15787,8 @@ async function saveDevis(id){
     }
   }
 
-  showToast(id?'Devis mis à jour':'Devis créé — '+header.objet);
+  showToast(id?'Devis mis à jour':(_dvCopieDe ? 'Devis créé (copie de '+_dvCopieDe+') — '+header.objet : 'Devis créé — '+header.objet));
+  _dvCopieDe = null;
   if(affaireNonSauvee) setTimeout(()=>showToast("L'« Affaire » / l'« Objet court » n'ont pas pu être enregistrés : exécutez d'abord migration-devis-affaire.sql dans Supabase", 'error'), 900);
   if(attentionNonSauvee) setTimeout(()=>showToast("Les notes / remarques n'ont pas pu être enregistrées : exécutez d'abord migration-devis-attention.sql dans Supabase", 'error'), affaireNonSauvee?2400:900);
 
@@ -15701,6 +15804,16 @@ async function saveDevis(id){
   if(dfSuite) await dfFormulaireApresCreation('devis', devisId);
 }
 
+// « Dupliquer » : formulaire Nouveau devis rempli (rien n'est enregistré avant « Enregistrer »)
+async function dupliquerDevis(devisId){
+  const {data:d} = await sb.from('devis').select('*').eq('id',devisId).single();
+  if(!d){ showToast("Devis introuvable", 'error'); return; }
+  const {data:lignes, error} = await sb.from('lignes_devis').select('*').eq('devis_id',devisId).order('ordre');
+  if(error){ showToast('Lignes du devis illisibles : '+escHtml(error.message), 'error'); return; }
+  const base = Object.assign({}, d, {id:null, numero:null, chantier_id:null, statut:'brouillon', date_devis:today()});
+  closeModal();
+  await openDevisModal(base, {numero:d.numero, lignes:lignes||[]});
+}
 async function editDevisById(devisId){
   const {data:d} = await sb.from('devis').select('*').eq('id',devisId).single();
   if(!d){ showToast("Devis introuvable", 'error'); return; }
@@ -15824,6 +15937,7 @@ async function openDevisDetail(devisId){
         <button class="btn btn-secondary" id="dv-btn-envoyer" onclick="envoyerDevisParEmail('${escHtml(d.id)}')" title="Envoyer le devis au client par e-mail (PDF joint)"><i class="ti ti-mail"></i> Envoyer</button>
         <button class="btn btn-secondary" id="btn-excel-dv" onclick="downloadExcel_Devis('${d.id}')" title="Exporter le devis au format Excel (même présentation que votre modèle : Page initial, DEVIS, Modalités)"><i class="ti ti-file-spreadsheet"></i> Excel</button>
         <button class="btn btn-ghost" onclick="closeModal();editDevisById('${d.id}')"><i class="ti ti-edit"></i> Modifier</button>
+        <button class="btn btn-ghost" id="dv-btn-dupliquer" onclick="dupliquerDevis('${escHtml(d.id)}')" title="Nouveau devis avec le même client, les mêmes lignes et options (sans chantier) — rien n'est enregistré avant « Enregistrer »"><i class="ti ti-copy"></i> Dupliquer</button>
         ${typeof dfBtnHtml==='function' ? (interventionLiee ? dfBtnHtml('intervention', interventionLiee.id, d.statut==='accepte' && interventionLiee.statut!=='facturee', 'btn-secondary') : dfBtnHtml('devis', d.id, ['accepte','brouillon','envoye'].includes(d.statut), 'btn-secondary')) : ''}
         <button class="btn btn-danger" onclick="deleteDevis('${d.id}','${d.numero}')"><i class="ti ti-trash"></i> Supprimer</button>
         ${interventionLiee && d.statut==='accepte'?`<button class="btn btn-primary" onclick="closeModal();openFactureSAVModal('${interventionLiee.id}')"><i class="ti ti-receipt"></i> Facturer (${interventionLiee.ref})</button>`:''}
