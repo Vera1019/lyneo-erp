@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-01-6ead1e1"/>
+<meta name="lyneo-build" content="BUILD:2026-12-01-a892d22"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -2877,7 +2877,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-01-6ead1e1';
+const APP_BUILD = 'BUILD:2026-12-01-a892d22';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -8410,8 +8410,9 @@ function pdfAnalyserMinusines(pages){
   const tout = pages.flat();
   const apres = lib => { for(const l of tout){ const k = l.it.findIndex(i=>i.s === lib); if(k >= 0 && l.it[k+1]) return l.it[k+1].s; } return ''; };
   res.doc = apres('N° document:'); res.date = apres('Date de cde.:');
-  let cur = null, fin = false;
+  let cur = null, fin = false, posMere = '', nSous = 0;
   const fermer = () => { if(cur){ res.lignes.push(cur); cur = null; } };
+  const lireDroite = (it, xQte) => it.filter(i=>i.x >= xQte && i.s !== '#');     // « # » = marque des éco-contributions avant la TVA
   pages.forEach(lignes=>{
     const k0 = lignes.findIndex(l=>l.it.some(i=>i.s === 'Pos.') && l.it.some(i=>/^Dénomination$/.test(i.s)));
     if(k0 < 0) return;
@@ -8424,10 +8425,19 @@ function pdfAnalyserMinusines(pages){
       if(fin || it.some(i=>i.s === 'Report')) continue;
       if(t0.x < xDesc - 20 && /^\d+$/.test(t0.s) && it[1] && /^\d{5,}$/.test(it[1].s)){
         fermer();
-        const desc = pdfJoindre(it.filter(i=>i.x >= xDesc - 5 && i.x < xQte)), droite = it.filter(i=>i.x >= xQte);
+        const desc = pdfJoindre(it.filter(i=>i.x >= xDesc - 5 && i.x < xQte)), droite = lireDroite(it, xQte);
         if(droite.length !== 7){ res.erreurs.push(`Position ${t0.s} (${desc.slice(0,40)}) : colonnes illisibles (${droite.map(i=>i.s).join(' ')})`); continue; }
         const [q, ua, prix, pm, eff, total, tva] = droite.map(i=>i.s);
         cur = {pos:t0.s, code:it[1].s, desc, suite:[], han:'', q:pdfMontant(q), ua, prix:pdfMontant(prix), pm, eff:pdfMontant(eff), total:pdfMontant(total), tva:pdfMontant(tva)};
+        posMere = t0.s; nSous = 0;
+        continue;
+      }
+      // 01/12 : ligne rattachée SANS n° de position (éco-contribution Ecotrel / Ecobat…) : code article + dénomination + 7 colonnes chiffrées
+      if(posMere && t0.x < xDesc - 5 && /^\d{5,}$/.test(t0.s) && lireDroite(it, xQte).length === 7){
+        fermer();
+        const desc = pdfJoindre(it.filter(i=>i.x >= xDesc - 5 && i.x < xQte)), [q, ua, prix, pm, eff, total, tva] = lireDroite(it, xQte).map(i=>i.s);
+        nSous++;
+        cur = {pos:posMere+'.'+nSous, code:t0.s, desc, suite:[], han:'', q:pdfMontant(q), ua, prix:pdfMontant(prix), pm, eff:pdfMontant(eff), total:pdfMontant(total), tva:pdfMontant(tva), taxe:true};
         continue;
       }
       if(t0.x < xDesc - 20){ fermer(); if(/^(Unsere|Nos prix)/.test(t0.s)) fin = true; continue; }       // texte hors tableau (conditions…) : fin des articles, les totaux suivent
