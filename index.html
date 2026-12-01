@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-11-27-57ef17c"/>
+<meta name="lyneo-build" content="BUILD:2026-12-01-fe316cf"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -648,6 +648,8 @@ html,body{max-width:100vw;overflow-x:hidden}
 .card{max-width:100%;overflow:hidden}
 
 /* Force all table wrappers to scroll */
+.tw-haut{overflow-x:auto;overflow-y:hidden;height:16px;margin:0 0 4px;max-width:100%}
+.tw-haut>div{height:1px}
 .table-wrap{
   overflow-x:auto!important;
   -webkit-overflow-scrolling:touch;
@@ -818,6 +820,7 @@ button.frm-pill:hover{filter:brightness(.96)}
       <a class="nav-item" href="#/chantiers" onclick="return navLien(event,'chantiers')" id="nav-chantiers"><i class="ti ti-building-factory-2"></i> Chantiers</a>
       <a class="nav-item" href="#/interventions_sav" onclick="return navLien(event,'interventions_sav')" id="nav-interventions_sav"><i class="ti ti-tool"></i> Interventions SAV</a>
       <a class="nav-item hidden" href="#/heures_a_valider" onclick="return navLien(event,'heures_a_valider')" id="nav-heures_a_valider"><i class="ti ti-clock-check"></i> Heures à valider<span id="hav-badge" style="display:none"></span></a>
+      <a class="nav-item hidden" href="#/conges" onclick="return navLien(event,'conges')" id="nav-conges"><i class="ti ti-beach"></i> Congés</a>
       <a class="nav-item hidden" href="#/pointages_incompletes" onclick="return navLien(event,'pointages_incompletes')" id="nav-pointages_incompletes"><i class="ti ti-clock"></i> Pointages à compléter<span id="pti-badge" style="display:none"></span></a>
 
       <div class="nav-section">Achats</div>
@@ -2874,7 +2877,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-11-27-57ef17c';
+const APP_BUILD = 'BUILD:2026-12-01-fe316cf';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -2969,11 +2972,13 @@ function initApp(){
   chargerCloture();
   daDemarrer();            // « Documents » : le menu n'apparaît qu'aux personnes des listes d'accès
   entrepriseChargee();     // données de l'entreprise imprimées sur les PDF / Excel (page Administration → Documents)
+  dblLireIgnores();        // 30/11 : groupes confirmés « pas des doublons » (compteur des boutons Doublons)
   cvCharger().catch(()=>{});     // comptes de vente des factures clients (liste + existence de la colonne)
   { const p = pageDepuisHash(); if(pageAutorisee(p)) navigate(p, true); else navigate('dashboard', 'remplacer'); }   // un nouvel onglet ouvert sur #/devis arrive directement sur les devis
   setTimeout(()=>{ afficherNotifAnniversaire().catch(()=>{}); }, 900);   // « Aujourd'hui, c'est l'anniversaire de … » (une fois par jour)
   demarrerVerifVersion();   // version affichée dans le menu + contrôle périodique « Nouvelle version disponible »
   setTimeout(()=>{ if(typeof havDemarrer==='function') havDemarrer().catch(()=>{}); }, 700);
+  setTimeout(()=>{ if(typeof cgMajMenu==='function') cgMajMenu().catch(()=>{}); }, 900);   // 30/11 : menu « Congés » (listes d'accès)
   setTimeout(()=>{ if(typeof dfDemarrer==='function') dfDemarrer().catch(()=>{}); }, 1100);   // « Demandes de facturation » : à traiter (direction) / réponses (chefs de projet)   // « Vous avez N h à valider » (responsables de chantier)
   setTimeout(()=>{ if(typeof ptiDemarrer==='function') ptiDemarrer().catch(()=>{}); }, 1500);   // « Pointages incomplets de la semaine précédente » (direction, à partir du lundi 12 h)
   if(currentUser && currentUser.mdp_provisoire === true) mdpObligatoireOuvrir();   // mot de passe provisoire : à changer avant tout
@@ -3231,8 +3236,490 @@ new MutationObserver(()=>{
   setTimeout(()=>{ _hydratationPlanifiee = false; hydraterImagesPrivees(); }, 0);
 }).observe(document.body, {childList:true, subtree:true});
 
+// ══════════════════════════════════════════════════════════════════════════════════════════════
+// CONGÉS (30/11/2026) : registre des congés des salariés, planning (mois / année), soldes au 31/12
+// Tables conges + conges_droits (migration-conges.sql). Accès : parametres_app 'conges_acces' = {gestion:[e-mails], lecture:[e-mails]}
+// (tant que la liste n'est pas enregistrée : les administrateurs). Jours = jours ouvrés (lun–ven hors fériés luxembourgeois).
+// ══════════════════════════════════════════════════════════════════════════════════════════════
+const CG_SQL = 'migration-conges.sql';
+const CG_DROIT_DEFAUT = 26;
+const CG_TYPES = {
+  conge:{lib:'Congé payé', court:'C', coul:'#2563EB', decompte:true},
+  maladie:{lib:'Maladie', court:'M', coul:'#EA580C'},
+  extraordinaire:{lib:'Congé extraordinaire', court:'E', coul:'#7C3AED'},
+  sans_solde:{lib:'Congé sans solde', court:'S', coul:'#475569'},
+  recuperation:{lib:'Récupération', court:'R', coul:'#0D9488'}
+};
+const CG_MOIS = ['Janvier','Février','Mars','Avril','Mai','Juin','Juillet','Août','Septembre','Octobre','Novembre','Décembre'];
+const CG_JS = ['D','L','M','M','J','V','S'];
+let _cg = {acces:null, onglet:'planning', vue:'mois', annee:null, mois:null, q:'', avecConge:false, type:'', emps:[], conges:[], droits:[], users:[], erreur:'', charge:false};
+
+// ── fonctions pures ──
+const cgIso = d => d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const cgJ10 = v => String(v||'').slice(0,10);
+const cgDateFr = iso => iso ? iso.slice(8,10)+'/'+iso.slice(5,7)+'/'+iso.slice(0,4) : '';
+const cgNb = v => { const n = Math.round((Number(v)||0)*10)/10; return String(n).replace('.',','); };
+function cgPaques(y){
+  const a=y%19,b=Math.floor(y/100),c=y%100,d=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25),g=Math.floor((b-f+1)/3),h=(19*a+b-d-g+15)%30,
+        i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-h-k)%7,m=Math.floor((a+11*h+22*l)/451),mo=Math.floor((h+l-7*m+114)/31),da=((h+l-7*m+114)%31)+1;
+  return new Date(y, mo-1, da, 12);
+}
+// Jours fériés légaux au Luxembourg
+function cgFeriesLux(y){
+  const o = {}, P = cgPaques(y), plus = n => { const d = new Date(P); d.setDate(d.getDate()+n); return d; }, add = (d,n) => { o[cgIso(d)] = n; };
+  add(new Date(y,0,1,12), "Jour de l'an"); add(plus(1), 'Lundi de Pâques'); add(new Date(y,4,1,12), 'Fête du Travail'); add(new Date(y,4,9,12), "Journée de l'Europe");
+  add(plus(39), 'Ascension'); add(plus(50), 'Lundi de Pentecôte'); add(new Date(y,5,23,12), 'Fête nationale'); add(new Date(y,7,15,12), 'Assomption');
+  add(new Date(y,10,1,12), 'Toussaint'); add(new Date(y,11,25,12), 'Noël'); add(new Date(y,11,26,12), 'Saint-Étienne');
+  return o;
+}
+const cgFeriesPlage = (y1, y2) => { let o = {}; for(let y=y1; y<=y2; y++) Object.assign(o, cgFeriesLux(y)); return o; };
+// Jours comptés d'un congé : [{d, v (1 ou 0,5), am, pm}] — lundi→vendredi hors fériés
+function cgJours(c, feries){
+  const out = []; if(!c || !c.date_debut || !c.date_fin) return out;
+  const a = cgJ10(c.date_debut), z = cgJ10(c.date_fin); if(z < a) return out;
+  const d = new Date(a+'T12:00:00'), fin = new Date(z+'T12:00:00'); let n = 0;
+  while(d <= fin && n++ < 800){
+    const iso = cgIso(d), wd = d.getDay();
+    if(wd !== 0 && wd !== 6 && !(feries && feries[iso])){
+      const am = !(iso === a && c.debut_apres_midi), pm = !(iso === z && c.fin_matin);
+      const v = (am ? 0.5 : 0) + (pm ? 0.5 : 0);
+      if(v > 0) out.push({d:iso, v, am, pm});
+    }
+    d.setDate(d.getDate()+1);
+  }
+  return out;
+}
+const cgTotal = (c, feries) => cgJours(c, feries).reduce((t,j)=>t+j.v, 0);
+// Intervalle en demi-journées [début, fin[ (pour les chevauchements, comme la base)
+function cgDemis(c){
+  const j = iso => Math.round((new Date(cgJ10(iso)+'T12:00:00') - new Date('2000-01-01T12:00:00'))/86400000);
+  return [j(c.date_debut)*2 + (c.debut_apres_midi ? 1 : 0), j(c.date_fin)*2 + (c.fin_matin ? 1 : 2)];
+}
+const cgChevauche = (a, b) => { const [s1,e1] = cgDemis(a), [s2,e2] = cgDemis(b); return s1 < e2 && s2 < e1; };
+// Droit au prorata : 26 j × mois de présence (≥ 15 jours dans le mois) / 12, arrondi à la demi-journée supérieure
+function cgDroitProrata(emp, y, base){
+  base = base == null ? CG_DROIT_DEFAUT : base;
+  const deb = emp && emp.date_embauche ? cgJ10(emp.date_embauche) : null, fin = emp && emp.date_sortie ? cgJ10(emp.date_sortie) : null;
+  let mois = 0;
+  for(let m=0; m<12; m++){
+    const a = cgIso(new Date(y,m,1,12)), z = cgIso(new Date(y,m+1,0,12));
+    const s0 = deb && deb > a ? deb : a, e0 = fin && fin < z ? fin : z;
+    if(s0 > e0) continue;
+    if((new Date(e0+'T12:00:00') - new Date(s0+'T12:00:00'))/86400000 + 1 >= 15) mois++;
+  }
+  return {droit: Math.ceil(base*mois/12*2)/2, mois};
+}
+// Soldes de l'année y (aujourd'hui = 'AAAA-MM-JJ')
+function cgSoldes(emps, conges, droits, y, feries, aujourdhui){
+  return (emps||[]).map(e=>{
+    const d = (droits||[]).find(x=>String(x.employe_id)===String(e.id) && Number(x.annee)===Number(y)) || null;
+    const pr = cgDroitProrata(e, y);
+    const auto = !(d && d.droit_jours != null && d.droit_jours !== '');
+    const droit = auto ? pr.droit : Number(d.droit_jours);
+    const report = d ? (Number(d.report_jours)||0) : 0;
+    let pris = 0, prevus = 0; const autres = {};
+    (conges||[]).filter(c=>String(c.employe_id)===String(e.id)).forEach(c=>cgJours(c, feries).forEach(j=>{
+      if(j.d.slice(0,4) !== String(y)) return;
+      if(c.type === 'conge'){ if(j.d <= aujourdhui) pris += j.v; else prevus += j.v; }
+      else autres[c.type] = (autres[c.type]||0) + j.v;
+    }));
+    return {e, d, droit, auto, mois:pr.mois, report, pris, prevus, restant: Math.round((droit + report - pris - prevus)*10)/10, autres};
+  });
+}
+
+// ── accès ──
+async function cgAccesLire(){
+  const u = currentUser, m = (u && u.email ? String(u.email) : '').trim().toLowerCase();
+  let cfg = null, ok = true;
+  try{ const r = await sb.from('parametres_app').select('valeur_json').eq('cle','conges_acces'); if(r.error) ok = false; else cfg = (r.data && r.data[0] && r.data[0].valeur_json) || null; }catch(e){ ok = false; }
+  const norm = l => (Array.isArray(l) ? l : []).map(x=>String(x||'').trim().toLowerCase()).filter(Boolean);
+  const configuree = !!cfg, gestionL = norm(cfg && cfg.gestion), lectureL = norm(cfg && cfg.lecture);
+  const admin = !!u && u.role === 'admin';
+  const gestion = configuree ? gestionL.includes(m) : admin;
+  const lecture = gestion || (configuree ? lectureL.includes(m) : admin);
+  _cg.acces = {ok, configuree, gestion, lecture, gestionL, lectureL};
+  return _cg.acces;
+}
+function congesPeutVoirSync(){ if(!currentUser) return false; return _cg.acces ? !!_cg.acces.lecture : currentUser.role === 'admin'; }
+async function cgMajMenu(){
+  const a = await cgAccesLire();
+  const n = el('nav-conges'); if(n) n.classList.toggle('hidden', !a.lecture);
+}
+
+// ── données ──
+async function cgCharger(){
+  const y = _cg.annee;
+  let emps = [];
+  try{ emps = await lirePagine('employes_rh', 'id,nom,prenom,actif,date_embauche,date_sortie'); }
+  catch(e){ try{ emps = await lirePagine('employes_rh', 'id,nom,prenom,actif'); }catch(e2){ emps = []; } }
+  _cg.emps = emps;
+  _cg.erreur = ''; _cg.sqlManque = false;
+  try{
+    _cg.conges = await lirePagine('conges', '*', q=>q.lte('date_debut', (y+1)+'-01-31').gte('date_fin', (y-1)+'-12-01'));
+    _cg.droits = await lirePagine('conges_droits', '*', q=>q.eq('annee', y));
+  }catch(e){
+    const m = String((e && e.message) || e || '');
+    _cg.conges = []; _cg.droits = [];
+    if(/conges|relation|does not exist|schema cache|PGRST20/i.test(m)) _cg.sqlManque = true; else _cg.erreur = m;
+  }
+  _cg.charge = true;
+}
+const cgNomEmp = e => e ? nomPers(e) : '—';
+function cgEmpsAffiches(){
+  const y = _cg.annee, a = y+'-01-01', z = y+'-12-31';
+  const avec = new Set(_cg.conges.filter(c=>cgJ10(c.date_fin)>=a && cgJ10(c.date_debut)<=z).map(c=>String(c.employe_id)));
+  const q = _afNorm(_cg.q||'');
+  return _cg.emps.filter(e=>(e.actif !== false || avec.has(String(e.id))) && (!_cg.avecConge || avec.has(String(e.id))) && (!q || _afNorm(cgNomEmp(e)).includes(q)))
+    .sort((x,y2)=>cgNomEmp(x).localeCompare(cgNomEmp(y2),'fr'));
+}
+// Index jour → congé pour chaque salarié
+function cgIndex(feries){
+  const idx = new Map();
+  _cg.conges.forEach(c=>{
+    if(_cg.type && c.type !== _cg.type) return;
+    cgJours(c, feries).forEach(j=>{ const k = String(c.employe_id)+'|'+j.d; const l = idx.get(k) || []; l.push({c, j}); idx.set(k, l); });
+  });
+  return idx;
+}
+
+// ── page ──
+async function renderConges(){
+  const now = new Date();
+  if(_cg.annee == null){ _cg.annee = now.getFullYear(); _cg.mois = now.getMonth(); }
+  el('page-content').innerHTML = '<div class="page-header"><div class="page-header-left"><h1>Congés</h1><p>Chargement…</p></div></div>';
+  const a = await cgAccesLire();
+  if(!a.lecture){ el('page-content').innerHTML = '<div class="page-header"><div class="page-header-left"><h1>Congés</h1></div></div><div class="alert alert-warning"><i class="ti ti-lock"></i><span>Vous n\'avez pas accès aux congés.</span></div>'; return; }
+  await cgCharger();
+  if(a.gestion){ try{ const r = await sb.from('utilisateurs').select('id,nom,prenom,email,role,actif'); _cg.users = (r.data||[]).filter(u=>u.actif!==false && u.email); }catch(e){ _cg.users = []; } }
+  cgDessiner();
+}
+function cgDessiner(){
+  const a = _cg.acces || {}, y = _cg.annee;
+  const ong = (id, lib, ic) => `<div class="tab-btn" id="cg-ong-${id}" onclick="cgOnglet('${id}')" style="cursor:pointer;border-bottom:2px solid ${_cg.onglet===id?'var(--blue)':'transparent'};color:${_cg.onglet===id?'var(--blue)':'var(--gray-5)'};display:flex;align-items:center;gap:6px;margin-bottom:-1px"><i class="ti ${ic}"></i> ${lib}</div>`;
+  const legende = Object.entries(CG_TYPES).map(([k,t])=>`<span style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px"><span style="width:14px;height:14px;border-radius:3px;background:${t.coul}"></span>${escHtml(t.lib)}</span>`).join('')
+    + '<span style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px"><span style="width:14px;height:14px;border-radius:3px;background:linear-gradient(90deg,#2563EB 50%,#E2E8F0 50%)"></span>Demi-journée</span>'
+    + '<span style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px"><span style="width:14px;height:14px;border-radius:3px;background:#E5E7EB"></span>Week-end / jour férié</span>';
+  // absents aujourd'hui
+  const auj = cgIso(new Date()), fer = cgFeriesPlage(y-1, y+1);
+  const absents = _cg.conges.filter(c=>cgJ10(c.date_debut)<=auj && cgJ10(c.date_fin)>=auj && cgJours(c, fer).some(j=>j.d===auj))
+    .map(c=>{ const e = _cg.emps.find(x=>String(x.id)===String(c.employe_id)); return cgNomEmp(e)+' ('+(CG_TYPES[c.type]||{}).lib+')'; });
+  let corps = '';
+  if(_cg.sqlManque) corps = `<div class="alert alert-warning" id="cg-sql"><i class="ti ti-database"></i><span>Le module Congés n'est pas encore installé : exécutez « ${CG_SQL} » dans Supabase (projet ERP), puis rechargez la page.</span></div>`;
+  else if(_cg.erreur) corps = `<div class="alert alert-error"><i class="ti ti-alert-circle"></i><span>Lecture impossible : ${escHtml(_cg.erreur)}</span></div>`;
+  else corps = _cg.onglet==='soldes' ? cgHtmlSoldes() : _cg.onglet==='liste' ? cgHtmlListe() : cgHtmlPlanning();
+  el('page-content').innerHTML = `
+    <div class="page-header">
+      <div class="page-header-left"><h1>Congés</h1><p>Congés des salariés, planning et soldes au 31/12 — jours ouvrés (lundi → vendredi, hors jours fériés)</p></div>
+      <div class="page-actions">
+        <button class="btn btn-secondary" id="cg-export" onclick="cgExporter()"><i class="ti ti-file-spreadsheet"></i> Exporter Excel</button>
+        ${a.gestion ? '<button class="btn btn-primary" id="cg-nouveau" onclick="cgOuvrir(null)"><i class="ti ti-plus"></i> Nouveau congé</button>' : ''}
+      </div>
+    </div>
+    <div class="alert alert-info" id="cg-aujourdhui" style="margin-bottom:14px"><i class="ti ti-beach"></i><span>${absents.length ? '<strong>Absents aujourd\'hui :</strong> '+escHtml(absents.join(' · ')) : 'Personne n\'est absent aujourd\'hui.'}${a.gestion ? '' : ' <span style="color:var(--gray-5)">— consultation seule (l\'encodage est fait par les personnes qui gèrent les congés).</span>'}</span></div>
+    <div style="display:flex;border-bottom:1px solid var(--gray-3);margin-bottom:14px">${ong('planning','Planning','ti-calendar')}${ong('soldes','Soldes '+y,'ti-scale')}${ong('liste','Liste','ti-list')}</div>
+    <div style="display:flex;flex-wrap:wrap;gap:14px;margin-bottom:12px">${legende}</div>
+    ${corps}
+    ${a.gestion ? cgHtmlAcces() : ''}`;
+  // vue année : ouvrir sur le mois en cours (colonne du 1er du mois juste après les noms)
+  if(_cg.onglet==='planning' && _cg.vue==='annee'){
+    const g = el('cg-grille'), now = new Date(), cible = now.getFullYear()===y ? cgIso(new Date(y, now.getMonth(), 1, 12)) : null;
+    const td = cible && g ? g.querySelector('td.cg-j[data-d="'+cible+'"]') : null, nom = g ? g.querySelector('tr.cg-ligne td') : null;
+    if(g && td) g.scrollLeft = Math.max(0, td.offsetLeft - (nom ? nom.offsetWidth : 0));
+  }
+}
+function cgOnglet(o){ _cg.onglet = o; cgDessiner(); }
+function cgNav(pas){
+  if(_cg.onglet==='planning' && _cg.vue==='mois'){
+    let m = _cg.mois + pas, y = _cg.annee; if(m < 0){ m = 11; y--; } if(m > 11){ m = 0; y++; }
+    const recharger = y !== _cg.annee; _cg.mois = m; _cg.annee = y;
+    if(recharger) return cgCharger().then(cgDessiner);
+    return cgDessiner();
+  }
+  _cg.annee += pas; return cgCharger().then(cgDessiner);
+}
+function cgVue(v){ _cg.vue = v; cgDessiner(); }
+function cgFiltre(k, v){ _cg[k] = v; cgDessiner(); const i = el('cg-q'); if(k==='q' && i){ i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
+
+function cgBarreFiltres(titre){
+  return `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+    <button class="btn btn-secondary btn-sm" id="cg-prec" onclick="cgNav(-1)" aria-label="Précédent"><i class="ti ti-chevron-left"></i></button>
+    <strong id="cg-titre" style="font-size:16px;min-width:150px;text-align:center">${escHtml(titre)}</strong>
+    <button class="btn btn-secondary btn-sm" id="cg-suiv" onclick="cgNav(1)" aria-label="Suivant"><i class="ti ti-chevron-right"></i></button>
+    ${_cg.onglet==='planning' ? `<div style="display:flex;gap:4px;margin-left:8px"><button class="btn btn-sm ${_cg.vue==='mois'?'btn-primary':'btn-secondary'}" id="cg-vue-mois" onclick="cgVue('mois')">Mois</button><button class="btn btn-sm ${_cg.vue==='annee'?'btn-primary':'btn-secondary'}" id="cg-vue-annee" onclick="cgVue('annee')">Année</button></div>` : ''}
+    <div class="search-wrap" style="margin-left:auto"><i class="ti ti-search"></i><input id="cg-q" placeholder="Salarié…" value="${escHtml(_cg.q||'')}" oninput="cgFiltre('q',this.value)"/></div>
+    <select id="cg-type" onchange="cgFiltre('type',this.value)" style="width:auto"><option value="">Tous les types</option>${Object.entries(CG_TYPES).map(([k,t])=>`<option value="${k}"${_cg.type===k?' selected':''}>${escHtml(t.lib)}</option>`).join('')}</select>
+    <label style="display:flex;align-items:center;gap:6px;font-size:13px;white-space:nowrap"><input type="checkbox" style="width:auto;margin:0" id="cg-avec" ${_cg.avecConge?'checked':''} onchange="cgFiltre('avecConge',this.checked)"/> Seulement avec congés</label>
+  </div>`;
+}
+function cgCellule(e, iso, idx, fer, petit){
+  const d = new Date(iso+'T12:00:00'), wd = d.getDay(), we = wd===0 || wd===6, f = fer[iso];
+  const l = idx.get(String(e.id)+'|'+iso) || [];
+  const auj = iso === cgIso(new Date());
+  let bg = we || f ? '#E5E7EB' : '#fff', txt = '', titre = cgNomEmp(e)+' — '+cgDateFr(iso)+(f ? ' — '+f : ''), cid = '';
+  if(l.length){
+    const am = l.find(x=>x.j.am), pm = l.find(x=>x.j.pm);
+    const ca = am ? CG_TYPES[am.c.type].coul : '#fff', cp = pm ? CG_TYPES[pm.c.type].coul : '#fff';
+    bg = ca === cp ? ca : 'linear-gradient(90deg,'+ca+' 50%,'+cp+' 50%)';
+    const c0 = (am || pm).c; cid = String(c0.id);
+    txt = petit ? '' : CG_TYPES[c0.type].court + (l.reduce((t,x)=>t+x.j.v,0) < 1 ? '½' : '');
+    titre += ' — ' + l.map(x=>CG_TYPES[x.c.type].lib+' du '+cgDateFr(cgJ10(x.c.date_debut))+' au '+cgDateFr(cgJ10(x.c.date_fin))+' ('+cgNb(x.c.jours)+' j)'+(x.c.commentaire ? ' — '+x.c.commentaire : '')).join(' · ');
+  }
+  const w = petit ? 18 : 30;
+  return `<td class="cg-j${l.length?' cg-pris':''}" data-emp="${escHtml(String(e.id))}" data-d="${iso}"${cid?' data-cg="'+escHtml(cid)+'"':''} title="${escHtml(titre)}" onclick="cgClic(this)" style="min-width:${w}px;width:${w}px;height:${petit?22:30}px;padding:0;text-align:center;font-size:11px;font-weight:700;color:#fff;cursor:pointer;background:${bg};border:1px solid #F1F5F9;${auj?'outline:2px solid #F59E0B;outline-offset:-2px;':''}">${txt}</td>`;
+}
+function cgHtmlPlanning(){
+  const y = _cg.annee, fer = cgFeriesPlage(y-1, y+1), idx = cgIndex(fer), emps = cgEmpsAffiches();
+  const annee = _cg.vue === 'annee';
+  const jours = []; const d0 = annee ? new Date(y,0,1,12) : new Date(y,_cg.mois,1,12), d1 = annee ? new Date(y,11,31,12) : new Date(y,_cg.mois+1,0,12);
+  for(const d = new Date(d0); d <= d1; d.setDate(d.getDate()+1)) jours.push(cgIso(d));
+  const titre = annee ? String(y) : CG_MOIS[_cg.mois]+' '+y;
+  const sticky = 'position:sticky;left:0;z-index:2;background:#fff;';
+  let tete = '';
+  if(annee){
+    tete = '<tr><th style="'+sticky+'z-index:3;top:0"></th>' + CG_MOIS.map((m,i)=>{ const n = new Date(y,i+1,0).getDate(); return '<th colspan="'+n+'" style="position:sticky;top:0;background:var(--navy);color:#fff;font-size:12px;padding:4px;border-left:2px solid #fff">'+m+'</th>'; }).join('') + '<th style="position:sticky;top:0;background:var(--navy);color:#fff;font-size:12px;padding:4px">C. payés</th></tr>';
+    tete += '<tr><th style="'+sticky+'z-index:3;top:26px;text-align:left;padding:4px 8px;font-size:12px">Salarié</th>' + jours.map(iso=>'<th style="position:sticky;top:26px;background:#F8FAFC;font-size:10px;font-weight:600;padding:2px 0;'+(iso.slice(8)==='01'?'border-left:2px solid #CBD5E1;':'')+'">'+Number(iso.slice(8))+'</th>').join('') + '<th style="position:sticky;top:26px;background:#F8FAFC"></th></tr>';
+  } else {
+    tete = '<tr><th style="'+sticky+'z-index:3;top:0;text-align:left;padding:6px 8px;font-size:12px;min-width:190px">Salarié</th>' + jours.map(iso=>{ const wd = new Date(iso+'T12:00:00').getDay(); return '<th style="position:sticky;top:0;background:#F8FAFC;font-size:11px;padding:3px 0;'+(fer[iso]?'color:#B91C1C':'')+'" title="'+escHtml(fer[iso]||'')+'">'+CG_JS[wd]+'<br>'+Number(iso.slice(8))+'</th>'; }).join('') + '<th style="position:sticky;top:0;background:#F8FAFC;font-size:11px;padding:3px 8px;white-space:nowrap">Jours du mois</th></tr>';
+  }
+  const lignes = emps.map(e=>{
+    let tot = {};
+    jours.forEach(iso=>(idx.get(String(e.id)+'|'+iso)||[]).forEach(x=>{ tot[x.c.type] = (tot[x.c.type]||0) + x.j.v; }));
+    const fin = annee ? '<td style="padding:2px 8px;font-size:12px;font-weight:700;text-align:right;white-space:nowrap">'+(tot.conge ? cgNb(tot.conge) : '')+'</td>'
+      : '<td style="padding:2px 8px;font-size:12px;white-space:nowrap">'+Object.entries(tot).map(([k,v])=>'<span style="color:'+CG_TYPES[k].coul+';font-weight:700">'+CG_TYPES[k].court+' '+cgNb(v)+'</span>').join(' · ')+'</td>';
+    return '<tr class="cg-ligne" data-emp="'+escHtml(String(e.id))+'"><td style="'+sticky+'padding:4px 8px;font-size:12.5px;font-weight:600;white-space:nowrap;border-bottom:1px solid #F1F5F9">'+escHtml(cgNomEmp(e))+(e.actif===false?' <span style="color:var(--gray-4);font-weight:400">(sorti)</span>':'')+'</td>'
+      + jours.map(iso=>cgCellule(e, iso, idx, fer, annee)).join('') + fin + '</tr>';
+  }).join('');
+  return cgBarreFiltres(titre)
+    + '<div class="card" style="padding:0"><div class="table-wrap cg-wrap" id="cg-grille" style="max-height:70vh;overflow:auto"><table id="cg-table" style="border-collapse:separate;border-spacing:0;font-size:12px">'
+    + '<thead>'+tete+'</thead><tbody>'+(lignes || '<tr><td colspan="'+(jours.length+2)+'" style="padding:16px;color:var(--gray-5)">Aucun salarié.</td></tr>')+'</tbody></table></div></div>'
+    + '<p style="font-size:12px;color:var(--gray-5);margin-top:6px">'+((_cg.acces||{}).gestion ? 'Cliquez sur un jour vide pour encoder un congé, sur un congé pour le modifier ou le supprimer.' : 'Cliquez sur un congé pour voir le détail.')+' Les week-ends et jours fériés ne sont pas comptés.</p>';
+}
+function cgClic(td){
+  const id = td.dataset.cg;
+  if(id) return cgOuvrir(id);
+  if(!(_cg.acces||{}).gestion) return;
+  cgOuvrir(null, {employe_id: td.dataset.emp, date: td.dataset.d});
+}
+function cgHtmlSoldes(){
+  const y = _cg.annee, fer = cgFeriesPlage(y, y), auj = cgIso(new Date());
+  const rows = cgSoldes(cgEmpsAffiches(), _cg.conges, _cg.droits, y, fer, auj);
+  const g = (_cg.acces||{}).gestion;
+  const th = t => '<th style="padding:8px 10px;text-align:right;white-space:nowrap">'+t+'</th>';
+  const lig = rows.map(r=>{
+    const autres = Object.entries(r.autres).filter(([k])=>k!=='maladie').map(([k,v])=>CG_TYPES[k].court+' '+cgNb(v)).join(' · ');
+    return '<tr class="cg-solde" data-emp="'+escHtml(String(r.e.id))+'">'
+      + '<td style="padding:7px 10px;font-weight:600;white-space:nowrap">'+escHtml(cgNomEmp(r.e))+'</td>'
+      + '<td style="padding:7px 10px;text-align:right" title="'+(r.auto ? escHtml(CG_DROIT_DEFAUT+' j × '+r.mois+'/12 mois de présence') : 'Droit fixé à la main')+'">'+cgNb(r.droit)+(r.auto && r.mois<12 ? ' <span style="color:var(--gray-4);font-size:11px">(prorata '+r.mois+'/12)</span>' : '')+(r.auto ? '' : ' <i class="ti ti-pencil" style="font-size:11px;color:var(--gray-4)"></i>')+'</td>'
+      + '<td style="padding:7px 10px;text-align:right">'+cgNb(r.report)+'</td>'
+      + '<td style="padding:7px 10px;text-align:right;font-weight:600">'+cgNb(r.droit+r.report)+'</td>'
+      + '<td style="padding:7px 10px;text-align:right">'+cgNb(r.pris)+'</td>'
+      + '<td style="padding:7px 10px;text-align:right">'+cgNb(r.prevus)+'</td>'
+      + '<td class="cg-restant" style="padding:7px 10px;text-align:right;font-weight:700;color:'+(r.restant<0?'var(--red)':'#065F46')+'">'+cgNb(r.restant)+'</td>'
+      + '<td style="padding:7px 10px;text-align:right;color:#EA580C">'+(r.autres.maladie ? cgNb(r.autres.maladie) : '')+'</td>'
+      + '<td style="padding:7px 10px;font-size:12px">'+escHtml(autres)+'</td>'
+      + (g ? '<td style="padding:4px 8px"><button class="btn btn-ghost btn-sm cg-droit-btn" onclick="cgOuvrirDroit(\''+escHtml(String(r.e.id))+'\')" title="Droit annuel et report"><i class="ti ti-pencil"></i></button></td>' : '')
+      + '</tr>';
+  }).join('');
+  return cgBarreFiltres('Soldes '+y)
+    + '<div class="card"><div class="table-wrap"><table id="cg-soldes" style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:var(--gray-1)">'
+    + '<th style="padding:8px 10px;text-align:left">Salarié</th>'+th('Droit '+y)+th('Report '+(y-1))+th('Total')+th('Pris au '+cgDateFr(auj).slice(0,5))+th('Planifiés')+th('Restant au 31/12')+th('Maladie')+'<th style="padding:8px 10px;text-align:left">Autres</th>'+(g?'<th></th>':'')
+    + '</tr></thead><tbody>'+(lig || '<tr><td colspan="10" style="padding:16px;color:var(--gray-5)">Aucun salarié.</td></tr>')+'</tbody></table></div></div>'
+    + '<p style="font-size:12px;color:var(--gray-5);margin-top:6px">Droit par défaut : '+CG_DROIT_DEFAUT+' jours ouvrés par an, au prorata des mois de présence (embauche / sortie de la fiche employé). Seul le « Congé payé » est déduit du solde ; maladie et autres congés sont indiqués pour information.</p>';
+}
+function cgHtmlListe(){
+  const y = _cg.annee, a = y+'-01-01', z = y+'-12-31', q = _afNorm(_cg.q||''), g = (_cg.acces||{}).gestion;
+  const emp = id => _cg.emps.find(e=>String(e.id)===String(id));
+  const l = _cg.conges.filter(c=>cgJ10(c.date_fin)>=a && cgJ10(c.date_debut)<=z && (!_cg.type || c.type===_cg.type) && (!q || _afNorm(cgNomEmp(emp(c.employe_id))).includes(q)))
+    .sort((x,y2)=>cgJ10(y2.date_debut).localeCompare(cgJ10(x.date_debut)));
+  const lig = l.map(c=>{ const t = CG_TYPES[c.type]||{};
+    return '<tr class="cg-liste-ligne" data-cg="'+escHtml(String(c.id))+'" style="cursor:pointer" onclick="cgOuvrir(this.dataset.cg)">'
+      + '<td style="padding:7px 10px;font-weight:600">'+escHtml(cgNomEmp(emp(c.employe_id)))+'</td>'
+      + '<td style="padding:7px 10px"><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:'+t.coul+';margin-right:6px"></span>'+escHtml(t.lib||c.type)+'</td>'
+      + '<td style="padding:7px 10px;white-space:nowrap">'+cgDateFr(cgJ10(c.date_debut))+(c.debut_apres_midi?' (après-midi)':'')+'</td>'
+      + '<td style="padding:7px 10px;white-space:nowrap">'+cgDateFr(cgJ10(c.date_fin))+(c.fin_matin?' (matin)':'')+'</td>'
+      + '<td style="padding:7px 10px;text-align:right;font-weight:700">'+cgNb(c.jours)+'</td>'
+      + '<td style="padding:7px 10px;font-size:12.5px;color:var(--gray-6)">'+escHtml(c.commentaire||'')+'</td>'
+      + '<td style="padding:7px 10px">'+tracCell(c.modifie_par || c.cree_par)+'</td></tr>'; }).join('');
+  return cgBarreFiltres('Congés '+y)
+    + '<div class="card"><div class="table-wrap"><table id="cg-liste" style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:var(--gray-1)"><th style="padding:8px 10px;text-align:left">Salarié</th><th style="padding:8px 10px;text-align:left">Type</th><th style="padding:8px 10px;text-align:left">Du</th><th style="padding:8px 10px;text-align:left">Au</th><th style="padding:8px 10px;text-align:right">Jours</th><th style="padding:8px 10px;text-align:left">Commentaire</th><th style="padding:8px 10px;text-align:left">Dernière main</th></tr></thead><tbody>'
+    + (lig || '<tr><td colspan="7" style="padding:16px;color:var(--gray-5)">Aucun congé encodé pour '+y+'.</td></tr>') + '</tbody></table></div></div>'
+    + (g ? '' : '');
+}
+// ── accès (réglage) ──
+function cgHtmlAcces(){
+  const a = _cg.acces || {}, users = (_cg.users||[]).slice().sort((x,y)=>nomPers(x).localeCompare(nomPers(y),'fr'));
+  const moi = String((currentUser||{}).email||'').toLowerCase();
+  const coche = (l, u, defaut) => (a.configuree ? l.includes(String(u.email).toLowerCase()) : defaut) ? ' checked' : '';
+  const ligne = u => { const m = String(u.email).toLowerCase();
+    return '<tr><td style="padding:5px 8px">'+escHtml(nomPers(u))+' <span style="color:var(--gray-4);font-size:12px">'+escHtml(u.email)+'</span></td>'
+      + '<td style="padding:5px 8px;text-align:center"><input type="checkbox" style="width:auto;margin:0" class="cg-acc-g" value="'+escHtml(m)+'"'+coche(a.gestionL||[], u, m===moi)+'></td>'
+      + '<td style="padding:5px 8px;text-align:center"><input type="checkbox" style="width:auto;margin:0" class="cg-acc-l" value="'+escHtml(m)+'"'+coche(a.lectureL||[], u, u.role==='admin' && m!==moi)+'></td></tr>'; };
+  return `<details class="card" id="cg-acces" style="margin-top:16px;padding:14px 16px"${a.configuree?'':' open'}><summary style="cursor:pointer;font-weight:600"><i class="ti ti-lock"></i> Qui gère et qui voit les congés ?${a.configuree ? '' : ' <span style="color:var(--orange);font-weight:400">— à enregistrer (en attendant : tous les administrateurs)</span>'}</summary>
+    <p style="font-size:12.5px;color:var(--gray-5);margin:8px 0">« Gère » = encode, corrige et supprime les congés et les droits. « Voit » = consulte le planning et les soldes.</p>
+    <table style="border-collapse:collapse;font-size:13px"><thead><tr><th style="text-align:left;padding:5px 8px">Utilisateur</th><th style="padding:5px 8px">Gère</th><th style="padding:5px 8px">Voit</th></tr></thead><tbody>${users.map(ligne).join('')}</tbody></table>
+    <div class="form-actions"><button class="btn btn-primary btn-sm" id="cg-acc-ok" onclick="cgEnregistrerAcces()"><i class="ti ti-device-floppy"></i> Enregistrer</button></div></details>`;
+}
+async function cgEnregistrerAcces(){
+  const v = cls => Array.from(document.querySelectorAll('#cg-acces .'+cls)).filter(c=>c.checked).map(c=>c.value);
+  const gestion = v('cg-acc-g'), lecture = v('cg-acc-l').filter(m=>!gestion.includes(m));
+  const moi = String((currentUser||{}).email||'').toLowerCase();
+  if(!gestion.includes(moi)){ showToast('Vous ne pouvez pas vous retirer vous-même de « Gère » : demandez à une autre personne de le faire', 'error'); return; }
+  const r = await sb.from('parametres_app').upsert({cle:'conges_acces', valeur_json:{gestion, lecture, maj_par:moi, maj_le:new Date().toISOString()}}, {onConflict:'cle'}).select('cle');
+  if(r.error || !(r.data||[]).length){ showToast('Enregistrement impossible : '+escHtml((r.error && r.error.message) || 'droits insuffisants'), 'error'); return; }
+  showToast('Accès aux congés enregistrés');
+  await cgMajMenu(); cgDessiner();
+}
+
+// ── fenêtre congé ──
+function cgEmpsChoix(sel){
+  return _cg.emps.filter(e=>e.actif!==false || String(e.id)===String(sel)).sort((a,b)=>cgNomEmp(a).localeCompare(cgNomEmp(b),'fr'))
+    .map(e=>'<option value="'+escHtml(String(e.id))+'"'+(String(e.id)===String(sel)?' selected':'')+'>'+escHtml(cgNomEmp(e))+(e.actif===false?' (sorti)':'')+'</option>').join('');
+}
+async function cgOuvrir(id, pre){
+  const g = !!(_cg.acces||{}).gestion;
+  const c = id ? _cg.conges.find(x=>String(x.id)===String(id)) : null;
+  if(id && !c){ showToast('Congé introuvable — rechargez la page', 'error'); return; }
+  if(!id && !g) return;
+  const v = c || {employe_id:(pre&&pre.employe_id)||'', type:'conge', date_debut:(pre&&pre.date)||cgIso(new Date()), date_fin:(pre&&pre.date)||cgIso(new Date()), debut_apres_midi:false, fin_matin:false, commentaire:''};
+  const dis = g ? '' : ' disabled';
+  _cg.edit = c ? String(c.id) : null;   // le solde affiché ne compte pas deux fois le congé en cours de modification
+  showModal(`<div class="modal-overlay"><div class="modal" style="max-width:620px">
+    <div class="modal-header"><h3>${c ? (g?'Modifier le congé':'Congé') : 'Nouveau congé'}</h3><button class="modal-close" onclick="closeModal()"><i class="ti ti-x"></i></button></div>
+    <div class="modal-body" id="cg-fen">
+      <div class="form-grid">
+        <div class="form-group full"><label class="field-label" for="cg-emp">Salarié *</label><select id="cg-emp" data-ordre="fixe" onchange="cgCalc()"${dis}><option value="">— Choisir —</option>${cgEmpsChoix(v.employe_id)}</select></div>
+        <div class="form-group full"><label class="field-label" for="cg-typ">Type *</label><select id="cg-typ" data-ordre="fixe" onchange="cgCalc()"${dis}>${Object.entries(CG_TYPES).map(([k,t])=>'<option value="'+k+'"'+(v.type===k?' selected':'')+'>'+escHtml(t.lib)+(t.decompte?' (déduit du solde)':'')+'</option>').join('')}</select></div>
+        <div class="form-group"><label class="field-label" for="cg-du">Du *</label><input type="date" id="cg-du" value="${escHtml(cgJ10(v.date_debut))}" onchange="cgSyncAu();cgCalc()"${dis}/>
+          <label style="display:flex;gap:6px;align-items:center;font-size:12.5px;margin-top:6px"><input type="checkbox" style="width:auto;margin:0" id="cg-am"${v.debut_apres_midi?' checked':''} onchange="cgCalc()"${dis}/> à partir de l'après-midi</label></div>
+        <div class="form-group"><label class="field-label" for="cg-au">Au (inclus) *</label><input type="date" id="cg-au" value="${escHtml(cgJ10(v.date_fin))}" onchange="cgCalc()"${dis}/>
+          <label style="display:flex;gap:6px;align-items:center;font-size:12.5px;margin-top:6px"><input type="checkbox" style="width:auto;margin:0" id="cg-pm"${v.fin_matin?' checked':''} onchange="cgCalc()"${dis}/> jusqu'à midi</label></div>
+        <div class="form-group full"><label class="field-label" for="cg-com">Commentaire</label><input id="cg-com" maxlength="500" value="${escHtml(v.commentaire||'')}" placeholder="ex. vacances d'été, mariage…"${dis}/></div>
+      </div>
+      <div id="cg-calc" style="background:var(--gray-1);border-radius:8px;padding:10px 12px;font-size:13px;margin-top:4px"></div>
+      <div class="form-actions">
+        ${c && g ? '<button class="btn btn-danger" id="cg-suppr" style="margin-right:auto" onclick="cgSupprimer(\''+escHtml(String(c.id))+'\')"><i class="ti ti-trash"></i> Supprimer</button>' : ''}
+        <button class="btn btn-secondary" onclick="closeModal()">${g?'Annuler':'Fermer'}</button>
+        ${g ? '<button class="btn btn-primary" id="cg-ok" onclick="cgEnregistrer('+(c?'\''+escHtml(String(c.id))+'\'':'null')+')"><i class="ti ti-check"></i> Enregistrer</button>' : ''}
+      </div>
+    </div></div></div>`);
+  cgCalc();
+  if(c){ try{ const m = document.querySelector('#modal-container .modal'), info = await tracInfo('conges', c.id); if(m && m.isConnected && !m.querySelector('.trac-ligne')) m.querySelector('.modal-header').insertAdjacentHTML('afterend', tracBandeauHtml(info, 'conges', c.id)); }catch(e){} }
+}
+function cgSyncAu(){ const du = el('cg-du'), au = el('cg-au'); if(du && au && (!au.value || au.value < du.value)) au.value = du.value; }
+function cgLireFen(){
+  return {employe_id: (el('cg-emp')||{}).value||'', type: (el('cg-typ')||{}).value||'conge', date_debut: (el('cg-du')||{}).value||'', date_fin: (el('cg-au')||{}).value||'',
+          debut_apres_midi: !!(el('cg-am')||{}).checked, fin_matin: !!(el('cg-pm')||{}).checked, commentaire: String((el('cg-com')||{}).value||'').trim().slice(0,500)};
+}
+// Contrôles (purs) : {erreur} ou {jours}
+function cgControler(v, autres, feries){
+  if(!v.employe_id) return {erreur:'Choisissez le salarié'};
+  if(!CG_TYPES[v.type]) return {erreur:'Type inconnu'};
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(v.date_debut) || !/^\d{4}-\d{2}-\d{2}$/.test(v.date_fin)) return {erreur:'Indiquez les dates du et au'};
+  if(v.date_fin < v.date_debut) return {erreur:'La date de fin est avant la date de début'};
+  if((new Date(v.date_fin+'T12:00:00') - new Date(v.date_debut+'T12:00:00'))/86400000 > 400) return {erreur:'Plus d\'un an : vérifiez les dates'};
+  if(v.date_debut === v.date_fin && v.debut_apres_midi && v.fin_matin) return {erreur:'Un seul jour ne peut pas commencer l\'après-midi et finir à midi'};
+  const jours = cgTotal(v, feries);
+  if(!(jours > 0)) return {erreur:'Aucun jour ouvré dans cette période (week-end ou jour férié)'};
+  const ch = (autres||[]).find(c=>String(c.employe_id)===String(v.employe_id) && cgChevauche(c, v));
+  if(ch) return {erreur:'Ce salarié a déjà un congé du '+cgDateFr(cgJ10(ch.date_debut))+' au '+cgDateFr(cgJ10(ch.date_fin))+' ('+((CG_TYPES[ch.type]||{}).lib||ch.type)+')'};
+  return {jours};
+}
+function cgCalc(){
+  const z = el('cg-calc'); if(!z) return;
+  const v = cgLireFen(); if(!v.date_debut || !v.date_fin){ z.textContent = ''; return; }
+  const y1 = Number(v.date_debut.slice(0,4))||_cg.annee, y2 = Number(v.date_fin.slice(0,4))||y1, fer = cgFeriesPlage(y1, y2);
+  const jours = cgTotal(v, fer);
+  const exclus = []; for(const d = new Date(v.date_debut+'T12:00:00'), f = new Date(v.date_fin+'T12:00:00'); d <= f && exclus.length < 20; d.setDate(d.getDate()+1)){ const iso = cgIso(d); if(fer[iso] && d.getDay()!==0 && d.getDay()!==6) exclus.push(cgDateFr(iso).slice(0,5)+' '+fer[iso]); }
+  let html = '<strong>'+cgNb(jours)+' jour'+(jours>1?'s':'')+' ouvré'+(jours>1?'s':'')+'</strong>'+(exclus.length ? ' — férié'+(exclus.length>1?'s':'')+' non compté'+(exclus.length>1?'s':'')+' : '+escHtml(exclus.join(', ')) : '');
+  if(v.type === 'conge' && v.employe_id && y1 === y2){
+    const e = _cg.emps.find(x=>String(x.id)===String(v.employe_id));
+    if(e && y1 === _cg.annee){
+      const autres = _cg.conges.filter(c=>!(_cg.edit && String(c.id)===String(_cg.edit)));
+      const avec = cgSoldes([e], autres.concat([Object.assign({}, v, {id:'__nouveau'})]), _cg.droits, y1, cgFeriesPlage(y1,y1), cgIso(new Date()))[0];
+      html += ' · solde '+y1+' au 31/12 après ce congé : <strong style="color:'+(avec.restant<0?'var(--red)':'#065F46')+'">'+cgNb(avec.restant)+' j</strong>';
+    }
+  }
+  z.innerHTML = html;
+}
+async function cgEnregistrer(id){
+  const b = el('cg-ok'); if(b) b.disabled = true;
+  const fin = msg => { if(msg) showToast(msg, 'error'); const x = el('cg-ok'); if(x) x.disabled = false; };
+  const v = cgLireFen();
+  const y1 = Number(String(v.date_debut).slice(0,4))||_cg.annee, y2 = Number(String(v.date_fin).slice(0,4))||y1;
+  const r = cgControler(v, _cg.conges.filter(c=>!id || String(c.id)!==String(id)), cgFeriesPlage(y1, y2));
+  if(r.erreur) return fin(r.erreur);
+  const ligne = Object.assign({}, v, {jours: r.jours, commentaire: v.commentaire || null});
+  const res = id ? await sb.from('conges').update(ligne).eq('id', id).select('id') : await sb.from('conges').insert(ligne).select('id');
+  if(res.error){
+    const m = String(res.error.message||'');
+    return fin(/CHEVAUCHEMENT/.test(m) ? m.replace(/^.*CONGES_CHEVAUCHEMENT\s*:\s*/, 'Refusé : ') : /row-level security|permission/i.test(m) ? 'Vous ne pouvez pas modifier les congés (accès en lecture)' : /relation|does not exist|schema cache/i.test(m) ? 'Exécutez d\'abord « '+CG_SQL+' » dans Supabase' : 'Erreur : '+escHtml(m));
+  }
+  if(!(res.data||[]).length) return fin('Enregistrement refusé par la base (droits)');
+  closeModal();
+  const e = _cg.emps.find(x=>String(x.id)===String(v.employe_id));
+  showToast((id ? 'Congé modifié' : 'Congé encodé')+' — '+cgNomEmp(e)+' · '+cgNb(r.jours)+' j');
+  await cgCharger(); cgDessiner();
+}
+async function cgSupprimer(id){
+  const c = _cg.conges.find(x=>String(x.id)===String(id)); if(!c) return;
+  const e = _cg.emps.find(x=>String(x.id)===String(c.employe_id));
+  if(!confirm('Supprimer le congé de '+cgNomEmp(e)+' du '+cgDateFr(cgJ10(c.date_debut))+' au '+cgDateFr(cgJ10(c.date_fin))+' ('+cgNb(c.jours)+' j) ?\n\nLa suppression reste visible dans le journal des modifications.')) return;
+  const r = await sb.from('conges').delete().eq('id', id).select('id');
+  if(r.error || !(r.data||[]).length){ showToast('Suppression impossible : '+escHtml((r.error && r.error.message) || 'droits insuffisants'), 'error'); return; }
+  closeModal(); showToast('Congé supprimé');
+  await cgCharger(); cgDessiner();
+}
+// ── droit annuel / report ──
+function cgOuvrirDroit(empId){
+  const y = _cg.annee, e = _cg.emps.find(x=>String(x.id)===String(empId)); if(!e) return;
+  const d = _cg.droits.find(x=>String(x.employe_id)===String(empId) && Number(x.annee)===y) || {};
+  const pr = cgDroitProrata(e, y);
+  showModal(`<div class="modal-overlay"><div class="modal" style="max-width:520px">
+    <div class="modal-header"><h3>Droit ${y} — ${escHtml(cgNomEmp(e))}</h3><button class="modal-close" onclick="closeModal()"><i class="ti ti-x"></i></button></div>
+    <div class="modal-body">
+      <div class="form-group"><label class="field-label" for="cgd-droit">Droit annuel (jours)</label><input id="cgd-droit" type="text" inputmode="decimal" value="${d.droit_jours!=null?escHtml(cgNb(d.droit_jours)):''}" placeholder="Automatique : ${escHtml(cgNb(pr.droit))} j (${CG_DROIT_DEFAUT} × ${pr.mois}/12)"/>
+        <span style="font-size:12px;color:var(--gray-5)">Laissez vide pour le calcul automatique (${CG_DROIT_DEFAUT} jours au prorata des mois de présence).</span></div>
+      <div class="form-group"><label class="field-label" for="cgd-report">Report de ${y-1} (jours)</label><input id="cgd-report" type="text" inputmode="decimal" value="${d.report_jours!=null?escHtml(cgNb(d.report_jours)):'0'}"/></div>
+      <div class="form-group"><label class="field-label" for="cgd-com">Commentaire</label><input id="cgd-com" maxlength="300" value="${escHtml(d.commentaire||'')}"/></div>
+      <div class="form-actions"><button class="btn btn-secondary" onclick="closeModal()">Annuler</button><button class="btn btn-primary" id="cgd-ok" onclick="cgEnregistrerDroit('${escHtml(String(empId))}')"><i class="ti ti-check"></i> Enregistrer</button></div>
+    </div></div></div>`);
+}
+async function cgEnregistrerDroit(empId){
+  const num = v => { const t = String(v==null?'':v).trim().replace(',', '.'); if(t==='') return null; const n = Number(t); return isFinite(n) ? Math.round(n*10)/10 : NaN; };
+  const droit = num((el('cgd-droit')||{}).value), report = num((el('cgd-report')||{}).value);
+  if(Number.isNaN(droit) || (droit!=null && (droit<0 || droit>60))) return showToast('Droit annuel : un nombre entre 0 et 60', 'error');
+  if(Number.isNaN(report) || (report!=null && (report<-60 || report>60))) return showToast('Report : un nombre entre -60 et 60', 'error');
+  const r = await sb.from('conges_droits').upsert({employe_id:empId, annee:_cg.annee, droit_jours:droit, report_jours:report||0, commentaire:String((el('cgd-com')||{}).value||'').trim()||null}, {onConflict:'employe_id,annee'}).select('id');
+  if(r.error || !(r.data||[]).length){ showToast('Enregistrement impossible : '+escHtml((r.error && r.error.message) || 'droits insuffisants'), 'error'); return; }
+  closeModal(); showToast('Droit '+_cg.annee+' enregistré');
+  await cgCharger(); cgDessiner();
+}
+// ── export Excel : planning de l'année + soldes + liste ──
+function cgExporter(){
+  if(typeof XLSX === 'undefined'){ showToast("La librairie Excel n'a pas pu être chargée — vérifiez votre connexion", 'error'); return; }
+  const y = _cg.annee, fer = cgFeriesPlage(y-1, y+1), idx = cgIndex(fer), emps = cgEmpsAffiches();
+  const jours = []; for(const d = new Date(y,0,1,12); d <= new Date(y,11,31,12); d.setDate(d.getDate()+1)) jours.push(cgIso(d));
+  const plan = [['Salarié', ...jours.map(iso=>cgDateFr(iso).slice(0,5)), 'Congés payés']];
+  emps.forEach(e=>{ let tot = 0;
+    plan.push([cgNomEmp(e), ...jours.map(iso=>{ const l = idx.get(String(e.id)+'|'+iso)||[]; if(!l.length){ const wd = new Date(iso+'T12:00:00').getDay(); return (wd===0||wd===6||fer[iso]) ? '·' : ''; }
+      const v = l.reduce((t,x)=>t+x.j.v,0); l.forEach(x=>{ if(x.c.type==='conge') tot += x.j.v; }); return CG_TYPES[l[0].c.type].court + (v<1?'½':''); }), tot]); });
+  plan.push([]); plan.push(['Légende : '+Object.values(CG_TYPES).map(t=>t.court+' = '+t.lib).join(' · ')+' · ½ = demi-journée · « · » = week-end / jour férié']);
+  const sol = [['Salarié','Droit '+y,'Report '+(y-1),'Total','Pris','Planifiés','Restant au 31/12','Maladie','Autres']];
+  cgSoldes(emps, _cg.conges, _cg.droits, y, fer, cgIso(new Date())).forEach(r=>sol.push([cgNomEmp(r.e), r.droit, r.report, r.droit+r.report, r.pris, r.prevus, r.restant, r.autres.maladie||0,
+    Object.entries(r.autres).filter(([k])=>k!=='maladie').map(([k,v])=>CG_TYPES[k].lib+' '+v).join(', ')]));
+  const lst = [['Salarié','Type','Du','Après-midi','Au','Jusqu\'à midi','Jours','Commentaire']];
+  _cg.conges.filter(c=>cgJ10(c.date_fin)>=y+'-01-01' && cgJ10(c.date_debut)<=y+'-12-31').sort((a,b)=>cgJ10(a.date_debut).localeCompare(cgJ10(b.date_debut)))
+    .forEach(c=>lst.push([cgNomEmp(_cg.emps.find(e=>String(e.id)===String(c.employe_id))), (CG_TYPES[c.type]||{}).lib||c.type, cgDateFr(cgJ10(c.date_debut)), c.debut_apres_midi?'oui':'', cgDateFr(cgJ10(c.date_fin)), c.fin_matin?'oui':'', Number(c.jours)||0, c.commentaire||'']));
+  const wb = XLSX.utils.book_new();
+  const s1 = XLSX.utils.aoa_to_sheet(plan); s1['!cols'] = [{wch:26}, ...jours.map(()=>({wch:4})), {wch:12}]; s1['!freeze'] = {xSplit:1, ySplit:1};
+  XLSX.utils.book_append_sheet(wb, s1, 'Planning '+y);
+  const s2 = XLSX.utils.aoa_to_sheet(sol); s2['!cols'] = [{wch:26},{wch:10},{wch:10},{wch:8},{wch:8},{wch:10},{wch:16},{wch:9},{wch:30}]; XLSX.utils.book_append_sheet(wb, s2, 'Soldes '+y);
+  const s3 = XLSX.utils.aoa_to_sheet(lst); s3['!cols'] = [{wch:26},{wch:20},{wch:11},{wch:10},{wch:11},{wch:12},{wch:7},{wch:40}]; XLSX.utils.book_append_sheet(wb, s3, 'Congés '+y);
+  XLSX.writeFile(wb, 'LYNEO-Conges-'+y+'.xlsx');
+}
+
 // ── NAVIGATION ───────────────────────────────────────────────
-const PAGE_TITLES = {dashboard:'Tableau de bord',chantiers:'Chantiers',fournisseurs:'Fournisseurs',pos:'Bons de commande',receptions:'Réceptions (BL)',factures:'Factures fournisseurs',utilisateurs:'Utilisateurs',clients:'Clients',devis:'Devis',factures_vente:'Factures clients',employes_rh:'Employés',formations:'Formations',astreintes:'Astreintes',interventions_sav:'Interventions (SAV)',controle:'Contrôle & clôture',documents:'Documents',detail_codes:'Détail par code ressource',heures_a_valider:'Heures à valider',corbeille:'Corbeille',demandes_facturation:'Demandes de facturation',pointages_incompletes:'Pointages à compléter'};
+const PAGE_TITLES = {conges:'Congés',dashboard:'Tableau de bord',chantiers:'Chantiers',fournisseurs:'Fournisseurs',pos:'Bons de commande',receptions:'Réceptions (BL)',factures:'Factures fournisseurs',utilisateurs:'Utilisateurs',clients:'Clients',devis:'Devis',factures_vente:'Factures clients',employes_rh:'Employés',formations:'Formations',astreintes:'Astreintes',interventions_sav:'Interventions (SAV)',controle:'Contrôle & clôture',documents:'Documents',detail_codes:'Détail par code ressource',heures_a_valider:'Heures à valider',corbeille:'Corbeille',demandes_facturation:'Demandes de facturation',pointages_incompletes:'Pointages à compléter'};
 
 // ── Pages = adresses (#/devis) : clic droit → « Ouvrir dans un nouvel onglet », Ctrl+clic, clic molette, favoris, bouton Précédent ──
 const PAGES_ADMIN = ['utilisateurs','controle','documents'];
@@ -3243,6 +3730,7 @@ function pageAutorisee(p){
   if(p==='documents' || p==='utilisateurs' || p==='controle') return daPeutVoirSync();   // direction = liste « Qui accède à Documents ? »   // administrateurs figurant dans l'une des deux listes (ou tous, tant que la liste n'est pas enregistrée)
   if(PAGES_ADMIN.includes(p)) return !!currentUser && currentUser.role==='admin';
   if(p==='employes_rh' || p==='formations' || p==='astreintes') return !!currentUser && peutVoirSalaires();
+  if(p==='conges') return congesPeutVoirSync();
   return true;
 }
 // Clic simple : on reste dans cet onglet. Ctrl/Cmd/Maj + clic (ou clic molette, clic droit) : on laisse le navigateur ouvrir un nouvel onglet.
@@ -3294,7 +3782,7 @@ function navigate(page, depuisAdresse){
 }
 
 function pageRenderers(){
-  return {dashboard:renderDashboard,chantiers:renderChantiers,fournisseurs:renderFournisseurs,pos:renderPOS,receptions:renderReceptions,factures:renderFactures,utilisateurs:renderUtilisateurs,clients:renderClients,devis:renderDevis,factures_vente:renderFacturesVente,employes_rh:renderEmployesRH,formations:renderFormations,astreintes:renderAstreintes,interventions_sav:renderInterventionsSAV,controle:renderControle,documents:renderDocuments,detail_codes:renderDetailCodes,heures_a_valider:renderHeuresAValider,corbeille:renderCorbeille,demandes_facturation:renderDemandesFacturation,pointages_incompletes:renderPointagesIncompletes};
+  return {conges:renderConges,dashboard:renderDashboard,chantiers:renderChantiers,fournisseurs:renderFournisseurs,pos:renderPOS,receptions:renderReceptions,factures:renderFactures,utilisateurs:renderUtilisateurs,clients:renderClients,devis:renderDevis,factures_vente:renderFacturesVente,employes_rh:renderEmployesRH,formations:renderFormations,astreintes:renderAstreintes,interventions_sav:renderInterventionsSAV,controle:renderControle,documents:renderDocuments,detail_codes:renderDetailCodes,heures_a_valider:renderHeuresAValider,corbeille:renderCorbeille,demandes_facturation:renderDemandesFacturation,pointages_incompletes:renderPointagesIncompletes};
 }
 
 // Après une action dans une fenêtre (changer un statut, supprimer...), on rafraîchit la page
@@ -4114,6 +4602,24 @@ function selCentresInstaller(s){
   s.addEventListener('change', ()=>{ if(document.activeElement !== inp) inp.value = selCentresLabel(s); });
   s._rechSync = () => { if(!inp.isConnected) return; if(document.activeElement !== inp && inp.value !== selCentresLabel(s)) inp.value = selCentresLabel(s); inp.disabled = s.disabled; };
 }
+// 30/11 : tableau plus large que l'écran → une 2e barre de défilement horizontale au-dessus, synchronisée avec celle du bas
+function twBarresHaut(){
+  document.querySelectorAll('.table-wrap').forEach(w=>{
+    if(['fac-liste','fv-liste'].includes(w.id)) return;   // ces deux listes ont déjà leur propre barre du haut
+    let b = w.previousElementSibling; if(!(b && b.classList && b.classList.contains('tw-haut'))) b = null;
+    const deborde = w.scrollWidth > w.clientWidth + 2;
+    if(!deborde){ if(b && b.style.display !== 'none') b.style.display = 'none'; return; }
+    if(!b){
+      b = document.createElement('div'); b.className = 'tw-haut'; b.setAttribute('aria-hidden', 'true'); b.appendChild(document.createElement('div'));
+      w.parentNode.insertBefore(b, w);
+      b.addEventListener('scroll', ()=>{ if(w.scrollLeft !== b.scrollLeft) w.scrollLeft = b.scrollLeft; });
+      w.addEventListener('scroll', ()=>{ if(b.scrollLeft !== w.scrollLeft) b.scrollLeft = w.scrollLeft; });
+    }
+    if(b.style.display === 'none') b.style.display = '';
+    const lg = w.scrollWidth + 'px'; if(b.firstChild.style.width !== lg) b.firstChild.style.width = lg;
+  });
+}
+window.addEventListener('resize', ()=>{ try{ twBarresHaut(); }catch(e){} });
 // Après chaque changement de l'écran : trie les listes déroulantes et remet en ordre les tableaux
 let _triEnCours = false;
 const _obsTri = new MutationObserver(()=>{
@@ -4128,6 +4634,7 @@ const _obsTri = new MutationObserver(()=>{
     document.querySelectorAll('select:not([data-rech-ok])').forEach(selCentresInstaller);
     document.querySelectorAll('select[data-rech-ok]').forEach(x=>{ if(x._rechSync) x._rechSync(); });
     if(!document.querySelector('input.sel-recherche:focus')) document.querySelectorAll('.sel-recherche-liste').forEach(x=>x.remove());
+    twBarresHaut();
   }catch(e){ console.warn('tri', e); }
   finally{ _obsTri.takeRecords(); _triEnCours = false; }
 });
@@ -4770,8 +5277,8 @@ async function openChantierDetail(chantierId, tab){
       + '</tr></thead><tbody>'
       + facsFourn.map(f=>{
           const enRetard = f.date_echeance && f.date_echeance < new Date().toISOString().split('T')[0] && f.statut!=='payee';
-          return '<tr>'
-            +'<td style="padding:9px 12px;border-bottom:1px solid var(--gray-2)"><strong class="td-primary">'+f.numero_facture_fournisseur+'</strong></td>'
+          return '<tr class="ch-facf-ligne" data-fac="'+escHtml(String(f.id))+'" style="cursor:pointer" title="Ouvrir la facture" onclick="closeModal();openFacDetail(this.dataset.fac)">'
+            +'<td style="padding:9px 12px;border-bottom:1px solid var(--gray-2)"><strong class="td-primary" style="color:var(--blue)">'+escHtml(f.numero_facture_fournisseur||'—')+'</strong></td>'
             +(montreInterventions ? '<td style="padding:9px 12px;border-bottom:1px solid var(--gray-2);font-weight:600;color:var(--blue)">'+escHtml((intervCentre.find(i=>i.id===f.intervention_id)||{}).ref||'')+'</td>' : '')
             +'<td style="padding:9px 12px;border-bottom:1px solid var(--gray-2)">'+fmtDate(f.date_facture)+'</td>'
             +'<td style="padding:9px 12px;border-bottom:1px solid var(--gray-2);color:'+(enRetard?'var(--red)':'inherit')+'">'+fmtDate(f.date_echeance)+(enRetard?' ⚠️':'')+'</td>'
@@ -7570,7 +8077,9 @@ function poCentresPermis(liste, interne, garderId){
 }
 const PO_NOTE_INTERNES = '<div class="po-note-internes" style="font-size:11.5px;color:var(--gray-5);margin-top:3px">Commandes : chantiers P… / CF…, centres SAV et STOCK. Frais généraux (F…) : facture sans commande.</div>';
 async function openNewPO(){
+  _poPdfsImportes = [];
   const interne = await poPeutCentresInternes();
+  const champRecept = await poRecChampHtml('');
   poLignes = [{description:'',reference_article:'',quantite:1,unite:'u',prix_unitaire_ht:0,taux_tva:17}];
   const chantsOpts = cfGroupesAchat(poCentresPermis(await poCentresCommande(), interne, ''), '');
   const foursOpts = _foursActive.filter(f=>!f.employe_id).map(f=>`<option value="${escHtml(f.id)}">${escHtml(f.nom)}</option>`).join('');   // pas de salariés (notes de frais)
@@ -7581,6 +8090,7 @@ async function openNewPO(){
         <div class="form-group"><label class="field-label">Chantier *</label><select id="po-chantier" onchange="majInterventionAchat('po','purchase_orders_lyneo')"><option value="">— Sélectionner —</option>${chantsOpts}</select>${interne ? '' : PO_NOTE_INTERNES}</div>
         ${htmlChampIntervention('po').replace('id="po-int-wrap"', 'id="po-int-wrap" data-oblige="1"').replace('(facultatif)', '*')}
         <div class="form-group"><label class="field-label">Fournisseur *</label><div style="display:flex;gap:6px"><select id="po-four" style="flex:1"><option value="">— Sélectionner —</option>${foursOpts}</select>${boutonsFournisseurRapide('po-four')}</div></div>
+        ${champRecept}
       </div>
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
         <strong style="font-size:13px">Lignes de commande</strong>
@@ -8231,6 +8741,7 @@ async function poImporterPdf(input){
     const remplace = poLignes.every(vide);
     poLignes = (remplace ? [] : poLignes.filter(l=>!vide(l))).concat(r.lignes);
     renderPoLignes();
+    if(!_poPdfsImportes.some(x=>x.name===f.name && x.size===f.size)) _poPdfsImportes.push(f);   // 01/12 : joint à la commande à sa création
     // fournisseur et observations, seulement s'ils sont encore vides
     const sel = el('po-four'), four = a.choisirFournisseur ? null : (_foursActive||[]).find(x=>(fmtPdf.four || new RegExp(fmtPdf.nom, 'i')).test(x.nom||''));
     if(sel && !sel.value && four) sel.value = four.id;
@@ -8242,7 +8753,8 @@ async function poImporterPdf(input){
     const deja = cles.length ? (_pos||[]).filter(p=>cles.some(c=>pdfBlNorm(p.observations).includes(pdfBlNorm(c)))) : [];
     poAfficherImport(`<div><i class="ti ti-circle-check"></i> <strong>${r.lignes.length} ligne${r.lignes.length>1?'s':''} importée${r.lignes.length>1?'s':''}</strong> — ${escHtml(ref)}${remplace?'':' (ajoutées après les lignes déjà saisies)'} — ${a.sansPrix ? 'Bon de livraison sans prix : <strong>'+est.estimes+' prix estimé'+(est.estimes>1?'s':'')+'</strong> (dernier prix connu chez ce fournisseur)'+(est.manquants ? ', <strong style="color:var(--orange)">'+est.manquants+' à compléter</strong> (0 €)' : '')+'. Total HT estimé '+fmt(r.total)+' — les prix réels viendront de la facture.' : 'Total HT '+fmt(r.total)+' = PDF, TTC du PDF '+fmt(a.totaux.ttc)+'.'}${sel && four && String(sel.value)===String(four.id) ? '' : ' <strong>Choisissez le fournisseur.</strong>'} Vérifiez puis « Créer la commande ».</div>`
       + (deja.length ? `<div style="color:var(--red);margin-top:4px"><i class="ti ti-alert-triangle"></i> Cette confirmation semble déjà importée : ${deja.map(p=>escHtml(p.numero)).join(', ')}${a.libDoc==='Facture' ? ` — pour ne pas créer de doublon : ${deja.map(p=>'<button type="button" class="btn btn-secondary btn-sm po-ouvrir-completer" data-po="'+escHtml(String(p.id))+'" onclick="closeModal();openEditPO(this.dataset.po)">Ouvrir '+escHtml(p.numero)+' et compléter ses prix</button>').join(' ')}` : ''}</div>` : '')
-      + (r.avert.length ? `<ul style="margin:6px 0 0 18px;color:var(--orange)">${r.avert.map(x=>'<li>'+escHtml(x)+'</li>').join('')}</ul>` : ''), true);
+      + (r.avert.length ? `<ul style="margin:6px 0 0 18px;color:var(--orange)">${r.avert.map(x=>'<li>'+escHtml(x)+'</li>').join('')}</ul>` : '')
+      + `<div class="po-pdf-joint" style="margin-top:4px;color:var(--gray-6)"><i class="ti ti-paperclip"></i> Le PDF sera joint à la commande (Documents joints).</div>`, true);
   }catch(e){
     poAfficherImport('<i class="ti ti-alert-circle"></i> Lecture du PDF impossible : '+escHtml((e && e.message) || e)+'. Utilisez « Importer Excel » en attendant.', false);
   }finally{ const b2 = el('po-pdf-btn'); if(b2) b2.style.opacity = ''; }
@@ -8270,6 +8782,7 @@ async function savePO(marquerEnvoyee){
   const {data:po,error} = await sb.from('purchase_orders_lyneo').insert({
     numero:num, chantier_id, fournisseur_id, cree_par:currentUser.id,
     ...achatIntervPayload('po', null),
+    ...(_poRecOk ? {receptionnaire_id: poRecValeur()} : {}),
 
     observations:el('po-obs').value
   }).select().single();
@@ -8280,16 +8793,46 @@ async function savePO(marquerEnvoyee){
     prix_unitaire_ht:parseFloat(l.prix_unitaire_ht)||0,
     taux_tva:tvaNum(l.taux_tva)
   })));
+  let jointPdf = '';
+  if(_poPdfsImportes.length){
+    const fichiers = _poPdfsImportes.slice(); _poPdfsImportes = [];
+    const rj = await uploadAnnexesPO(fichiers, po.id, {silencieux:true});
+    jointPdf = rj.reussis ? ' — PDF du fournisseur joint' : '';
+  }
   if(marquerEnvoyee===true){
     await sb.from('purchase_orders_lyneo').update({statut:'envoyee',envoye_le:new Date().toISOString()}).eq('id',po.id);
-    showToast('Commande créée et marquée envoyée — '+num);
+    showToast('Commande créée et marquée envoyée — '+num+jointPdf);
   } else {
-    showToast('Commande créée — '+num);
+    showToast('Commande créée — '+num+jointPdf);
   }
   closeModal(); renderPOS();
 }
 
 // Quelle étape est possible sur une commande : réceptionner (envoyée ou déjà partiellement reçue) / facturer (au moins une réception) — comme « Recevoir » et « Créer la facture » d'Odoo Achats.
+// 30/11 : salarié qui réceptionnera la commande (colonne purchase_orders_lyneo.receptionnaire_id — migration-bc-receptionnaire.sql)
+let _poRecOk = null, _poRecEmps = null;
+async function poRecDetecter(){
+  if(_poRecOk === null){ try{ const t = await sb.from('purchase_orders_lyneo').select('receptionnaire_id').limit(1); _poRecOk = !t.error; }catch(e){ _poRecOk = false; } }
+  return _poRecOk;
+}
+async function poRecEmployes(){
+  if(_poRecEmps) return _poRecEmps;
+  let r = await sb.from('employes_rh').select('id,nom,prenom,email,email_pro,telephone_pro,actif').order('nom');
+  if(r.error) r = await sb.from('employes_rh').select('id,nom,prenom,email,actif').order('nom');
+  _poRecEmps = (r.data||[]);
+  return _poRecEmps;
+}
+async function poRecChampHtml(valeur){
+  const ok = await poRecDetecter();
+  const emps = ok ? await poRecEmployes() : [];
+  const v = valeur == null ? '' : String(valeur);
+  const opts = emps.filter(e=>e.actif!==false || String(e.id)===v).sort((a,b)=>nomPers(a).localeCompare(nomPers(b),'fr'))
+    .map(e=>'<option value="'+escHtml(String(e.id))+'"'+(String(e.id)===v?' selected':'')+'>'+escHtml(nomPers(e))+(e.actif===false?' (inactif)':'')+'</option>').join('');
+  return '<div class="form-group"><label class="field-label" for="po-recept">Réceptionné par <span style="font-weight:400;text-transform:none">(salarié — sur le PDF, et en copie de l\'e-mail)</span></label>'
+    + '<select id="po-recept" data-ordre="fixe"'+(ok?'':' disabled')+'><option value="">— Personne désignée —</option>'+opts+'</select>'
+    + (ok ? '' : '<div class="po-recept-sql" style="font-size:11.5px;color:var(--orange);margin-top:3px">Indisponible : exécutez « migration-bc-receptionnaire.sql » dans Supabase.</div>') + '</div>';
+}
+const poRecValeur = () => { const s = el('po-recept'); return (s && !s.disabled && s.value) ? s.value : null; };
 const poPeutEtreReceptionnee = po => !!po && ['envoyee','rec_partielle'].includes(po.statut);
 const poPeutEtreFacturee = po => !!po && ['rec_partielle','rec_totale'].includes(po.statut);
 // Imputation (chantier / intervention SAV) de chaque facture liée à une commande, comparée à celle de la commande.
@@ -8347,6 +8890,8 @@ async function openPODetail(poId){
   }
   const chant = _chantiersActive.find(c=>c.id===po.chantier_id) || po.chantiers_lyneo;
   const refIntPO = po.intervention_id ? await refIntervention(po.intervention_id) : '';
+  let recept = null;   // 30/11 : salarié qui réceptionne
+  if(po.receptionnaire_id){ try{ recept = (await poRecEmployes()).find(e=>String(e.id)===String(po.receptionnaire_id)) || null; }catch(e){ recept = null; } }
   const imputFacs = await imputationsFacturesPO(po, facs, chant);
 
   // Étapes du flux d'achat (comme les boutons d'étape d'Odoo Achats) : on réceptionne tant qu'il reste de la marchandise, on facture ce qui a été reçu
@@ -8391,6 +8936,7 @@ async function openPODetail(poId){
       <div class="info-grid">
         <div class="info-item"><label>Fournisseur</label><span><strong>${escHtml(four?.nom||'—')}</strong></span></div>
         <div class="info-item"><label>Chantier</label><span id="po-det-chantier">${escHtml(libChantierAchat(chant))||'—'}</span></div>
+        ${po.receptionnaire_id ? '<div class="info-item"><label>Réceptionné par</label><span id="po-det-recept">'+escHtml(recept ? libReceptionnaire(recept) : '—')+'</span></div>' : ''}
         ${refIntPO ? `<div class="info-item"><label>Intervention SAV</label><span style="font-weight:600;color:var(--blue)">${escHtml(refIntPO)}</span></div>` : ''}
         <div class="info-item"><label>Client</label><span>${escHtml(chant?.client||po.chantiers?.client||'—')}</span></div>
         <div class="info-item"><label>Date commande</label><span>${fmtDate(po.date_creation)}</span></div>
@@ -8443,11 +8989,13 @@ async function openPODetail(poId){
         <div class="totaux-row ttc"><span>TOTAL TTC</span><span>${fmt(po.total_ttc)}</span></div>
       </div></div>
       ${blsHtml}${facsHtml}
+      <div id="po-docs-zone" data-po="${escHtml(String(poId))}" style="margin-top:6px"></div>
     </div>
   </div></div>`);
 
   // Store for PDF
-  window._detailPO = {po, lignes, fournisseur:four, chantier:chant, refInt: refIntPO};
+  window._detailPO = {po, lignes, fournisseur:four, chantier:chant, refInt: refIntPO, recept};
+  await poDocsAfficher(poId);
 }
 
 async function markSent(poId){
@@ -8526,7 +9074,7 @@ async function envpoLigneChantier(po, ch){
       if(r && r.data){
         const a = [t(r.data.nom_site), t(r.data.adresse_site)].filter(Boolean).join(' - ');
         if(a) adr = a;
-        if(t(r.data.ref)) lib = [lib, 'intervention ' + t(r.data.ref)].filter(Boolean).join(' — ');
+        if(t(r.data.ref)) lib = estNumeroSav(ch) ? libRefAchat(ch, t(r.data.ref)) : [lib, 'intervention ' + t(r.data.ref)].filter(Boolean).join(' — ');   // 30/11 : SAV260572 (SAV2)
       }
     }
   }catch(e){}
@@ -8535,13 +9083,15 @@ async function envpoLigneChantier(po, ch){
 }
 async function envoyerPOParEmail(poId){
   if(!window._detailPO) return;
-  const {po, fournisseur, chantier} = window._detailPO;
-  const dest = (fournisseur && fournisseur.email) || '';
+  const {po, fournisseur, chantier, recept} = window._detailPO;
+  const mailRecept = recept ? String(recept.email_pro || recept.email || '').trim() : '';   // 30/11 : le salarié qui réceptionne reçoit aussi le bon
+  const dest = [(fournisseur && fournisseur.email) || '', EMAIL_RE.test(mailRecept) ? mailRecept : ''].filter(Boolean).join('; ');
   const sujet = `Bon de commande ${po.numero} — LYNEO`;
   const ligneChantier = await envpoLigneChantier(po, chantier);
+  const ligneRecept = recept ? 'Réception de la livraison : ' + libReceptionnaire(recept) + '.' : '';
   const corps = `Bonjour,
 
-Veuillez trouver ci-joint notre bon de commande ${po.numero}.${ligneChantier ? '\n' + ligneChantier : ''}
+Veuillez trouver ci-joint notre bon de commande ${po.numero}.${ligneChantier ? '\n' + ligneChantier : ''}${ligneRecept ? '\n' + ligneRecept : ''}
 
 Merci de bien vouloir nous confirmer la bonne réception de cette commande.
 
@@ -8559,7 +9109,7 @@ ${signatureEmail()}`;
     <div class="modal-body">
       <div class="form-group"><label class="field-label" for="envpo-a">À (e-mail du fournisseur)</label>
         <input id="envpo-a" type="text" value="${escHtml(dest)}" placeholder="commandes@fournisseur.lu" autocomplete="off"/>
-        ${dest ? '' : '<div id="envpo-sans-adresse" style="font-size:12px;color:var(--orange);margin-top:4px"><i class="ti ti-alert-triangle"></i> Aucune adresse e-mail sur la fiche de ce fournisseur : saisissez-la ici (et ajoutez-la dans Fournisseurs pour la prochaine fois).</div>'}</div>
+        ${(fournisseur && fournisseur.email) ? '' : '<div id="envpo-sans-adresse" style="font-size:12px;color:var(--orange);margin-top:4px"><i class="ti ti-alert-triangle"></i> Aucune adresse e-mail sur la fiche de ce fournisseur : saisissez-la ici (et ajoutez-la dans Fournisseurs pour la prochaine fois).</div>'}</div>
       <div class="form-group"><label class="field-label" for="envpo-sujet">Objet</label><input id="envpo-sujet" value="${escHtml(sujet)}" autocomplete="off"/></div>
       <div class="form-group"><label class="field-label" for="envpo-corps">Message</label><textarea id="envpo-corps" rows="8">${escHtml(corps)}</textarea></div>
       <div id="envpo-pj" style="font-size:13px;background:var(--gray-1);border:1px solid var(--gray-3);border-radius:var(--radius-sm);padding:8px 12px;margin-bottom:14px"><i class="ti ti-loader"></i> Préparation du PDF…</div>
@@ -9758,8 +10308,17 @@ async function baixarPdfBytes(bytes, filename){
   setTimeout(()=>URL.revokeObjectURL(url), 4000);
 }
 
+// 30/11 : référence d'un achat — commande SAV : « SAV260572 (SAV2) » ; chantier P / CF : comme avant
+const estNumeroSav = c => !!c && (c.type_centre === 'sav' || /^SAV\b/i.test(String(c.numero||'').trim()));
+function libRefAchat(chantier, refInt){
+  const ref = String(refInt||'').trim();
+  if(ref && estNumeroSav(chantier)) return ref + (chantier.numero ? ' (' + String(chantier.numero).replace(/\s+/g,'') + ')' : '');
+  return (libChantierAchat(chantier)||'—') + (ref ? ' — Intervention ' + ref : '');
+}
+// 30/11 : « Réceptionné par » : nom + GSM professionnel du salarié
+const libReceptionnaire = e => e ? (nomPers(e) + (String(e.telephone_pro||'').trim() ? ' · GSM ' + String(e.telephone_pro).trim() : '')) : '';
 // Configuration du PDF d'un bon de commande (fonction pure : sert aussi à l'exemple de la page Documents)
-function configPdfPO(po, lignes, fournisseur, chantier, refInt){
+function configPdfPO(po, lignes, fournisseur, chantier, refInt, recept){
   return {
     docType: 'BON DE COMMANDE',
     dates: [
@@ -9772,7 +10331,8 @@ function configPdfPO(po, lignes, fournisseur, chantier, refInt){
       {label:'Fournisseur', lines:[fournisseur?.nom||'—', fournisseur?.adresse||'', ((fournisseur?.code_postal||'')+' '+(fournisseur?.ville||'')).trim(), fournisseur?.numero_tva?('TVA : '+fournisseur.numero_tva):'']}
     ],
     refRow: [
-      {label:'Chantier', value: (libChantierAchat(chantier)||'—') + (refInt ? ' — Intervention ' + refInt : '')},
+      {label: estNumeroSav(chantier) && refInt ? 'Intervention SAV' : 'Chantier', value: libRefAchat(chantier, refInt)},
+      ...(recept ? [{label:'Réceptionné par', value: libReceptionnaire(recept)}] : []),
       {label:'Conditions de paiement', value: fournisseur?.conditions_paiement||'30 jours'}
     ],
     sectionTitle: 'Détail de la commande',
@@ -9801,8 +10361,8 @@ function configPdfPO(po, lignes, fournisseur, chantier, refInt){
 // PDF d'un bon de commande, en mémoire (sert au téléchargement, à l'e-mail et au partage)
 async function pdfBytesPO(){
   await entrepriseChargee();
-  const {po, lignes, fournisseur, chantier, refInt} = window._detailPO;
-  const bytes = await LyneoPDF.generate(window.PDFLib, LYNEO_LOGO_B64, configPdfPO(po, lignes, fournisseur, chantier, refInt));
+  const {po, lignes, fournisseur, chantier, refInt, recept} = window._detailPO;
+  const bytes = await LyneoPDF.generate(window.PDFLib, LYNEO_LOGO_B64, configPdfPO(po, lignes, fournisseur, chantier, refInt, recept));
   return {bytes, nom: `${po.numero}.pdf`};
 }
 async function downloadPDF_PO(poId){
@@ -9853,6 +10413,141 @@ async function renderReceptions(){
       </div>
     </div>`;
   afficherReceptions();
+}
+
+// ── DOCUMENTS JOINTS DES BONS DE COMMANDE (confirmation de commande du fournisseur, offre…) — 01/12/2026 ─────────────────
+// Table anexos_po (script « migration-anexos-po.sql »), fichiers dans le Storage (bucket Documents, dossier bons_commande/<id>/).
+// Même fonctionnement que les réceptions. Sans le script : la fiche l'indique, rien n'est envoyé au stockage.
+const SQL_ANEXOS_PO = 'migration-anexos-po.sql';
+const _anexosPO = {sqlOk:null};
+let _poPdfsImportes = [];        // PDF lus par « Importer PDF fournisseur » : joints à la commande à sa création
+let _poDocsDetail = [];
+const erreurTableAnexosPO = err => !!err && (['PGRST205','42P01'].includes(err.code)
+  || /Could not find the table|relation "?(public\.)?anexos_po"? does not exist|Could not find the '[a-z_]+' column of 'anexos_po'/i.test(err.message||''));
+async function verifierTableAnexosPO(){
+  if(_anexosPO.sqlOk===true) return true;
+  try{
+    const r = await sb.from('anexos_po').select('id').limit(1);
+    if(r.error){ if(erreurTableAnexosPO(r.error)){ _anexosPO.sqlOk = false; return false; } return null; }
+    _anexosPO.sqlOk = true; return true;
+  }catch(e){ return null; }
+}
+async function chargerAnexesPO(poId){
+  try{
+    const r = await sb.from('anexos_po').select('*,utilisateurs(nom,prenom)').eq('po_id',poId).order('created_at',{ascending:false});
+    if(r.error){
+      if(erreurTableAnexosPO(r.error)){ _anexosPO.sqlOk = false; return {ok:false, manque:true, data:[]}; }
+      return {ok:false, manque:false, erreur:r.error.message, data:[]};
+    }
+    _anexosPO.sqlOk = true;
+    return {ok:true, data:r.data||[]};
+  }catch(e){ return {ok:false, manque:false, erreur:(e&&e.message)||String(e), data:[]}; }
+}
+function htmlAnexesPO(anexos, poId){
+  _poDocsDetail = [];
+  if(!anexos || !anexos.length) return '<p id="po-docs-vide" style="font-size:13px;color:var(--gray-4);margin:4px 0 8px">Aucun document joint</p>';
+  return anexos.map(a=>{
+    const sur = /^https?:\/\//i.test(a.url||'');
+    let idx = -1;
+    if(sur){ idx = _poDocsDetail.length; _poDocsDetail.push({url:a.url, nom:a.nome_ficheiro, tipo:a.tipo}); }
+    const info = `${a.tamanho?tailleFichier(a.tamanho)+' — ':''}Ajouté${a.utilisateurs?' par '+escHtml(nomPers(a.utilisateurs)):''} le ${fmtDate(a.created_at)}`;
+    return `<div class="po-annexe" data-id="${escHtml(a.id)}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:9px 12px;border:1px solid var(--gray-3);border-radius:var(--radius);margin-bottom:6px;background:#fff">
+      <div style="display:flex;align-items:center;gap:10px;min-width:0">
+        <i class="ti ${/pdf/i.test(a.tipo||'')||/\.pdf$/i.test(a.nome_ficheiro||'')?'ti-file-type-pdf':'ti-file'}" style="font-size:22px;color:var(--blue)"></i>
+        <div style="min-width:0"><div style="font-weight:600;font-size:13px;word-break:break-word">${escHtml(a.nome_ficheiro)}</div>
+        <div style="font-size:11px;color:var(--gray-5)">${info}</div></div>
+      </div>
+      <div style="display:flex;gap:6px">
+        ${idx>=0 && apPrevisualisable({nom:a.nome_ficheiro, tipo:a.tipo}) ? `<button class="btn btn-secondary btn-sm" data-apercu-po="${idx}" onclick="ouvrirApercu(_poDocsDetail, ${idx}, false)" title="Aperçu à droite"><i class="ti ti-eye"></i> Aperçu</button>` : ''}
+        <a href="${sur?escHtml(a.url):'#'}" target="_blank" rel="noopener" class="btn btn-secondary btn-sm" title="Ouvrir dans un nouvel onglet"><i class="ti ti-external-link"></i></a>
+        <button class="btn btn-danger btn-sm" data-suppr-po="${escHtml(a.id)}" onclick="deleteAnnexePO('${escHtml(a.id)}','${escHtml(poId)}')" title="Supprimer"><i class="ti ti-trash"></i></button>
+      </div>
+    </div>`;
+  }).join('');
+}
+function htmlSectionAnexesPO(poId, ax){
+  const id = escHtml(poId);
+  const titre = n => `<div class="section-title"><span><i class="ti ti-paperclip"></i> Documents joints${n==null?'':' (<span id="po-docs-n">'+n+'</span>)'}</span></div>`;
+  if(ax.manque) return `${titre(null)}<div class="alert alert-info" id="po-docs-sql"><i class="ti ti-info-circle"></i> Pour joindre la confirmation de commande du fournisseur, exécutez d'abord <strong>${SQL_ANEXOS_PO}</strong> dans Supabase → SQL Editor (une seule fois).</div>`;
+  if(!ax.ok) return `${titre(null)}<div class="alert alert-warning" id="po-docs-erreur"><i class="ti ti-alert-triangle"></i> Les documents n'ont pas pu être lus pour le moment. Fermez et rouvrez la commande.</div>`;
+  return `${titre(ax.data.length)}
+    <div id="po-drop-zone" style="border:2px dashed var(--gray-3);border-radius:var(--radius);padding:12px;margin:0 0 8px;text-align:center;background:var(--gray-1)"
+      ondragover="event.preventDefault();this.style.borderColor='var(--blue)';this.style.background='var(--blue-light)'"
+      ondragleave="this.style.borderColor='var(--gray-3)';this.style.background='var(--gray-1)'"
+      ondrop="deposerAnnexesPO(event,'${id}')">
+      <label class="btn btn-secondary btn-sm" style="cursor:pointer"><i class="ti ti-cloud-upload"></i> Joindre la confirmation de commande
+        <input type="file" id="po-doc-input" multiple style="display:none" onchange="uploadAnnexesPO(this.files,'${id}').then(()=>{ this.value=''; })"/></label>
+      <p style="font-size:11px;color:var(--gray-4);margin-top:6px">ou glissez-la ici — PDF, offre, e-mail… — max 10 MB par fichier</p>
+    </div>
+    <div id="po-upload-progress" style="display:none;margin-bottom:8px"><div style="background:var(--gray-2);border-radius:4px;height:6px"><div id="po-progress-bar" style="background:var(--blue);height:6px;border-radius:4px;width:0%"></div></div><div id="po-progress-text" style="font-size:11px;color:var(--gray-5);margin-top:3px"></div></div>
+    <div id="po-annexes-liste" data-po="${id}">${htmlAnexesPO(ax.data, poId)}</div>`;
+}
+async function poDocsAfficher(poId){
+  const z = el('po-docs-zone'); if(!z || z.dataset.po!==String(poId)) return;
+  const ax = await chargerAnexesPO(poId);
+  const z2 = el('po-docs-zone'); if(!z2 || z2.dataset.po!==String(poId)) return;     // une autre fiche a été ouverte entre-temps
+  z2.innerHTML = htmlSectionAnexesPO(poId, ax);
+}
+async function rafraichirAnexesPO(poId){
+  const zone = el('po-annexes-liste');
+  if(!zone || zone.dataset.po!==String(poId)) return;
+  const r = await chargerAnexesPO(poId);
+  if(!r.ok) return;
+  const z2 = el('po-annexes-liste');
+  if(z2 && z2.dataset.po===String(poId)){ z2.innerHTML = htmlAnexesPO(r.data, poId); const n = el('po-docs-n'); if(n) n.textContent = r.data.length; }
+}
+function deposerAnnexesPO(event, poId){
+  event.preventDefault();
+  const z = el('po-drop-zone'); if(z){ z.style.borderColor = 'var(--gray-3)'; z.style.background = 'var(--gray-1)'; }
+  return uploadAnnexesPO(event.dataTransfer.files, poId);
+}
+async function uploadAnnexesPO(files, poId, opts){
+  files = Array.from(files||[]); opts = opts || {};
+  const res = {reussis:0, manque:false};
+  if(!files.length) return res;
+  if((await verifierTableAnexosPO())===false){
+    res.manque = true;
+    showToast(opts.silencieux ? `Commande créée, mais le PDF n'a pas été joint : exécutez d'abord ${SQL_ANEXOS_PO} dans Supabase` : `Exécutez d'abord ${SQL_ANEXOS_PO} dans Supabase`, 'error');
+    return res;
+  }
+  const progress = el('po-upload-progress'), bar = el('po-progress-bar'), txt = el('po-progress-text');
+  if(progress) progress.style.display = 'block';
+  let derniere = null;
+  for(let i=0;i<files.length;i++){
+    const file = files[i];
+    if(file.size > MAX_FICHIER_BL){ showToast(`${escHtml(file.name)} dépasse 10MB — ignoré`,'error'); continue; }
+    if(bar) bar.style.width = Math.round((i/files.length)*100)+'%';
+    if(txt) txt.textContent = `Envoi ${i+1}/${files.length} : ${file.name}`;
+    const path = `bons_commande/${poId}/${Date.now()}_${i}_${nomSurStockage(file.name)}`;
+    const up = await sb.storage.from('Documents').upload(path, file, {upsert:false});
+    if(up.error){ showToast('Erreur upload: '+escHtml(up.error.message),'error'); derniere = up.error.message; continue; }
+    const {data:urlData} = sb.storage.from('Documents').getPublicUrl(path);
+    const ins = await sb.from('anexos_po').insert({po_id:poId, nome_ficheiro:file.name, url:urlData.publicUrl, tamanho:file.size,
+      tipo:file.type||null, carregado_por:(currentUser&&currentUser.id)||null});
+    if(ins.error){
+      try{ await sb.storage.from('Documents').remove([path]); }catch(e){}
+      if(erreurTableAnexosPO(ins.error)){ _anexosPO.sqlOk = false; res.manque = true; showToast(`Exécutez d'abord ${SQL_ANEXOS_PO} dans Supabase`, 'error'); derniere = ins.error.message; break; }
+      showToast('Erreur: '+escHtml(ins.error.message),'error'); derniere = ins.error.message; continue;
+    }
+    res.reussis++;
+  }
+  if(bar) bar.style.width = '100%';
+  if(progress) setTimeout(()=>{ progress.style.display='none'; if(bar) bar.style.width='0%'; }, 600);
+  if(res.reussis>0 && !opts.silencieux) showToast(res.reussis>1 ? `${res.reussis} documents ajoutés` : 'Document ajouté');
+  else if(res.reussis===0 && derniere && !res.manque) showToast("Aucun document n'a pu être ajouté", 'error');
+  await rafraichirAnexesPO(poId);
+  return res;
+}
+async function deleteAnnexePO(id, poId){
+  const {data:a} = await sb.from('anexos_po').select('*').eq('id',id).maybeSingle();
+  if(!a){ showToast('Document introuvable','error'); await rafraichirAnexesPO(poId); return; }
+  if(!confirm('Supprimer ce document ?')) return;
+  const r = await sb.from('anexos_po').delete().eq('id',id).select();
+  if(r.error){ showToast('Erreur: '+escHtml(r.error.message),'error'); return; }
+  if(!r.data || r.data.length===0){ showToast("Suppression refusée par la base de données (droits d'accès)", 'error'); return; }
+  await supprimerFichiersStockage([a.url]);
+  showToast('Document supprimé');
+  await rafraichirAnexesPO(poId);
 }
 
 // ── DOCUMENTS JOINTS DES BONS DE LIVRAISON (PDF du BL du fournisseur, photo du bon signé…) ─────────────────
@@ -10388,7 +11083,7 @@ if(!window._facColsEv){
   document.addEventListener('click', e=>{ if(_facColsOuvert && !(e.target && e.target.closest && e.target.closest('#fac-cols-pop'))) fermerMenuColsFac(); });   // le bouton ⋮ arrête la propagation de son propre clic
   document.addEventListener('keydown', e=>{ if(e.key==='Escape' && _facColsOuvert){ fermerMenuColsFac(); const b = el('fac-cols-btn'); if(b) b.focus(); } });
   window.addEventListener('resize', ()=>{ if(_facColsOuvert) fermerMenuColsFac(); });
-  window.addEventListener('scroll', e=>{ if(!_facColsOuvert) return; const t = e.target; if(t && t.closest && t.closest('#fac-liste,#fac-scroll-top,#fac-cols-pop')) return; fermerMenuColsFac(); }, true);
+  window.addEventListener('scroll', e=>{ if(!_facColsOuvert) return; const t = e.target; if(t && t.closest && t.closest('#fac-liste,#fac-scroll-top,#fac-cols-pop,.tw-haut')) return; fermerMenuColsFac(); }, true);
 }
 // Pagination : 10 / 20 / 30 / 50 factures par page ; le choix est mémorisé dans ce navigateur
 const PAR_PAGE_FAC = [10,20,30,50];
@@ -12881,9 +13576,34 @@ const REGLES_DOUBLONS = {
     // n'est plus listé ici (deux factures légitimes peuvent coïncider) ; il reste un simple AVERTISSEMENT à la saisie (controlerFactureFournisseur).
   ]
 };
+// 30/11 : groupes confirmés « pas des doublons » (parametres_app, cle 'doublons_ignores' : {groupes:['chantiers:id1|id2',…], maj_par, maj_le})
+const DBL_CLE_IGN = 'doublons_ignores';
+let _dblIgnores = new Set();
+const cleGroupeDbl = (type, g) => type + ':' + g.items.map(i=>String(i.id)).sort().join('|');
+async function dblLireIgnores(){
+  try{
+    const r = await sb.from('parametres_app').select('valeur_json').eq('cle', DBL_CLE_IGN);
+    if(!r.error){ const v = (r.data && r.data[0] && r.data[0].valeur_json) || {}; _dblIgnores = new Set(Array.isArray(v.groupes) ? v.groupes.map(String) : []); return true; }
+  }catch(e){}
+  return false;
+}
 function trouverDoublons(type, liste){
   const l = type==='chantiers' ? (liste||[]).filter(c=>c.type_centre!=='sav') : (liste||[]);
-  return groupesDoublons(l, REGLES_DOUBLONS[type]);
+  return groupesDoublons(l, REGLES_DOUBLONS[type]).filter(g=>!_dblIgnores.has(cleGroupeDbl(type, g)));
+}
+async function dblPasDoublon(gi){
+  const g = _dblGroupes[gi], type = _dblType; if(!g) return;
+  const noms = g.items.map(r=>{ const l = DOUBLONS_TYPES[type].ligne(r); return '« '+_txt(l.titre)+' »'; }).join(' et ');
+  if(!confirm('Confirmer que '+noms+' sont des fiches DIFFÉRENTES ?\n\nCe groupe ne sera plus proposé comme doublon (il réapparaît seulement si une nouvelle fiche lui ressemble).')) return;
+  await dblLireIgnores();
+  const cle = cleGroupeDbl(type, g), tous = [...new Set([..._dblIgnores, cle])];
+  const r = await sb.from('parametres_app').upsert({cle:DBL_CLE_IGN, valeur_json:{groupes:tous, maj_par:(currentUser&&currentUser.email)||null, maj_le:new Date().toISOString()}}, {onConflict:'cle'}).select('cle');
+  if(r.error || !(r.data||[]).length){ showToast('Impossible d\'enregistrer : '+escHtml((r.error&&r.error.message)||'droits insuffisants'), 'error'); return; }
+  _dblIgnores = new Set(tous);
+  showToast('Noté : ce ne sont pas des doublons');
+  _dblGroupes = _dblGroupes.filter((x,i)=>i!==gi);
+  rendreDoublons();
+  await rafraichirApresDoublons();
 }
 // Bouton « Doublons (N) » : N = nombre de groupes trouvés dans la liste déjà chargée
 function btnDoublons(type, liste, petit){
@@ -13424,6 +14144,7 @@ async function ouvrirDoublons(type){
   showModal(`<div class="modal-overlay"><div class="modal modal-lg" id="dbl-panneau">
     <div class="modal-header"><div><h3>Doublons possibles — ${cfg.titre}</h3><span style="font-size:12px;color:var(--gray-5)">Fiches qui se ressemblent (nom, n° TVA, identifiants…)</span></div><button class="modal-close" onclick="closeModal()"><i class="ti ti-x"></i></button></div>
     <div class="modal-body" id="dbl-corps"><p style="color:var(--gray-5)">Analyse en cours…</p></div></div></div>`);
+  await dblLireIgnores();
   const {data, error} = await cfg.charger();
   if(error){ el('dbl-corps').innerHTML = `<div class="alert alert-error"><i class="ti ti-alert-circle"></i><span>Lecture impossible : ${escHtml(error.message)}</span></div>`; return; }
   _dblGroupes = trouverDoublons(type, data||[]);
@@ -13443,7 +14164,7 @@ function rendreDoublons(){
     return;
   }
   corps.innerHTML = aide + _dblGroupes.map((g,gi)=>`<div class="dbl-groupe" data-dbl-groupe="${gi}">
-      <div style="margin-bottom:8px">${g.raisons.map(r=>`<span class="dbl-raison">${escHtml(r)}</span>`).join('')}</div>
+      <div style="margin-bottom:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">${g.raisons.map(r=>`<span class="dbl-raison">${escHtml(r)}</span>`).join('')}<button class="btn btn-ghost btn-sm dbl-pas-doublon" style="margin-left:auto" onclick="dblPasDoublon(${gi})" title="Ces fiches sont différentes : ne plus les proposer"><i class="ti ti-circle-check"></i> Ce ne sont pas des doublons</button></div>
       ${g.items.map(r=>{
         const l = cfg.ligne(r), lk = _dblLiens[r.id];
         const lienTxt = cfg.liens ? (lk && lk.total ? texteLiens(lk) : 'rien de rattaché') : '';
@@ -13522,7 +14243,7 @@ function ligneClient(r){
                 +'<td>'+badge+'</td>'
                 +'<td><div class="td-actions">'
                 +  '<button class="btn btn-secondary btn-sm" data-client-detail="'+r.id+'" title="Voir le détail"><i class="ti ti-eye"></i></button>'
-                +  '<button class="btn btn-secondary btn-sm" data-client-facturer="'+r.id+'" title="Facturer ce client" onclick="openFacturerClient(\''+r.id+'\')"><i class="ti ti-receipt"></i></button>'
+
                 +  '<button class="btn btn-secondary btn-sm" data-client-edit="'+r.id+'" title="Modifier"><i class="ti ti-edit"></i></button>'
                 +  '<button class="btn btn-danger btn-sm" data-client-suppr="'+r.id+'" title="Supprimer" onclick="event.stopPropagation();supprimerClient(\''+r.id+'\')"><i class="ti ti-trash"></i></button>'
                 +'</div></td>'
@@ -13948,7 +14669,7 @@ async function openClientDetail(clientId){
       <div class="form-actions">
         <button class="btn btn-danger" id="cl-detail-suppr" onclick="supprimerClient('${client.id}')" style="margin-right:auto"><i class="ti ti-trash"></i> Supprimer</button>
         <button class="btn btn-secondary" onclick="closeModal()">Fermer</button>
-        <button class="btn btn-success" id="cl-detail-facturer" onclick="closeModal();openFacturerClient('${client.id}')"><i class="ti ti-receipt"></i> Facturer</button>
+
         <button class="btn btn-primary" onclick="closeModal();editClientById('${client.id}')"><i class="ti ti-edit"></i> Modifier</button>
       </div>
     </div>
@@ -14615,7 +15336,7 @@ window.addEventListener('scroll', ev=>{
   const p = el('dv-colpop'), t = ev.target;
   if(p && t && p.contains(t)) return;                                              // on fait défiler la liste de la fenêtre elle-même
   const tab = el('dv-liste');
-  if(tab && t && t.nodeType===1 && (t===tab || tab.contains(t))){ placerPopFiltreDevis(); return; }   // défilement horizontal du tableau : la fenêtre suit son bouton
+  if(tab && t && t.nodeType===1 && (t===tab || tab.contains(t) || (t.classList && t.classList.contains('tw-haut')))){ placerPopFiltreDevis(); return; }   // défilement horizontal du tableau : la fenêtre suit son bouton
   fermerPopFiltreDevis();
 }, true);
 
@@ -18721,7 +19442,8 @@ async function afficherHistorique(id, cibleId){
 const SQL_TRAC = 'migration-tracabilite.sql';
 const TRAC_TABLES = {                 // table → colonne qui désigne l'utilisateur créateur (s'il y en a une)
   factures_vente:{cree:'cree_par'}, devis:{cree:'cree_par'}, purchase_orders_lyneo:{cree:'cree_par'}, factures:{cree:'saisie_par'},
-  interventions_sav:{cree:'cree_par'}, bons_livraison:{cree:'recu_par'}, chantiers_lyneo:{}, clients:{}, fournisseurs:{}, employes_rh:{}
+  interventions_sav:{cree:'cree_par'}, bons_livraison:{cree:'recu_par'}, chantiers_lyneo:{}, clients:{}, fournisseurs:{}, employes_rh:{},
+  conges:{cree:'cree_par'}, conges_droits:{}
 };
 const TRAC_RH = ['employes_rh','formations_employes','habilitations_designations','anexos_employe'];     // historique réservé à ceux qui voient les données RH
 const TRAC_FICHES = {                 // fenêtre « fiche » → table
@@ -18730,7 +19452,7 @@ const TRAC_FICHES = {                 // fenêtre « fiche » → table
   openBLDetail:'bons_livraison', openEmployeDetail:'employes_rh'
 };
 Object.assign(JOURNAL_TABLES, {bons_livraison:'Réceptions (BL)', lignes_bl:'Lignes de réception', remarques_intervention:'Remarques SAV', codes_ressource:'Codes ressource',
-  anexos:'Documents (factures fournisseurs)', anexos_chantier:'Documents (chantiers)', anexos_devis:'Documents (devis)', anexos_facture_vente:'Documents (factures clients)', anexos_bl:'Documents (réceptions)', relances_facture:'Relances (factures clients)',
+  anexos:'Documents (factures fournisseurs)', anexos_chantier:'Documents (chantiers)', anexos_devis:'Documents (devis)', anexos_facture_vente:'Documents (factures clients)', anexos_bl:'Documents (réceptions)', anexos_po:'Documents (bons de commande)', relances_facture:'Relances (factures clients)',
   anexos_intervention:'Documents (SAV)', anexos_employe:'Documents (employés)', anexos_client:'Documents (clients)', anexos_fournisseur:'Documents (fournisseurs)'});
 const TRAC_SYSTEME = /^(postgres|service_role|supabase_admin|authenticator|anon)$/i;      // opérations faites depuis le SQL Editor / un script (imports…)
 const TRAC_CACHE_MS = 10*60*1000;
@@ -19084,7 +19806,7 @@ async function enregistrerCloture(supprimer){
 
 const TABLES_SAUVEGARDE = ['utilisateurs','clients','fournisseurs','codes_ressource','chantiers_lyneo','devis','lignes_devis','factures_vente','lignes_facture_vente',
   'interventions_sav','remarques_intervention','purchase_orders_lyneo','lignes_po','bons_livraison','lignes_bl','factures','lignes_facture','paiements',
-  'employes_rh','employes_remuneration','formations_types','formations_employes','habilitations_fonctions','habilitations_designations','anexos','anexos_chantier','anexos_devis','anexos_facture_vente','relances_facture','anexos_bl','anexos_employe','anexos_intervention','anexos_client','anexos_fournisseur','parametres_app','journal_audit'];
+  'employes_rh','employes_remuneration','formations_types','formations_employes','habilitations_fonctions','habilitations_designations','anexos','anexos_chantier','anexos_devis','anexos_facture_vente','relances_facture','anexos_bl','anexos_po','anexos_employe','anexos_intervention','anexos_client','anexos_fournisseur','parametres_app','journal_audit'];
 async function telechargerSauvegarde(){
   const b = el('btn-sauvegarde'), etat = el('ctl-sauv-etat');
   if(b) b.disabled = true;
@@ -24220,7 +24942,7 @@ function havClasser(chantiers, interventions, ptRows){
       const pt = trouverChantierPointages(ptRows, code); if(!pt) return;
       if(type==='chantier') mettre(pt, c.chef_chantier_id ? {classe:'resp', resp:String(c.chef_chantier_id), lib:libChantierAchat(c), numero:String(c.numero||'')} : {classe:'admin', resp:null, lib:libChantierAchat(c), sansResp:true});
       else if(type==='sav') mettre(pt, {classe:'pool', resp:null, lib:libChantierAchat(c)});
-      else mettre(pt, {classe:'admin', resp:null, lib:libChantierAchat(c)});
+      else mettre(pt, havEstCentreHI(c, pt) ? {classe:'improd', resp:null, lib:libChantierAchat(c)} : {classe:'admin', resp:null, lib:libChantierAchat(c)});
     });
   });
   const parId = new Map((chantiers||[]).map(c=>[String(c.id), c]));
@@ -24254,12 +24976,12 @@ function havCalculer(d){
     const blocs = [];
     parBloc.forEach((lignes,k)=>{
       const pt = ptParId.get(k);
-      const cl = classes.get(k) || {classe:'admin', resp:null, lib:(pt ? (pt.nom||pt.code||('Chantier '+k)) : 'Chantier '+k), inconnu:true};
+      const cl = classes.get(k) || (havEstCentreHI(null, pt) ? {classe:'improd', resp:null, lib:(pt.nom||HI_NOM)} : {classe:'admin', resp:null, lib:(pt ? (pt.nom||pt.code||('Chantier '+k)) : 'Chantier '+k), inconnu:true});
       blocs.push(havBloc(s.employe_id, debut, k, lignes, cl, valParCle));
     });
     const abs = (d.absences||[]).filter(dansSemaine).map(havLignesAbsences);
     if(abs.length) blocs.push(havBloc(s.employe_id, debut, 'ABS', abs, {classe:'admin', resp:null, lib:'Absences'}, valParCle));
-    const ordreClasse = {resp:0, pool:1, admin:2};
+    const ordreClasse = {resp:0, pool:1, improd:1.5, admin:2};
     blocs.sort((x,y)=> (ordreClasse[x.classe]-ordreClasse[y.classe]) || String(x.lib).localeCompare(String(y.lib),'fr',{numeric:true}));
     const totalSem = blocs.reduce((t,b)=>t+b.heures,0), attendues = havAttendues(d, s.employe_id, debut);
     const manque = attendues==null ? 0 : Math.max(0, Math.round((attendues-totalSem)*100)/100);
@@ -24294,12 +25016,16 @@ const havSerieDuNumero = num => (typeof SERIES_CHANTIER==='undefined' ? [] : SER
   .find(s=>new RegExp('^'+s.prefixe+'\\d+$','i').test(String(num||'').replace(/[\s_.\-–—]+/g,''))) || null;
 const havEmpDansSerie = (emp, serie) => !!emp && !!serie && serie.personnes.some(p=>cleNomChef(p)===cleNomChef(nomPers(emp)));
 const havCoValideur = (b, ctx) => !!b && b.classe==='resp' && !!ctx && !!ctx.emp && havEmpDansSerie(ctx.emp, havSerieDuNumero(b.numero));
+// 30/11 : heures improductives (centre HI) → validées par les chefs de projet (SERIES_CHANTIER), plus par la direction
+const havEstCentreHI = (c, pt) => [c && c.numero, pt && pt.code].some(x=>cleCodePt(x)==='hi') || [c && c.nom, pt && nomSansCodePt(pt)].some(x=>sansAccentsPt(x)==='heures improductives');
+const havEstChefProjet = emp => !!emp && (typeof SERIES_CHANTIER==='undefined' ? [] : SERIES_CHANTIER).some(s=>s.personnes.some(p=>cleNomChef(p)===cleNomChef(nomPers(emp))));
 // Le valideur « normal » d'un bloc
 function havMien(b, ctx){
   if(havPropre(b, ctx)) return false;                 // jamais ses propres heures
   if(b.abs) return !!ctx.valideAbs;
   if(b.classe==='resp') return !!ctx.empId && (b.resp===ctx.empId || havCoValideur(b, ctx));
   if(b.classe==='pool') return !!ctx.estResp;
+  if(b.classe==='improd') return havEstChefProjet(ctx.emp);
   return !!ctx.superviseur;
 }
 const havPeutValider = (b, ctx) => !havPropre(b, ctx) && (b.abs ? !!ctx.valideAbs : (!!ctx.peutHeures || havMien(b, ctx)));
@@ -24317,6 +25043,7 @@ function havNomValideur(b, d){
     return noms.join(' ou ');
   }
   if(b.classe==='pool') return 'un responsable (SAV)';
+  if(b.classe==='improd'){ const noms = (typeof SERIES_CHANTIER==='undefined' ? [] : SERIES_CHANTIER).flatMap(s=>s.personnes).map(p=>(d.emps||[]).find(e=>e.actif!==false && cleNomChef(nomPers(e))===cleNomChef(p))).filter(Boolean).map(nomPers); return noms.length ? noms.slice(0,-1).join(', ')+(noms.length>1?' ou ':'')+noms[noms.length-1] : 'un chef de projet'; }
   return b.sansResp ? 'direction (chantier sans responsable)' : 'direction';
 }
 
@@ -24505,7 +25232,7 @@ function havHtmlBloc(w, b, d, ctx, actif){
   const alerte = b.renvoye ? '<div class="hav-renvoye" style="font-size:12px;color:#B45309;margin-top:3px">⚠ Déjà renvoyé le '+escHtml(havJ10(b.renvoye.updated_at||b.renvoye.created_at||'').split('-').reverse().join('/'))+' par '+escHtml(b.renvoye.par_nom||'')+' : « '+escHtml(b.renvoye.motif||'')+' » — '+(b.modifie?'les heures ont été modifiées depuis.':'les heures n\'ont pas changé.')+'</div>'
     : (b.modifie ? '<div class="hav-modifie" style="font-size:12px;color:#B45309;margin-top:3px">Les heures ont changé depuis la dernière validation : à valider à nouveau.</div>' : '');
   return '<div class="hav-bloc" data-bloc="'+cle+'" style="display:flex;gap:12px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;padding:10px 12px;margin-top:8px;border:1px solid #F59E0B;border-radius:10px;background:#FFFBEB">'
-    + '<div style="min-width:220px;flex:1"><strong>'+escHtml(b.lib)+'</strong> — '+escHtml(havH(b.heures))+' h'+(b.classe==='pool'?' <span style="font-size:11px;color:#6B7280">(SAV — tout responsable peut valider)</span>':'')+(b.classe==='admin'&&!b.sansResp&&!b.abs?' <span style="font-size:11px;color:#6B7280">(direction)</span>':'')+(b.abs?' <span style="font-size:11px;color:#6B7280">(absences — valideurs désignés)</span>':'')+(b.sansResp?' <span style="font-size:11px;color:#B45309">(chantier sans responsable)</span>':'')+(b.inconnu?' <span style="font-size:11px;color:#B45309">(non relié à l\'ERP)</span>':'')
+    + '<div style="min-width:220px;flex:1"><strong>'+escHtml(b.lib)+'</strong> — '+escHtml(havH(b.heures))+' h'+(b.classe==='improd'?' <span style="font-size:11px;color:#6B7280">(heures improductives — un chef de projet valide)</span>':'')+(b.classe==='pool'?' <span style="font-size:11px;color:#6B7280">(SAV — tout responsable peut valider)</span>':'')+(b.classe==='admin'&&!b.sansResp&&!b.abs?' <span style="font-size:11px;color:#6B7280">(direction)</span>':'')+(b.abs?' <span style="font-size:11px;color:#6B7280">(absences — valideurs désignés)</span>':'')+(b.sansResp?' <span style="font-size:11px;color:#B45309">(chantier sans responsable)</span>':'')+(b.inconnu?' <span style="font-size:11px;color:#B45309">(non relié à l\'ERP)</span>':'')
     + '<div style="font-size:12px;color:#6B7280;margin-top:2px">'+escHtml(havDetailJours(b, w.jours))+'</div>'+alerte+'</div>'
     + '<div style="display:flex;gap:6px;flex-wrap:wrap">'
     + '<button type="button" class="btn btn-ghost btn-sm hav-oeil hav-oeil-bloc" data-k="'+cle+'" onclick="havBtnOeil(this)" title="Voir ce que la personne a pointé (toute la semaine)" aria-label="Voir le détail des heures pointées"><i class="ti ti-eye"></i></button>'
@@ -24591,7 +25318,7 @@ function havHtmlDiagnostic(dg){
     + '<div style="margin-top:10px;font-size:13px">Les heures d\'un chantier sont validées par son <strong>responsable</strong> (fiche du chantier) ; l\'utilisateur ERP est reconnu par <strong>l\'e-mail de sa fiche employé</strong>.</div>'
     + '<div class="table-wrap" style="margin-top:8px"><table><thead><tr><th>Responsable</th><th>Chantiers en cours</th><th>Accès ERP</th></tr></thead><tbody>'+(l||'<tr><td colspan="3" style="padding:8px 10px;color:#6B7280">Aucun chantier en cours avec responsable.</td></tr>')+'</tbody></table></div>'
     + (dg.sansResp.length ? '<div style="margin-top:8px;font-size:13px;color:#B45309">⚠ Chantiers en cours <strong>sans responsable</strong> (leurs heures sont validées par la direction) : '+escHtml(dg.sansResp.join(', '))+'</div>' : '')
-    + '<div style="margin-top:8px;font-size:13px"><strong>Direction</strong> (valident les heures improductives et celles des chantiers sans responsable, et peuvent valider à la place d\'un responsable) : '+escHtml(dg.superviseurs.join(', ')||'—')+'</div>'
+    + '<div style="margin-top:8px;font-size:13px"><strong>Direction</strong> (valident les chantiers sans responsable et peuvent valider à la place d\'un responsable ; les heures improductives sont validées par les chefs de projet) : '+escHtml(dg.superviseurs.join(', ')||'—')+'</div>'
     + (dg.supSansFiche.length ? '<div style="margin-top:6px;font-size:13px;color:#B45309">⚠ Ces administrateurs n\'ont pas de fiche employé reconnue par e-mail : ils sont traités comme direction (ils peuvent tout valider) — liez leur fiche si ce sont des responsables de chantier : '+escHtml(dg.supSansFiche.join(', '))+'</div>' : '')
     + '</details></div>';
 }
@@ -28469,6 +29196,7 @@ async function openEditPO(poId){
     if(chPo) chantsPo = [chPo, ...chantsPo];
   }
   const interne = await poPeutCentresInternes();
+  const champRecept = await poRecChampHtml(po.receptionnaire_id);
   const chantsOpts = cfGroupesAchat(poCentresPermis(chantsPo, interne, po.chantier_id), po.chantier_id, {statut:true});
   const foursOpts = _foursActive.filter(f=>!f.employe_id || po.fournisseur_id===f.id).map(f=>'<option value="'+escHtml(f.id)+'"'+(po.fournisseur_id===f.id?' selected':'')+'>'+escHtml(f.nom)+'</option>').join('');
 
@@ -28485,6 +29213,7 @@ async function openEditPO(poId){
     +    htmlChampIntervention('po')
     +    '<div class="form-group"><label class="field-label">Fournisseur *</label>'
     +      '<div style="display:flex;gap:6px"><select id="po-four" style="flex:1"><option value="">— Sélectionner —</option>'+foursOpts+'</select>'+boutonsFournisseurRapide('po-four')+'</div></div>'
+    +    champRecept
     +  '</div>'
     +  '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;gap:8px;flex-wrap:wrap">'
     +    '<strong style="font-size:13px">Lignes de commande</strong>'
@@ -28563,6 +29292,7 @@ async function saveEditPO(poId){
   const majPO = {
     chantier_id, fournisseur_id,
     ...achatIntervPayload('po', window._poEdit||null),
+    ...(_poRecOk ? {receptionnaire_id: poRecValeur()} : {}),
     observations: el('po-obs').value
   };
   const libNouveau = (()=>{ const c = el('po-chantier'), i = el('po-intervention'); const t = x=>x && x.selectedOptions && x.selectedOptions[0] ? x.selectedOptions[0].textContent.trim() : '';
