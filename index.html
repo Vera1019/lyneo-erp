@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-01-be535e6"/>
+<meta name="lyneo-build" content="BUILD:2026-12-01-6ead1e1"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -2877,7 +2877,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-01-be535e6';
+const APP_BUILD = 'BUILD:2026-12-01-6ead1e1';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -4642,15 +4642,15 @@ const selCentresLabel = s => { const o = s.selectedOptions && s.selectedOptions[
 function selCentresInstaller(s){
   if(!s || s.dataset.rechOk) return;
   const groupes = Array.from(s.querySelectorAll('optgroup')).map(g=>g.label);
-  if(!groupes.some(l=>/^(Chantiers|Centres SAV)/.test(l))) return;
+  if(!groupes.some(l=>/^(Chantiers|Centres SAV)/.test(l)) && s.dataset.recherche !== 'oui') return;   // 01/12 : ou toute liste marquée data-recherche="oui"
   s.dataset.rechOk = '1';
   const inp = document.createElement('input');
   inp.type = 'text'; inp.className = 'sel-recherche'; inp.autocomplete = 'off';
   inp.setAttribute('role', 'combobox'); inp.setAttribute('aria-autocomplete', 'list'); inp.setAttribute('aria-expanded', 'false');
   const vide = s.options[0] && !s.options[0].value ? s.options[0].text : '— Sélectionner —';
   inp.placeholder = vide.replace(/^—\s*|\s*—$/g,'') + ' (tapez pour chercher)';
-  inp.setAttribute('aria-label', 'Chantier : tapez une partie du n° ou du nom');
-  inp.style.cssText = 'width:100%;min-width:180px;box-sizing:border-box';
+  inp.setAttribute('aria-label', s.dataset.rechLabel || 'Chantier : tapez une partie du n° ou du nom');
+  inp.style.cssText = 'width:100%;min-width:180px;box-sizing:border-box' + (s.style.flex ? ';flex:'+s.style.flex : '');
   if(s.id) inp.id = s.id + '-rech';
   inp.value = selCentresLabel(s); inp.disabled = s.disabled;
   s.parentNode.insertBefore(inp, s);
@@ -8184,7 +8184,7 @@ async function openNewPO(){
       <div class="form-grid" style="margin-bottom:16px">
         <div class="form-group"><label class="field-label">Chantier *</label><select id="po-chantier" onchange="majInterventionAchat('po','purchase_orders_lyneo')"><option value="">— Sélectionner —</option>${chantsOpts}</select>${interne ? '' : PO_NOTE_INTERNES}</div>
         ${htmlChampIntervention('po').replace('id="po-int-wrap"', 'id="po-int-wrap" data-oblige="1"').replace('(facultatif)', '*')}
-        <div class="form-group"><label class="field-label">Fournisseur *</label><div style="display:flex;gap:6px"><select id="po-four" style="flex:1"><option value="">— Sélectionner —</option>${foursOpts}</select>${boutonsFournisseurRapide('po-four')}</div></div>
+        <div class="form-group"><label class="field-label">Fournisseur *</label><div style="display:flex;gap:6px"><select id="po-four" style="flex:1" data-recherche="oui" data-rech-label="Fournisseur : tapez une partie du nom"><option value="">— Sélectionner —</option>${foursOpts}</select>${boutonsFournisseurRapide('po-four')}</div></div>
         ${champRecept}
       </div>
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
@@ -8907,7 +8907,7 @@ async function savePO(marquerEnvoyee){
 // 30/11 : salarié qui réceptionnera la commande (colonne purchase_orders_lyneo.receptionnaire_id — migration-bc-receptionnaire.sql)
 let _poRecOk = null, _poRecEmps = null;
 async function poRecDetecter(){
-  if(_poRecOk === null){ try{ const t = await sb.from('purchase_orders_lyneo').select('receptionnaire_id').limit(1); _poRecOk = !t.error; }catch(e){ _poRecOk = false; } }
+  if(_poRecOk !== true){ try{ const t = await sb.from('purchase_orders_lyneo').select('receptionnaire_id').limit(1); _poRecOk = !t.error; }catch(e){ _poRecOk = false; } }   // 01/12 : « absent » revérifié à chaque fois (SQL exécuté sans recharger la page)
   return _poRecOk;
 }
 async function poRecEmployes(){
@@ -8924,7 +8924,7 @@ async function poRecChampHtml(valeur){
   const opts = emps.filter(e=>e.actif!==false || String(e.id)===v).sort((a,b)=>nomPers(a).localeCompare(nomPers(b),'fr'))
     .map(e=>'<option value="'+escHtml(String(e.id))+'"'+(String(e.id)===v?' selected':'')+'>'+escHtml(nomPers(e))+(e.actif===false?' (inactif)':'')+'</option>').join('');
   return '<div class="form-group"><label class="field-label" for="po-recept">Réceptionné par <span style="font-weight:400;text-transform:none">(salarié — sur le PDF, et en copie de l\'e-mail)</span></label>'
-    + '<select id="po-recept" data-ordre="fixe"'+(ok?'':' disabled')+'><option value="">— Personne désignée —</option>'+opts+'</select>'
+    + '<select id="po-recept" data-ordre="fixe" data-recherche="oui" data-rech-label="Réceptionné par : tapez une partie du nom"'+(ok?'':' disabled')+'><option value="">— Personne désignée —</option>'+opts+'</select>'
     + (ok ? '' : '<div class="po-recept-sql" style="font-size:11.5px;color:var(--orange);margin-top:3px">Indisponible : exécutez « migration-bc-receptionnaire.sql » dans Supabase.</div>') + '</div>';
 }
 const poRecValeur = () => { const s = el('po-recept'); return (s && !s.disabled && s.value) ? s.value : null; };
@@ -29326,7 +29326,7 @@ async function openEditPO(poId){
     +      '<select id="po-chantier" onchange="majInterventionAchat(\'po\',\'purchase_orders_lyneo\')"><option value="">— Sélectionner —</option>'+chantsOpts+'</select>'+(interne ? '' : PO_NOTE_INTERNES)+'</div>'
     +    htmlChampIntervention('po')
     +    '<div class="form-group"><label class="field-label">Fournisseur *</label>'
-    +      '<div style="display:flex;gap:6px"><select id="po-four" style="flex:1"><option value="">— Sélectionner —</option>'+foursOpts+'</select>'+boutonsFournisseurRapide('po-four')+'</div></div>'
+    +      '<div style="display:flex;gap:6px"><select id="po-four" style="flex:1" data-recherche="oui" data-rech-label="Fournisseur : tapez une partie du nom"><option value="">— Sélectionner —</option>'+foursOpts+'</select>'+boutonsFournisseurRapide('po-four')+'</div></div>'
     +    champRecept
     +  '</div>'
     +  '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;gap:8px;flex-wrap:wrap">'
