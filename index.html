@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-02-87159cb"/>
+<meta name="lyneo-build" content="BUILD:2026-12-02-c2ed451"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -2879,7 +2879,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-02-87159cb';
+const APP_BUILD = 'BUILD:2026-12-02-c2ed451';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -8870,6 +8870,72 @@ async function poEstimerPrix(lignes, fournisseurId){
   lignes.forEach(l=>{ const p = prix[cleRef(l.reference_article)]; if(p > 0){ l.prix_unitaire_ht = p; res.estimes++; } else res.manquants++; });
   return res;
 }
+// BERNER (Howald) — « FACTURE » ; article sur 2 lignes : Qté | Désignation | TVA%  puis  Code | Prix unité HT | UP | (Montant | TxM | Rem%) | Montant net HT
+const PDF_BERNER_UP = {1:'EIN', 2:'HDT', 3:'TSD'};
+function pdfAnalyserBerner(pages){
+  const res = {fournisseur:'Berner', libDoc:'Facture', lignes:[], erreurs:[], avert:[], doc:'', date:'', ref:'', totaux:null};
+  const num = t => /^-?[\d.]*\d(,\d+)?$/.test(String(t||'').trim());
+  const pc = t => { const m = /^(\d+(?:[.,]\d+)?)\s*%$/.exec(String(t||'').trim()); return m ? parseFloat(m[1].replace(',', '.')) : NaN; };
+  let tot = null, nbTaux = 0;
+  pages.forEach((lignes, ip)=>{
+    lignes.forEach((l, k)=>{
+      const txt = pdfTexteLigne(l);
+      if(ip === 0 && !res.libDoc_lu){ const t = l.it.find(i=>/^(FACTURE|OFFRE|CONFIRMATION|DEVIS)/.test(i.s) && i.x > 300); if(t){ res.libDoc = /^OFFRE|^DEVIS/.test(t.s) ? 'Offre' : /^CONFIRMATION/.test(t.s) ? 'Confirmation' : 'Facture'; res.libDoc_lu = true; } }
+      if(!res.ref && /de Commande Client/i.test(txt) && lignes[k+1]) res.ref = pdfTexteLigne(lignes[k+1]).trim();
+      // en-tête : Date Cde | N° Client | N° Facture | Date Facture | REP | N° Ordre | Page ; valeurs sur la ligne suivante, alignées
+      if(!res.doc && l.it.some(i=>i.s === 'Date Cde') && l.it.some(i=>/^Date (Facture|Offre|Confirmation)/.test(i.s)) && lignes[k+1]){
+        const e = l.it, v = lignes[k+1].it;
+        const kd = e.findIndex(i=>/^Date (Facture|Offre|Confirmation)/.test(i.s)), kn = e.findIndex((i,j)=>j > 0 && /^(Facture|Offre|Confirmation|Commande)$/.test(i.s) && e[j-1].s === 'º' && j < kd);
+        const xN = kn >= 2 ? e[kn-2].x : NaN, xD = e[kd].x, xFin = e[kd+1] ? e[kd+1].x : 1e9;
+        const entre = (a, z) => pdfJoindre(v.filter(i=>i.x >= a - 6 && i.x < z - 6)).trim();
+        res.doc = isFinite(xN) ? entre(xN, xD) : ''; res.date = entre(xD, xFin);
+        if(!res.date) res.date = entre(0, (e.find(i=>i.s==='N')||{x:190}).x);
+      }
+      // totaux : EMB/PORT | Total hors TVA | Taux TVA | Mont. TVA | Net à Payer — valeurs sur la/les ligne(s) suivante(s)
+      if(!tot && l.it.some(i=>i.s === 'EMB/PORT') && /Total hors TVA/.test(txt)){
+        const e = l.it, xHt = (e.find(i=>/^Total hors TVA/.test(i.s))||{x:250}).x, xTx = (e.find(i=>/^Taux TVA/.test(i.s))||{x:320}).x, xTv = (e.find(i=>/^Mont\. TVA/.test(i.s))||{x:405}).x, xNet = (e.find(i=>i.s === 'Net')||{x:495}).x;
+        for(let j = k+1; j < lignes.length && j <= k+3; j++){
+          const v = lignes[j].it, taux = v.find(i=>isFinite(pc(i.s)));
+          if(!taux) break;
+          nbTaux++;
+          const dans = (a, z) => { const t = v.filter(i=>i.x >= a && i.x < z && num(i.s)); return t.length ? pdfMontant(t[t.length-1].s) : NaN; };
+          if(!tot) tot = {port: dans(0, xHt - 40), ht: dans(xHt - 40, xTx - 5), taux: pc(taux.s), tva: dans(xTx + 40, xNet - 10), ttc: dans(xNet - 10, 1e9)};
+        }
+      }
+    });
+    const k0 = lignes.findIndex(l=>l.it.some(i=>i.s === 'Code Article') && /Montant Net HT/.test(pdfTexteLigne(l)));
+    if(k0 < 0) return;
+    const h = lignes[k0].it, xUp = (h.find(i=>i.s === 'UP')||{x:296}).x, xMont = (h.find(i=>i.s === 'Montant')||{x:356}).x, xRem = (h.find(i=>/^Rem%?$/.test(i.s))||{x:439}).x, xNet = (h.find(i=>/^Montant Net/.test(i.s))||{x:483}).x;
+    for(let k = k0 + 1; k < lignes.length - 1; k++){
+      const it = lignes[k].it, t0 = it[0], der = it[it.length-1];
+      // ligne 1 : quantité (à gauche) + désignation + TVA % (à droite)
+      if(!(t0.x < 80 && num(t0.s) && it.length >= 3 && isFinite(pc(der.s)) && der.x > xUp)) continue;
+      const desc = pdfJoindre(it.slice(1, -1)).trim(), suite = lignes[k+1].it, c0 = suite[0];
+      const lib = `Article ${c0 ? c0.s : '?'} (${desc.slice(0,40)})`;
+      if(!c0 || c0.x < 80 || num(c0.s) && suite.length < 3){ res.erreurs.push(`${lib} : ligne du code article illisible`); continue; }
+      const nums = suite.slice(1).filter(i=>num(i.s));
+      const prixI = nums.find(i=>i.x < xUp - 8), upI = nums.find(i=>Math.abs(i.x - xUp) <= 10 && /^[123]$/.test(i.s)), netI = nums.filter(i=>i.x >= xNet - 30).pop();
+      const remI = nums.find(i=>i.x >= xRem - 15 && i.x < xNet - 30);
+      if(!prixI || !upI || !netI){ res.erreurs.push(`${lib} : colonnes illisibles (${suite.map(i=>i.s).join(' ')})`); k++; continue; }
+      const rem = remI ? pdfMontant(remI.s) : 0;
+      if(!(rem >= 0 && rem < 100)){ res.erreurs.push(`${lib} : remise « ${remI.s} » illisible`); k++; continue; }
+      const prix = pdfMontant(prixI.s) * (1 - rem / 100);
+      res.lignes.push({pos:String(res.lignes.length + 1), code:c0.s, desc, suite:[], han:'', q:pdfMontant(t0.s), ua:'u', prix, pm:PDF_BERNER_UP[upI.s], eff:prix, total:pdfMontant(netI.s), tva:pc(der.s), remise: rem > 0});
+      k++;
+    }
+  });
+  if(nbTaux > 1){ res.erreurs.push('Plusieurs taux de TVA sur ce PDF : utilisez « Importer Excel »'); return res; }
+  if(tot && isFinite(tot.ht) && isFinite(tot.tva)){
+    if(tot.port > 0){
+      res.lignes.push({pos:String(res.lignes.length + 1), code:'PORT', desc:'Emballage / port', suite:[], han:'', q:1, ua:'u', prix:tot.port, pm:'EIN', eff:tot.port, total:tot.port, tva:tot.taux});
+      res.avert.push('Emballage / port '+fmt(tot.port)+' repris comme ligne de la commande');
+    }
+    res.totaux = {ht:tot.ht, tva:tot.tva, ttc:isFinite(tot.ttc) ? tot.ttc : arr2(tot.ht + tot.tva)};
+    if(res.lignes.some(l=>l.tva !== tot.taux)) res.erreurs.push(`TVA des lignes ≠ taux du total (${tot.taux} %) : utilisez « Importer Excel »`);
+  }
+  delete res.libDoc_lu;
+  return res;
+}
 const PDF_FORMATS = [
   {nom:'Minusines', four:/minusines/i, reconnait: txt => /MINUSINES/i.test(txt) && /Code article/.test(txt) && /Prix eff\./.test(txt), analyser: pdfAnalyserMinusines},
   {nom:'Ramirez', four:/ramirez/i, reconnait: txt => /RAMIREZ[\s-]*DATA/i.test(txt) && /Prix total ht/i.test(txt) && /Art\.-N°/i.test(txt), analyser: pdfAnalyserRamirez},
@@ -8877,7 +8943,8 @@ const PDF_FORMATS = [
   {nom:'Cebeo', four:/cebeo/i, reconnait: txt => /\bCEBEO\b/i.test(txt) && /Offre de prix n°/i.test(txt) && /Art\.?\s*id/i.test(txt), analyser: pdfAnalyserCebeo},
   {nom:'Carl Mettler', four:/mettler/i, reconnait: txt => /bruder-gruppe/i.test(txt) && /N° document/.test(txt) && /Montant net/.test(txt) && /N° de livraison/.test(txt) && !/MINUSINES/i.test(txt), analyser: pdfAnalyserMettlerFacture},
   {nom:'Carl Mettler', four:/mettler/i, reconnait: txt => /carl-mettler/i.test(txt) && /Bordereau de/.test(txt) && /N° de livraison/.test(txt) && /Livr/.test(txt), analyser: pdfAnalyserMettlerBL},
-  {nom:'Yesss', four:/yesss/i, reconnait: txt => /YESSS/i.test(txt) && /Artikelnummer/i.test(txt) && /(Auftragsnummer|Angebotsnummer)/i.test(txt) && /Netto\s*:/i.test(txt), analyser: pdfAnalyserYesss}
+  {nom:'Yesss', four:/yesss/i, reconnait: txt => /YESSS/i.test(txt) && /Artikelnummer/i.test(txt) && /(Auftragsnummer|Angebotsnummer)/i.test(txt) && /Netto\s*:/i.test(txt), analyser: pdfAnalyserYesss},
+  {nom:'Berner', four:/berner/i, reconnait: txt => /Berner/i.test(txt) && /berner\.lu/i.test(txt) && /Code Article/.test(txt) && /Montant Net HT/.test(txt), analyser: pdfAnalyserBerner}
 ];
 async function poImporterPdf(input){
   const f = input && input.files && input.files[0]; if(input) input.value = '';
