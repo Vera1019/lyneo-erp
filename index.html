@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-01-a892d22"/>
+<meta name="lyneo-build" content="BUILD:2026-12-01-d1b4a83"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -2877,7 +2877,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-01-a892d22';
+const APP_BUILD = 'BUILD:2026-12-01-d1b4a83';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -3351,7 +3351,22 @@ function cgSoldeEmp(e, conges, droits, y, feries, aujourdhui, prof){
   if(reprise) pris += total - reprise.solde;                 // ce qui a été pris avant la reprise (selon la fiche de salaire)
   pris = cgArr(pris); prevus = cgArr(prevus);
   Object.keys(autres).forEach(k=>{ autres[k] = cgArr(autres[k]); });
-  return {e, d, droit, auto, mois:pr.mois, report, reportAuto, total, reprise, pris, prevus, restant: cgArr(total - pris - prevus), autres};
+  // 01/12 : heures à récupérer (comme la fiche de salaire « Récup. ») : droit saisi + report de l'année précédente − récupérations encodées
+  const num = v => (v != null && v !== '') ? Number(v) : null;
+  const recDroit = (d && num(d.recup_droit_heures)) || 0;
+  let recReport = 0;
+  if(y > CG_ANNEE_DEBUT && prof < 30) recReport = cgSoldeEmp(e, conges, droits, y-1, feries, aujourdhui, prof+1).recup.restant;
+  const recRep = d && d.date_reprise && num(d.recup_solde_reprise_heures) != null && cgJ10(d.date_reprise).slice(0,4) === String(y) ? {date:cgJ10(d.date_reprise), solde:num(d.recup_solde_reprise_heures)} : null;
+  let recPris = 0;
+  (conges||[]).filter(c=>String(c.employe_id)===String(e.id) && c.type==='recuperation').forEach(c=>cgJours(c, fer).forEach(j=>{
+    if(j.d.slice(0,4) !== String(y) || (recRep && j.d <= recRep.date)) return;
+    recPris += j.h;
+  }));
+  const recTotal = cgArr(recDroit + recReport);
+  if(recRep) recPris += recTotal - recRep.solde;
+  recPris = cgArr(recPris);
+  const recup = {droit:recDroit, report:recReport, total:recTotal, reprise:recRep, pris:recPris, restant:cgArr(recTotal - recPris)};
+  return {e, d, droit, auto, mois:pr.mois, report, reportAuto, total, reprise, pris, prevus, restant: cgArr(total - pris - prevus), autres, recup};
 }
 const cgSoldes = (emps, conges, droits, y, feries, aujourdhui) => (emps||[]).map(e=>cgSoldeEmp(e, conges, droits, y, feries, aujourdhui));
 
@@ -3393,7 +3408,7 @@ async function cgCharger(){
     if(cgErrSql(m)) _cg.sqlManque = true; else _cg.erreur = m;
   }
   if(!_cg.sqlManque && !_cg.erreur){   // mise à jour « heures » du script exécutée ?
-    try{ const r = await sb.from('conges_droits').select('id,droit_heures,solde_reprise_heures,date_reprise,report_heures').limit(1); const r2 = await sb.from('conges').select('id,heures,heures_jour').limit(1);
+    try{ const r = await sb.from('conges_droits').select('id,droit_heures,solde_reprise_heures,date_reprise,report_heures,recup_droit_heures,recup_solde_reprise_heures').limit(1); const r2 = await sb.from('conges').select('id,heures,heures_jour').limit(1);
          if((r.error && cgErrSql(r.error.message)) || (r2.error && cgErrSql(r2.error.message))) _cg.sqlMaj = true; }catch(e){}
   }
   _cg.charge = true;
@@ -3574,7 +3589,8 @@ function cgHtmlSoldes(){
   const g = (_cg.acces||{}).gestion, avecReport = y > CG_ANNEE_DEBUT, avecReprise = rows.some(r=>r.reprise);
   const th = t => '<th style="padding:8px 10px;text-align:right;white-space:nowrap">'+t+'</th>';
   const lig = rows.map(r=>{
-    const autres = Object.entries(r.autres).filter(([k])=>k!=='maladie').map(([k,v])=>CG_TYPES[k].court+' '+cgNb(v)+' h').join(' · ');
+    const autres = Object.entries(r.autres).filter(([k])=>k!=='maladie' && k!=='recuperation').map(([k,v])=>CG_TYPES[k].court+' '+cgNb(v)+' h').join(' · ');
+    const rc = r.recup, rcTitre = 'Récupération '+y+' : droit '+cgNb(rc.droit)+' h'+(avecReport ? ' + report '+cgNb(rc.report)+' h' : '')+(rc.reprise ? ' — solde fiche de salaire '+cgNb(rc.reprise.solde)+' h au '+cgDateFr(rc.reprise.date) : '');
     return '<tr class="cg-solde" data-emp="'+escHtml(String(r.e.id))+'">'
       + '<td style="padding:7px 10px;font-weight:600;white-space:nowrap">'+escHtml(cgNomEmp(r.e))+'</td>'
       + '<td class="cg-droit" style="padding:7px 10px;text-align:right" title="'+(r.auto ? escHtml(CG_DROIT_DEFAUT+' j × '+CG_HJ+' h × '+r.mois+'/12 mois de présence') : 'Droit fixé à la main')+'">'+cgNb(r.droit)+(r.auto && r.mois<12 ? ' <span style="color:var(--gray-4);font-size:11px">(prorata '+r.mois+'/12)</span>' : '')+(r.auto ? '' : ' <i class="ti ti-pencil" style="font-size:11px;color:var(--gray-4)"></i>')+'</td>'
@@ -3584,19 +3600,22 @@ function cgHtmlSoldes(){
       + '<td style="padding:7px 10px;text-align:right">'+cgNb(r.pris)+'</td>'
       + '<td style="padding:7px 10px;text-align:right">'+cgNb(r.prevus)+'</td>'
       + '<td class="cg-restant" style="padding:7px 10px;text-align:right;font-weight:700;color:'+(r.restant<0?'var(--red)':'#065F46')+'">'+cgNb(r.restant)+' <span style="color:var(--gray-4);font-size:11px;font-weight:400">('+cgNb(r.restant/CG_HJ)+' j)</span></td>'
-      + '<td style="padding:7px 10px;text-align:right;color:#EA580C">'+(r.autres.maladie ? cgNb(r.autres.maladie) : '')+'</td>'
+      + '<td class="cg-rec-droit" style="padding:7px 10px;text-align:right;border-left:2px solid var(--gray-3);color:#0D9488" title="'+escHtml(rcTitre)+'">'+cgNb(rc.total)+'</td>'
+      + '<td class="cg-rec-pris" style="padding:7px 10px;text-align:right;color:#0D9488">'+cgNb(rc.pris)+'</td>'
+      + '<td class="cg-rec-restant" style="padding:7px 10px;text-align:right;font-weight:700;color:'+(rc.restant<0?'var(--red)':'#0D9488')+'">'+cgNb(rc.restant)+'</td>'
+      + '<td style="padding:7px 10px;text-align:right;color:#EA580C;border-left:2px solid var(--gray-3)">'+(r.autres.maladie ? cgNb(r.autres.maladie) : '')+'</td>'
       + '<td style="padding:7px 10px;font-size:12px">'+escHtml(autres)+'</td>'
       + (g ? '<td style="padding:4px 8px"><button class="btn btn-ghost btn-sm cg-droit-btn" onclick="cgOuvrirDroit(\''+escHtml(String(r.e.id))+'\')" title="Droit annuel, '+(avecReport?'report, ':'')+'solde de la fiche de salaire"><i class="ti ti-pencil"></i></button></td>' : '')
       + '</tr>';
   }).join('');
-  const nbCol = 8 + (avecReport?1:0) + (avecReprise?1:0) + (g?1:0);
+  const nbCol = 11 + (avecReport?1:0) + (avecReprise?1:0) + (g?1:0);
   return cgBarreFiltres('Soldes '+y)
     + '<div class="card"><div class="table-wrap"><table id="cg-soldes" style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:var(--gray-1)">'
-    + '<th style="padding:8px 10px;text-align:left">Salarié</th>'+th('Droit '+y+' (h)')+(avecReport ? th('Report '+(y-1)+' (h)') : '')+th('Total (h)')+(avecReprise ? th('Solde fiche de salaire (h)') : '')+th('Pris au '+cgDateFr(auj).slice(0,5))+th('Planifiés')+th('Restant au 31/12 (h)')+th('Maladie (h)')+'<th style="padding:8px 10px;text-align:left">Autres</th>'+(g?'<th></th>':'')
+    + '<th style="padding:8px 10px;text-align:left">Salarié</th>'+th('Droit '+y+' (h)')+(avecReport ? th('Report '+(y-1)+' (h)') : '')+th('Total (h)')+(avecReprise ? th('Solde fiche de salaire (h)') : '')+th('Pris au '+cgDateFr(auj).slice(0,5))+th('Planifiés')+th('Restant au 31/12 (h)')+'<th style="padding:8px 10px;text-align:right;white-space:nowrap;border-left:2px solid var(--gray-3);color:#0D9488">Récup. droit (h)</th>'+th('Récup. prises')+th('Récup. restant')+'<th style="padding:8px 10px;text-align:right;white-space:nowrap;border-left:2px solid var(--gray-3)">Maladie (h)</th>'+'<th style="padding:8px 10px;text-align:left">Autres</th>'+(g?'<th></th>':'')
     + '</tr></thead><tbody>'+(lig || '<tr><td colspan="'+nbCol+'" style="padding:16px;color:var(--gray-5)">Aucun salarié.</td></tr>')+'</tbody></table></div></div>'
     + '<p style="font-size:12px;color:var(--gray-5);margin-top:6px">Droit par défaut : '+CG_DROIT_DEFAUT+' jours × '+CG_HJ+' h = '+(CG_DROIT_DEFAUT*CG_HJ)+' h par an, au prorata des mois de présence (embauche / sortie de la fiche employé). '
     + (avecReport ? 'Report '+(y-1)+' = restant au 31/12/'+(y-1)+' (modifiable avec ✏). ' : '')
-    + 'Avec ✏ : saisissez le solde d\'heures de la fiche de salaire à une date (ex. 30/11) ; le restant = ce solde − les congés après cette date. Seul le « Congé payé » est déduit ; maladie et autres congés sont indiqués pour information.</p>';
+    + 'Avec ✏ : saisissez le solde d\'heures de la fiche de salaire à une date (ex. 30/11) ; le restant = ce solde − les congés après cette date. Seul le « Congé payé » est déduit du restant. Heures à récupérer : droit saisi avec ✏ (+ report automatique dès '+(CG_ANNEE_DEBUT+1)+') − récupérations encodées (prises et prévues). Maladie et autres congés : pour information.</p>';
 }
 function cgHtmlListe(){
   const y = _cg.annee, a = y+'-01-01', z = y+'-12-31', q = _afNorm(_cg.q||''), fer = cgFeriesPlage(y-1, y+1);
@@ -3762,10 +3781,13 @@ function cgOuvrirDroit(empId){
         <span style="font-size:12px;color:var(--gray-5)">Laissez vide pour le calcul automatique (${CG_DROIT_DEFAUT} jours × ${CG_HJ} h = ${CG_DROIT_DEFAUT*CG_HJ} h au prorata des mois de présence).</span></div>
       ${y > CG_ANNEE_DEBUT ? `<div class="form-group"><label class="field-label" for="cgd-report">Report de ${y-1} (heures)</label><input id="cgd-report" type="text" inputmode="decimal" value="${d.report_heures!=null?escHtml(cgNb(d.report_heures)):''}" placeholder="Automatique : ${escHtml(cgNb(reportAuto))} h (restant au 31/12/${y-1})"/>
         <span style="font-size:12px;color:var(--gray-5)">Laissez vide pour reprendre automatiquement le restant de ${y-1}.</span></div>` : ''}
+      <div class="form-group"><label class="field-label" for="cgd-recup">Heures à récupérer — droit ${y} (heures)</label><input id="cgd-recup" type="text" inputmode="decimal" value="${d.recup_droit_heures!=null?escHtml(cgNb(d.recup_droit_heures)):''}" placeholder="ex. 16"/>
+        <span style="font-size:12px;color:var(--gray-5)">Heures supplémentaires à récupérer (« Récup. » de la fiche de salaire)${y > CG_ANNEE_DEBUT ? ' ; le reste de '+(y-1)+' est ajouté automatiquement' : ''}.</span></div>
       <div style="border-top:1px solid var(--gray-3);margin:12px 0 10px;padding-top:10px;font-weight:600;font-size:13px"><i class="ti ti-file-invoice"></i> Solde de la fiche de salaire (facultatif)</div>
       <div class="form-grid">
         <div class="form-group"><label class="field-label" for="cgd-date">Solde à la date du</label><input id="cgd-date" type="date" min="${y}-01-01" max="${y}-12-31" value="${escHtml(dateRep)}"/></div>
         <div class="form-group"><label class="field-label" for="cgd-solde">Solde de congés (heures)</label><input id="cgd-solde" type="text" inputmode="decimal" value="${d.solde_reprise_heures!=null?escHtml(cgNb(d.solde_reprise_heures)):''}" placeholder="ex. 52,5"/></div>
+        <div class="form-group"><label class="field-label" for="cgd-solde-rec">Solde récup. (heures)</label><input id="cgd-solde-rec" type="text" inputmode="decimal" value="${d.recup_solde_reprise_heures!=null?escHtml(cgNb(d.recup_solde_reprise_heures)):''}" placeholder="ex. 16"/></div>
       </div>
       <span style="font-size:12px;color:var(--gray-5)">Le restant au 31/12 = ce solde − les congés payés encodés après cette date. Les congés encodés jusqu'à cette date sont déjà compris dans le solde. Videz le solde pour revenir au calcul.</span>
       <div class="form-group" style="margin-top:10px"><label class="field-label" for="cgd-com">Commentaire</label><input id="cgd-com" maxlength="300" value="${escHtml(d.commentaire||'')}" placeholder="ex. fiche de salaire novembre 2026"/></div>
@@ -3777,12 +3799,16 @@ async function cgEnregistrerDroit(empId){
   const y = _cg.annee;
   const droit = cgNum((el('cgd-droit')||{}).value), report = el('cgd-report') ? cgNum(el('cgd-report').value) : null;
   const solde = cgNum((el('cgd-solde')||{}).value), date = String((el('cgd-date')||{}).value||'').trim();
+  const recup = cgNum((el('cgd-recup')||{}).value), soldeRec = cgNum((el('cgd-solde-rec')||{}).value);
+  if(Number.isNaN(recup) || (recup!=null && (recup<0 || recup>1000))) return showToast('Heures à récupérer : un nombre d\'heures entre 0 et 1000', 'error');
+  if(Number.isNaN(soldeRec) || (soldeRec!=null && (soldeRec<-500 || soldeRec>1000))) return showToast('Solde récup. : un nombre d\'heures entre -500 et 1000', 'error');
   if(Number.isNaN(droit) || (droit!=null && (droit<0 || droit>500))) return showToast('Droit annuel : un nombre d\'heures entre 0 et 500', 'error');
   if(Number.isNaN(report) || (report!=null && (report<-500 || report>500))) return showToast('Report : un nombre d\'heures entre -500 et 500', 'error');
   if(Number.isNaN(solde) || (solde!=null && (solde<-500 || solde>1000))) return showToast('Solde de la fiche de salaire : un nombre d\'heures entre -500 et 1000', 'error');
-  if(solde!=null && !(/^\d{4}-\d{2}-\d{2}$/.test(date) && date.slice(0,4)===String(y))) return showToast('Indiquez la date du solde (en '+y+')', 'error');
+  if((solde!=null || soldeRec!=null) && !(/^\d{4}-\d{2}-\d{2}$/.test(date) && date.slice(0,4)===String(y))) return showToast('Indiquez la date du solde (en '+y+')', 'error');
   const ligne = {employe_id:empId, annee:y, droit_heures:droit, report_heures:y > CG_ANNEE_DEBUT ? report : null,
-                 solde_reprise_heures:solde, date_reprise:solde!=null ? date : null, commentaire:String((el('cgd-com')||{}).value||'').trim()||null};
+                 solde_reprise_heures:solde, date_reprise:(solde!=null || soldeRec!=null) ? date : null,
+                 recup_droit_heures:recup, recup_solde_reprise_heures:soldeRec, commentaire:String((el('cgd-com')||{}).value||'').trim()||null};
   const r = await sb.from('conges_droits').upsert(ligne, {onConflict:'employe_id,annee'}).select('id');
   if(r.error || !(r.data||[]).length){ const m = (r.error && r.error.message) || 'droits insuffisants'; showToast(/column|schema cache/i.test(m) ? 'Exécutez d\'abord la nouvelle version de « '+CG_SQL+' » dans Supabase' : 'Enregistrement impossible : '+escHtml(m), 'error'); return; }
   closeModal(); showToast('Congés '+y+' enregistrés — '+cgNomEmp(_cg.emps.find(x=>String(x.id)===String(empId))));
@@ -3799,9 +3825,9 @@ function cgExporter(){
       const h = cgArr(l.reduce((t,x)=>t+x.j.h,0)); l.forEach(x=>{ if(x.c.type==='conge') tot += x.j.h; }); return CG_TYPES[l[0].c.type].court + (h<CG_HJ ? cgNb(h) : ''); }), cgArr(tot)]); });
   plan.push([]); plan.push(['Légende : '+Object.values(CG_TYPES).map(t=>t.court+' = '+t.lib).join(' · ')+' · lettre seule = '+CG_HJ+' h ; lettre + nombre = heures de la journée (C4 = 4 h) · « · » = week-end / jour férié']);
   const avecReport = y > CG_ANNEE_DEBUT;
-  const sol = [['Salarié','Droit '+y+' (h)'].concat(avecReport ? ['Report '+(y-1)+' (h)'] : []).concat(['Total (h)','Solde fiche de salaire (h)','au','Pris (h)','Planifiés (h)','Restant au 31/12 (h)','Restant (jours de '+CG_HJ+' h)','Maladie (h)','Autres'])];
-  cgSoldes(emps, _cg.conges, _cg.droits, y, fer, cgIso(new Date())).forEach(r=>sol.push([cgNomEmp(r.e), r.droit].concat(avecReport ? [r.report] : []).concat([r.total, r.reprise ? r.reprise.solde : '', r.reprise ? cgDateFr(r.reprise.date) : '', r.pris, r.prevus, r.restant, cgArr(r.restant/CG_HJ), r.autres.maladie||0,
-    Object.entries(r.autres).filter(([k])=>k!=='maladie').map(([k,v])=>CG_TYPES[k].lib+' '+cgNb(v)+' h').join(', ')])));
+  const sol = [['Salarié','Droit '+y+' (h)'].concat(avecReport ? ['Report '+(y-1)+' (h)'] : []).concat(['Total (h)','Solde fiche de salaire (h)','au','Pris (h)','Planifiés (h)','Restant au 31/12 (h)','Restant (jours de '+CG_HJ+' h)','Récup. droit (h)','Récup. prises (h)','Récup. restant (h)','Maladie (h)','Autres'])];
+  cgSoldes(emps, _cg.conges, _cg.droits, y, fer, cgIso(new Date())).forEach(r=>sol.push([cgNomEmp(r.e), r.droit].concat(avecReport ? [r.report] : []).concat([r.total, r.reprise ? r.reprise.solde : '', r.reprise ? cgDateFr(r.reprise.date) : '', r.pris, r.prevus, r.restant, cgArr(r.restant/CG_HJ), r.recup.total, r.recup.pris, r.recup.restant, r.autres.maladie||0,
+    Object.entries(r.autres).filter(([k])=>k!=='maladie' && k!=='recuperation').map(([k,v])=>CG_TYPES[k].lib+' '+cgNb(v)+' h').join(', ')])));
   const lst = [['Salarié','Type','Du','Au','Heures par jour','Heures','Commentaire']];
   _cg.conges.filter(c=>cgJ10(c.date_fin)>=y+'-01-01' && cgJ10(c.date_debut)<=y+'-12-31').sort((a,b)=>cgJ10(a.date_debut).localeCompare(cgJ10(b.date_debut)))
     .forEach(c=>lst.push([cgNomEmp(_cg.emps.find(e=>String(e.id)===String(c.employe_id))), (CG_TYPES[c.type]||{}).lib||c.type, cgDateFr(cgJ10(c.date_debut)), cgDateFr(cgJ10(c.date_fin)), cgHJ(c), (c.heures != null && c.heures !== '') ? Number(c.heures) : cgTotal(c, fer), c.commentaire||'']));
@@ -8206,6 +8232,12 @@ async function openNewPO(){
       <div class="ajout-bas" data-ajout-bas="po"><button type="button" class="btn btn-secondary btn-sm" onclick="addPoLigne()"><i class="ti ti-plus"></i> Ajouter ligne</button></div>
       <div class="totaux"><div class="totaux-box" id="po-totaux"></div></div>
       <div class="form-group full" style="margin-top:16px"><label class="field-label">Observations</label><textarea id="po-obs" placeholder="Instructions particulières..."></textarea></div>
+      <div class="form-group full" id="po-docs-new" style="margin-top:12px" ondragover="event.preventDefault();this.style.background='var(--blue-light)'" ondragleave="this.style.background=''" ondrop="event.preventDefault();this.style.background='';poDocsNewAjouter(event.dataTransfer.files)">
+        <label class="field-label">Documents joints <span style="font-weight:400;color:var(--gray-5)">(confirmation de commande, offre… — gardés avec la commande)</span></label>
+        <label class="btn btn-secondary btn-sm" style="cursor:pointer"><i class="ti ti-paperclip"></i> Joindre un document<input type="file" id="po-docs-new-input" multiple style="display:none" onchange="poDocsNewAjouter(this.files);this.value=''"/></label>
+        <span style="font-size:11px;color:var(--gray-4);margin-left:8px">ou glissez-le ici — max 10 MB par fichier</span>
+        <div id="po-docs-new-liste"></div>
+      </div>
       <div class="form-actions">
         <button class="btn btn-secondary" onclick="closeModal()">Annuler</button>
         <button class="btn btn-primary" onclick="savePO()"><i class="ti ti-check"></i> Créer la commande</button>
@@ -8847,6 +8879,7 @@ async function poImporterPdf(input){
     poLignes = (remplace ? [] : poLignes.filter(l=>!vide(l))).concat(r.lignes);
     renderPoLignes();
     if(!_poPdfsImportes.some(x=>x.name===f.name && x.size===f.size)) _poPdfsImportes.push(f);   // 01/12 : joint à la commande à sa création
+    poDocsNewRendre();
     // fournisseur et observations, seulement s'ils sont encore vides
     const sel = el('po-four'), four = a.choisirFournisseur ? null : (_foursActive||[]).find(x=>(fmtPdf.four || new RegExp(fmtPdf.nom, 'i')).test(x.nom||''));
     if(sel && !sel.value && four) sel.value = four.id;
@@ -8902,7 +8935,7 @@ async function savePO(marquerEnvoyee){
   if(_poPdfsImportes.length){
     const fichiers = _poPdfsImportes.slice(); _poPdfsImportes = [];
     const rj = await uploadAnnexesPO(fichiers, po.id, {silencieux:true});
-    jointPdf = rj.reussis ? ' — PDF du fournisseur joint' : '';
+    jointPdf = rj.reussis ? (rj.reussis > 1 ? ' — '+rj.reussis+' documents joints' : ' — document joint') : '';
   }
   if(marquerEnvoyee===true){
     await sb.from('purchase_orders_lyneo').update({statut:'envoyee',envoye_le:new Date().toISOString()}).eq('id',po.id);
@@ -10525,7 +10558,21 @@ async function renderReceptions(){
 // Même fonctionnement que les réceptions. Sans le script : la fiche l'indique, rien n'est envoyé au stockage.
 const SQL_ANEXOS_PO = 'migration-anexos-po.sql';
 const _anexosPO = {sqlOk:null};
-let _poPdfsImportes = [];        // PDF lus par « Importer PDF fournisseur » : joints à la commande à sa création
+let _poPdfsImportes = [];        // PDF lus par « Importer PDF fournisseur » + documents choisis : joints à la commande à sa création
+function poDocsNewRendre(){
+  const z = el('po-docs-new-liste'); if(!z) return;
+  z.innerHTML = _poPdfsImportes.map((f,i)=>`<div class="po-doc-new" data-i="${i}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;border:1px solid var(--gray-3);border-radius:var(--radius);margin-top:6px;background:#fff">
+      <span style="font-size:13px;word-break:break-word"><i class="ti ti-file"></i> ${escHtml(f.name)} <span style="color:var(--gray-5);font-size:11px">${tailleFichier(f.size)}</span></span>
+      <button type="button" class="btn btn-danger btn-sm" onclick="poDocsNewRetirer(${i})" title="Retirer"><i class="ti ti-x"></i></button></div>`).join('');
+}
+function poDocsNewAjouter(files){
+  Array.from(files||[]).forEach(f=>{
+    if(f.size > MAX_FICHIER_BL){ showToast(`${escHtml(f.name)} dépasse 10MB — ignoré`, 'error'); return; }
+    if(!_poPdfsImportes.some(x=>x.name===f.name && x.size===f.size)) _poPdfsImportes.push(f);
+  });
+  poDocsNewRendre();
+}
+function poDocsNewRetirer(i){ _poPdfsImportes.splice(i, 1); poDocsNewRendre(); }
 let _poDocsDetail = [];
 const erreurTableAnexosPO = err => !!err && (['PGRST205','42P01'].includes(err.code)
   || /Could not find the table|relation "?(public\.)?anexos_po"? does not exist|Could not find the '[a-z_]+' column of 'anexos_po'/i.test(err.message||''));
@@ -11820,8 +11867,8 @@ function tvaFicheCorrigee(fac, lignes, tot){
   const corrigee = htOk && st!==null && centimesDe(st)!==centimesDe(brut) && centimesDe(st)!==centimesDe(tot.tva);
   return {corrigee, htOk, tva: corrigee ? centimesDe(st)/100 : tot.tva, ecart: corrigee ? (centimesDe(st)-centimesDe(tot.tva))/100 : 0};
 }
-function htmlLignesFactureDetail(fac, lignes, ok){
-  const rep = fac && fac.imputation_multiple===true;
+function htmlLignesFactureDetail(fac, lignes, ok, ndf){
+  const rep = fac && (fac.imputation_multiple===true || !!ndf);   // 01/12 : note de frais → le centre de chaque ligne est visible
   const boite = (corps)=>`<div id="fac-det-lignes" style="margin-bottom:20px"><div style="font-size:13px;font-weight:700;margin-bottom:8px"><i class="ti ti-list-details"></i> Lignes de la facture</div>${corps}</div>`;
   if(!ok) return boite(`<div class="alert alert-warning" id="fac-det-lignes-indispo"><i class="ti ti-alert-triangle"></i> Les lignes n'ont pas pu être lues pour le moment. Fermez et rouvrez la facture.</div>`);
   if(!lignes.length){
@@ -11876,7 +11923,7 @@ async function openFacDetail(facId){
   try{
     const [lr] = await Promise.all([sb.from('lignes_facture').select('*').eq('facture_id',facId).order('ordre'), chargerCodesRessource()]);
     if(lr.error) lignesOk = false; else lignesFac = lr.data||[];
-    if(fac.imputation_multiple===true){ await imputChargerCentres(); _imput.refs = await chargerRefsInterventions(lignesFac.map(l=>l.intervention_id)); }
+    if(fac.imputation_multiple===true || ndfFac){ await imputChargerCentres(); _imput.refs = await chargerRefsInterventions(lignesFac.map(l=>l.intervention_id)); }
   }catch(e){ lignesOk = false; }
 
   const iconeType = (tipo) => {
@@ -11927,7 +11974,7 @@ async function openFacDetail(facId){
       ${fac.observations?`<div class="alert ${obsFac(fac)?'alert-warning':'alert-info'}" id="fac-det-obs" style="margin-bottom:16px;white-space:pre-line"><i class="ti ${obsFac(fac)?'ti-note':'ti-info-circle'}"></i>${escHtml(fac.observations)}</div>`:''}
 
       <!-- LIGNES DE LA FACTURE (lecture seule) -->
-      ${htmlLignesFactureDetail(fac, lignesFac, lignesOk)}
+      ${htmlLignesFactureDetail(fac, lignesFac, lignesOk, ndfFac)}
 
       <!-- ZONE ANNEXES -->
       <div style="border:2px dashed var(--gray-3);border-radius:var(--radius);padding:20px;margin-bottom:16px;text-align:center;background:var(--gray-1)" id="drop-zone"
@@ -12064,7 +12111,7 @@ async function interventionsDuCentre(chantierId){
 }
 // p = préfixe des champs du formulaire : 'facl' (facture sans commande), 'efac' (modifier une facture), 'po' (commande)
 function htmlChampIntervention(p){
-  return `<div class="form-group" id="${p}-int-wrap" style="display:none"><label class="field-label">Intervention SAV <span style="font-weight:400;color:var(--gray-5)">(facultatif)</span></label><input type="search" id="${p}-int-recherche" placeholder="Rechercher : n° ou site (ex. 039, Strassen)…" autocomplete="off" style="display:none;margin-bottom:6px" oninput="intAchatFiltrer('${p}')"/><select id="${p}-intervention" data-ordre="fixe"></select><div id="${p}-int-note" style="font-size:12px;margin-top:4px;color:var(--gray-5)"></div></div>`;
+  return `<div class="form-group" id="${p}-int-wrap" style="display:none"><label class="field-label">Intervention SAV <span style="font-weight:400;color:var(--gray-5)">(facultatif)</span></label><select id="${p}-intervention" data-ordre="fixe" data-recherche="oui" data-rech-label="Intervention SAV : tapez le n° ou le site (ex. 039, Strassen)"></select><div id="${p}-int-note" style="font-size:12px;margin-top:4px;color:var(--gray-5)"></div></div>`;
 }
 async function majInterventionAchat(p, table, valeur){
   const chSel = el(p+'-chantier'), wrap = el(p+'-int-wrap'), sel = el(p+'-intervention'), note = el(p+'-int-note');
@@ -12083,8 +12130,6 @@ async function majInterventionAchat(p, table, valeur){
   sel.disabled = false;
   note.textContent = wrap.dataset.oblige === '1' ? "Obligatoire : le n° de l'intervention apparaît sur le bon de commande et sert à calculer son coût réel." : "Sert à calculer le coût réel et la marge de l'intervention. Vide = coût du centre seulement.";
   _intAchatListes[p] = liste;
-  const rech = el(p+'-int-recherche');
-  if(rech){ rech.value = ''; rech.style.display = liste.length > 8 ? '' : 'none'; }
   intAchatOptions(p, courant, '');
   wrap.dataset.pret = '1';
 }
