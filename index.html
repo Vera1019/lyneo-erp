@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-01-d1b4a83"/>
+<meta name="lyneo-build" content="BUILD:2026-12-02-87159cb"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -1430,6 +1430,8 @@ const LYNEO_LOGO_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAV4AAAC5CAYAAABgHVeUAACm3ElEQVR4
 
   // Textes imprimés, déduits des données de l'entreprise (fonction pure : sert aussi à l'aperçu de la page Documents)
   function textesEntreprise(E){
+    const iban = String(E.iban||'').trim(), bic = String(E.bic||'').trim();          // 02/12 : coordonnées bancaires sur les PDF (vides → rien)
+    const banque = (sep) => (iban ? sep + 'IBAN : ' + iban : '') + (iban && bic ? sep + 'BIC : ' + bic : '');
     return {
       emetteur: [E.nom_doc, E.rue_doc, E.cp_ville, 'TVA : ' + E.tva],                      // bloc « Émetteur » des bons de commande et factures
       mentions: [                                                                        // pied des PDF de bons de commande, factures et avoirs : 2 lignes seulement, le site est dans la 2e (gras bleu, cliquable)
@@ -1439,7 +1441,7 @@ const LYNEO_LOGO_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAV4AAAC5CAYAAABgHVeUAACm3ElEQVR4
       bandeau: [                                                                         // bandeau bleu du devis (PDF et Excel) : 2 lignes seulement ; le téléphone est en tête de la ligne 2
         `${E.nom}   Adresse : ${E.adresse} ${E.cp_ville}   TVA : ${E.tva}   Matricule : ${E.matricule}   RC : ${E.rc}`,
         `Tél. : ${E.tel}   Site : ${E.site}   Mail : ${E.mail}   Autorisation d'établissement : ${E.autorisation}`
-      ],
+      ].concat(iban ? [banque('   ').trim()] : []),                                   // 02/12 : 3e ligne « IBAN : …   BIC : … »
       pied_excel: E.nom + ' — ' + E.site,                                                  // pied d'impression des classeurs Excel
       site_url: 'https://' + E.site
     };
@@ -2877,7 +2879,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-01-d1b4a83';
+const APP_BUILD = 'BUILD:2026-12-02-87159cb';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -3397,6 +3399,9 @@ async function cgCharger(){
   try{ emps = await lirePagine('employes_rh', 'id,nom,prenom,actif,date_embauche,date_sortie'); }
   catch(e){ try{ emps = await lirePagine('employes_rh', 'id,nom,prenom,actif'); }catch(e2){ emps = []; } }
   _cg.emps = emps;
+  // 02/12 : salariés sans droit aux congés (indépendants…) retirés des listes — parametres_app 'conges_exclus' = {ids:[…]}
+  try{ const rx = await sb.from('parametres_app').select('valeur_json').eq('cle','conges_exclus'); const v = !rx.error && rx.data && rx.data[0] && rx.data[0].valeur_json;
+       _cg.exclus = new Set(((v && Array.isArray(v.ids)) ? v.ids : []).map(String)); }catch(e){ _cg.exclus = new Set(); }
   _cg.erreur = ''; _cg.sqlManque = false; _cg.sqlMaj = false;
   try{
     // depuis la 1re année (report automatique d'une année sur l'autre) jusqu'à janvier de l'année suivante
@@ -3418,7 +3423,8 @@ function cgEmpsAffiches(){
   const y = _cg.annee, a = y+'-01-01', z = y+'-12-31';
   const avec = new Set(_cg.conges.filter(c=>cgJ10(c.date_fin)>=a && cgJ10(c.date_debut)<=z).map(c=>String(c.employe_id)));
   const q = _afNorm(_cg.q||'');
-  return _cg.emps.filter(e=>(e.actif !== false || avec.has(String(e.id))) && (!_cg.avecConge || avec.has(String(e.id))) && (!q || _afNorm(cgNomEmp(e)).includes(q)))
+  const ex = _cg.exclus || new Set();
+  return _cg.emps.filter(e=>!ex.has(String(e.id)) && (e.actif !== false || avec.has(String(e.id))) && (!_cg.avecConge || avec.has(String(e.id))) && (!q || _afNorm(cgNomEmp(e)).includes(q)))
     .sort((x,y2)=>cgNomEmp(x).localeCompare(cgNomEmp(y2),'fr'));
 }
 // Index jour → congés pour chaque salarié
@@ -3444,7 +3450,7 @@ async function renderConges(){
 }
 function cgDessiner(){
   if(!document.getElementById('cg-style')){ const st = document.createElement('style'); st.id = 'cg-style';
-    st.textContent = '#cg-table td.cg-hl{box-shadow:inset 0 0 0 999px rgba(15,23,42,.10)}#cg-table td.cg-j:hover{box-shadow:inset 0 0 0 999px rgba(15,23,42,.22)!important;outline:2px solid #0F172A;outline-offset:-2px}#cg-table .cg-hl-nom{background:#DBEAFE!important;color:#1E3A8A!important}';
+    st.textContent = '#cg-table td.cg-hl{box-shadow:inset 0 0 0 999px rgba(15,23,42,.10)}#cg-table td.cg-j:hover{box-shadow:inset 0 0 0 999px rgba(15,23,42,.22)!important;outline:2px solid #0F172A;outline-offset:-2px}#cg-table .cg-hl-nom{background:#DBEAFE!important;color:#1E3A8A!important}#cg-soldes .cg-fige{position:sticky;left:0;z-index:2;background:#fff;box-shadow:2px 0 0 var(--gray-3)}#cg-soldes thead .cg-fige{background:var(--gray-1);z-index:3}#cg-soldes tbody tr:hover td{background:#F8FAFC}';
     document.head.appendChild(st); }
   const a = _cg.acces || {}, y = _cg.annee;
   const ong = (id, lib, ic) => `<div class="tab-btn" id="cg-ong-${id}" onclick="cgOnglet('${id}')" style="cursor:pointer;border-bottom:2px solid ${_cg.onglet===id?'var(--blue)':'transparent'};color:${_cg.onglet===id?'var(--blue)':'var(--gray-5)'};display:flex;align-items:center;gap:6px;margin-bottom:-1px"><i class="ti ${ic}"></i> ${lib}</div>`;
@@ -3592,11 +3598,11 @@ function cgHtmlSoldes(){
     const autres = Object.entries(r.autres).filter(([k])=>k!=='maladie' && k!=='recuperation').map(([k,v])=>CG_TYPES[k].court+' '+cgNb(v)+' h').join(' · ');
     const rc = r.recup, rcTitre = 'Récupération '+y+' : droit '+cgNb(rc.droit)+' h'+(avecReport ? ' + report '+cgNb(rc.report)+' h' : '')+(rc.reprise ? ' — solde fiche de salaire '+cgNb(rc.reprise.solde)+' h au '+cgDateFr(rc.reprise.date) : '');
     return '<tr class="cg-solde" data-emp="'+escHtml(String(r.e.id))+'">'
-      + '<td style="padding:7px 10px;font-weight:600;white-space:nowrap">'+escHtml(cgNomEmp(r.e))+'</td>'
+      + '<td class="cg-fige" style="padding:7px 10px;font-weight:600;white-space:nowrap">'+escHtml(cgNomEmp(r.e))+'</td>'
       + '<td class="cg-droit" style="padding:7px 10px;text-align:right" title="'+(r.auto ? escHtml(CG_DROIT_DEFAUT+' j × '+CG_HJ+' h × '+r.mois+'/12 mois de présence') : 'Droit fixé à la main')+'">'+cgNb(r.droit)+(r.auto && r.mois<12 ? ' <span style="color:var(--gray-4);font-size:11px">(prorata '+r.mois+'/12)</span>' : '')+(r.auto ? '' : ' <i class="ti ti-pencil" style="font-size:11px;color:var(--gray-4)"></i>')+'</td>'
       + (avecReport ? '<td class="cg-report" style="padding:7px 10px;text-align:right" title="'+(r.reportAuto ? 'Restant au 31/12/'+(y-1)+' (calcul automatique)' : 'Report fixé à la main')+'">'+cgNb(r.report)+(r.reportAuto ? '' : ' <i class="ti ti-pencil" style="font-size:11px;color:var(--gray-4)"></i>')+'</td>' : '')
       + '<td style="padding:7px 10px;text-align:right;font-weight:600">'+cgNb(r.total)+'</td>'
-      + (avecReprise ? '<td class="cg-reprise" style="padding:7px 10px;text-align:right">'+(r.reprise ? cgNb(r.reprise.solde)+' <span style="color:var(--gray-4);font-size:11px">au '+cgDateFr(r.reprise.date).slice(0,5)+'</span>' : '')+'</td>' : '')
+      + (avecReprise ? '<td class="cg-reprise" style="padding:7px 10px;text-align:right;white-space:nowrap" title="'+(r.reprise ? 'Solde de la fiche de salaire au '+cgDateFr(r.reprise.date) : '')+'">'+(r.reprise ? cgNb(r.reprise.solde)+' <span style="color:var(--gray-4);font-size:11px">au '+cgDateFr(r.reprise.date).slice(0,5)+'</span>' : '')+'</td>' : '')
       + '<td style="padding:7px 10px;text-align:right">'+cgNb(r.pris)+'</td>'
       + '<td style="padding:7px 10px;text-align:right">'+cgNb(r.prevus)+'</td>'
       + '<td class="cg-restant" style="padding:7px 10px;text-align:right;font-weight:700;color:'+(r.restant<0?'var(--red)':'#065F46')+'">'+cgNb(r.restant)+' <span style="color:var(--gray-4);font-size:11px;font-weight:400">('+cgNb(r.restant/CG_HJ)+' j)</span></td>'
@@ -3611,7 +3617,7 @@ function cgHtmlSoldes(){
   const nbCol = 11 + (avecReport?1:0) + (avecReprise?1:0) + (g?1:0);
   return cgBarreFiltres('Soldes '+y)
     + '<div class="card"><div class="table-wrap"><table id="cg-soldes" style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:var(--gray-1)">'
-    + '<th style="padding:8px 10px;text-align:left">Salarié</th>'+th('Droit '+y+' (h)')+(avecReport ? th('Report '+(y-1)+' (h)') : '')+th('Total (h)')+(avecReprise ? th('Solde fiche de salaire (h)') : '')+th('Pris au '+cgDateFr(auj).slice(0,5))+th('Planifiés')+th('Restant au 31/12 (h)')+'<th style="padding:8px 10px;text-align:right;white-space:nowrap;border-left:2px solid var(--gray-3);color:#0D9488">Récup. droit (h)</th>'+th('Récup. prises')+th('Récup. restant')+'<th style="padding:8px 10px;text-align:right;white-space:nowrap;border-left:2px solid var(--gray-3)">Maladie (h)</th>'+'<th style="padding:8px 10px;text-align:left">Autres</th>'+(g?'<th></th>':'')
+    + '<th class="cg-fige" style="padding:8px 10px;text-align:left;background:var(--gray-1)">Salarié</th>'+th('Droit '+y+' (h)')+(avecReport ? th('Report '+(y-1)+' (h)') : '')+th('Total (h)')+(avecReprise ? '<th style="padding:8px 10px;text-align:right;white-space:normal;max-width:90px;line-height:1.25" title="Solde de congés relevé sur la fiche de salaire, à la date indiquée">Fiche de salaire (h)</th>' : '')+th('Pris au '+cgDateFr(auj).slice(0,5))+th('Planifiés')+th('Restant au 31/12 (h)')+'<th style="padding:8px 10px;text-align:right;white-space:nowrap;border-left:2px solid var(--gray-3);color:#0D9488">Récup. droit (h)</th>'+th('Récup. prises')+th('Récup. restant')+'<th style="padding:8px 10px;text-align:right;white-space:nowrap;border-left:2px solid var(--gray-3)">Maladie (h)</th>'+'<th style="padding:8px 10px;text-align:left">Autres</th>'+(g?'<th></th>':'')
     + '</tr></thead><tbody>'+(lig || '<tr><td colspan="'+nbCol+'" style="padding:16px;color:var(--gray-5)">Aucun salarié.</td></tr>')+'</tbody></table></div></div>'
     + '<p style="font-size:12px;color:var(--gray-5);margin-top:6px">Droit par défaut : '+CG_DROIT_DEFAUT+' jours × '+CG_HJ+' h = '+(CG_DROIT_DEFAUT*CG_HJ)+' h par an, au prorata des mois de présence (embauche / sortie de la fiche employé). '
     + (avecReport ? 'Report '+(y-1)+' = restant au 31/12/'+(y-1)+' (modifiable avec ✏). ' : '')
@@ -3648,7 +3654,24 @@ function cgHtmlAcces(){
   return `<details class="card" id="cg-acces" style="margin-top:16px;padding:14px 16px"${a.configuree?'':' open'}><summary style="cursor:pointer;font-weight:600"><i class="ti ti-lock"></i> Qui gère et qui voit les congés ?${a.configuree ? '' : ' <span style="color:var(--orange);font-weight:400">— à enregistrer (en attendant : tous les administrateurs)</span>'}</summary>
     <p style="font-size:12.5px;color:var(--gray-5);margin:8px 0">« Gère » = encode, corrige et supprime les congés et les droits. « Voit » = consulte le planning et les soldes.</p>
     <table style="border-collapse:collapse;font-size:13px"><thead><tr><th style="text-align:left;padding:5px 8px">Utilisateur</th><th style="padding:5px 8px">Gère</th><th style="padding:5px 8px">Voit</th></tr></thead><tbody>${users.map(ligne).join('')}</tbody></table>
-    <div class="form-actions"><button class="btn btn-primary btn-sm" id="cg-acc-ok" onclick="cgEnregistrerAcces()"><i class="ti ti-device-floppy"></i> Enregistrer</button></div></details>`;
+    <div class="form-actions"><button class="btn btn-primary btn-sm" id="cg-acc-ok" onclick="cgEnregistrerAcces()"><i class="ti ti-device-floppy"></i> Enregistrer</button></div>
+    ${cgHtmlExclus()}</details>`;
+}
+// 02/12 : salariés sans congés (ex. indépendant) — retirés du planning, des soldes, de l'export et du choix « Salarié »
+function cgHtmlExclus(){
+  const ex = Array.from(_cg.exclus || []).map(id=>_cg.emps.find(e=>String(e.id)===id)).filter(Boolean).sort((a,b)=>cgNomEmp(a).localeCompare(cgNomEmp(b),'fr'));
+  return `<div id="cg-exclus" style="border-top:1px solid var(--gray-3);margin-top:12px;padding-top:10px"><div style="font-weight:600;font-size:13px"><i class="ti ti-user-off"></i> Salariés sans congés (indépendants…)</div>
+    <p style="font-size:12.5px;color:var(--gray-5);margin:6px 0">Pour retirer quelqu'un : ✏ dans « Soldes » → « Pas de congés (indépendant) ».</p>
+    ${ex.length ? ex.map(e=>`<div class="cg-exclu" data-emp="${escHtml(String(e.id))}" style="display:flex;align-items:center;gap:10px;margin:4px 0;font-size:13px"><span>${escHtml(cgNomEmp(e))}</span><button class="btn btn-secondary btn-sm" onclick="cgExclure('${escHtml(String(e.id))}', false)"><i class="ti ti-arrow-back-up"></i> Remettre dans la liste</button></div>`).join('') : '<p style="font-size:12.5px;color:var(--gray-4);margin:0">Aucun.</p>'}</div>`;
+}
+async function cgExclure(empId, exclure){
+  const e = _cg.emps.find(x=>String(x.id)===String(empId)); if(!e) return;
+  if(exclure && !confirm('Retirer '+cgNomEmp(e)+' du module Congés (pas de droit aux congés, ex. indépendant) ?\n\nSes congés déjà encodés ne sont pas supprimés ; vous pourrez le remettre dans la liste (« Qui gère et qui voit les congés ? »).')) return;
+  const ids = new Set(_cg.exclus || []); if(exclure) ids.add(String(empId)); else ids.delete(String(empId));
+  const r = await sb.from('parametres_app').upsert({cle:'conges_exclus', valeur_json:{ids:Array.from(ids), maj_par:String((currentUser||{}).email||''), maj_le:new Date().toISOString()}}, {onConflict:'cle'}).select('cle');
+  if(r.error || !(r.data||[]).length){ showToast('Enregistrement impossible : '+escHtml((r.error && r.error.message) || 'droits insuffisants'), 'error'); return; }
+  closeModal(); showToast(exclure ? cgNomEmp(e)+' retiré des congés' : cgNomEmp(e)+' remis dans la liste des congés');
+  await cgCharger(); cgDessiner();
 }
 async function cgEnregistrerAcces(){
   const v = cls => Array.from(document.querySelectorAll('#cg-acces .'+cls)).filter(c=>c.checked).map(c=>c.value);
@@ -3663,7 +3686,8 @@ async function cgEnregistrerAcces(){
 
 // ── fenêtre congé ──
 function cgEmpsChoix(sel){
-  return _cg.emps.filter(e=>e.actif!==false || String(e.id)===String(sel)).sort((a,b)=>cgNomEmp(a).localeCompare(cgNomEmp(b),'fr'))
+  const ex = _cg.exclus || new Set();
+  return _cg.emps.filter(e=>String(e.id)===String(sel) || (e.actif!==false && !ex.has(String(e.id)))).sort((a,b)=>cgNomEmp(a).localeCompare(cgNomEmp(b),'fr'))
     .map(e=>'<option value="'+escHtml(String(e.id))+'"'+(String(e.id)===String(sel)?' selected':'')+'>'+escHtml(cgNomEmp(e))+(e.actif===false?' (sorti)':'')+'</option>').join('');
 }
 async function cgOuvrir(id, pre){
@@ -3791,7 +3815,7 @@ function cgOuvrirDroit(empId){
       </div>
       <span style="font-size:12px;color:var(--gray-5)">Le restant au 31/12 = ce solde − les congés payés encodés après cette date. Les congés encodés jusqu'à cette date sont déjà compris dans le solde. Videz le solde pour revenir au calcul.</span>
       <div class="form-group" style="margin-top:10px"><label class="field-label" for="cgd-com">Commentaire</label><input id="cgd-com" maxlength="300" value="${escHtml(d.commentaire||'')}" placeholder="ex. fiche de salaire novembre 2026"/></div>
-      <div class="form-actions"><button class="btn btn-secondary" onclick="closeModal()">Annuler</button><button class="btn btn-primary" id="cgd-ok" onclick="cgEnregistrerDroit('${escHtml(String(empId))}')"><i class="ti ti-check"></i> Enregistrer</button></div>
+      <div class="form-actions"><button class="btn btn-ghost" id="cgd-exclure" style="margin-right:auto;color:var(--gray-6)" onclick="cgExclure('${escHtml(String(empId))}', true)" title="Pas de droit aux congés (ex. indépendant) : retirer ce salarié du planning et des soldes"><i class="ti ti-user-off"></i> Pas de congés (indépendant)</button><button class="btn btn-secondary" onclick="closeModal()">Annuler</button><button class="btn btn-primary" id="cgd-ok" onclick="cgEnregistrerDroit('${escHtml(String(empId))}')"><i class="ti ti-check"></i> Enregistrer</button></div>
     </div></div></div>`);
 }
 async function cgEnregistrerDroit(empId){
