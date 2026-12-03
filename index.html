@@ -2,7 +2,7 @@
 <html lang="fr" spellcheck="true">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-03-8707e20"/>
+<meta name="lyneo-build" content="BUILD:2026-12-03-a547487"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -2971,7 +2971,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-03-8707e20';
+const APP_BUILD = 'BUILD:2026-12-03-a547487';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -27957,7 +27957,7 @@ function cfDessiner(){
     '<p style="font-size:13px;margin-bottom:10px" id="cf-resume"><strong>' + plan.presents.filter(cfEstFrais).length + '</strong> centre' + (plan.presents.filter(cfEstFrais).length > 1 ? 's' : '') + ' de frais sur ' + CF_CENTRES.length + ' (F00001 – F' + String(CF_CENTRES.length).padStart(5, '0') + ') et <strong>' + plan.presents.filter(c => !cfEstFrais(c)).length + '</strong> sur ' + CF_AUTRES.length + ' autres centres (' + CF_AUTRES.map(a => a[0]).join(', ') + ')'
       + (plan.creer.length ? ' — <strong>' + plan.creer.length + '</strong> à créer' : ' — tous créés') + '.</p>'
     + (plan.conflits.length ? '<div class="alert alert-warning" id="cf-conflits" style="margin-bottom:10px"><i class="ti ti-alert-triangle"></i><span>Non créés : ' + plan.conflits.map(x => '<strong>' + escHtml(x.numero) + '</strong> ' + escHtml(x.raison)).join(' · ') + '</span></div>' : '')
-    + '<div style="margin-bottom:12px"><button class="btn btn-primary" id="cf-creer" onclick="cfCreerManquants()"' + (plan.creer.length && !_cfEtat.occupe ? '' : ' disabled') + '><i class="ti ti-plus"></i> Créer les ' + plan.creer.length + ' centre' + (plan.creer.length > 1 ? 's' : '') + ' de frais manquant' + (plan.creer.length > 1 ? 's' : '') + '</button></div>'
+    + '<div style="margin-bottom:12px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-secondary" id="cf-nouveau" onclick="cfNouveauCentre()"' + (_cfEtat.occupe ? ' disabled' : '') + '><i class="ti ti-folder-plus"></i> Nouveau centre interne</button><button class="btn btn-primary" id="cf-creer" onclick="cfCreerManquants()"' + (plan.creer.length && !_cfEtat.occupe ? '' : ' disabled') + '><i class="ti ti-plus"></i> Créer les ' + plan.creer.length + ' centre' + (plan.creer.length > 1 ? 's' : '') + ' de frais manquant' + (plan.creer.length > 1 ? 's' : '') + '</button></div>'
     + (internes.length ? '<div style="overflow-x:auto"><table id="cf-table" style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr><th style="text-align:left;padding:6px 8px">N°</th><th style="text-align:left;padding:6px 8px">Nom</th><th style="text-align:left;padding:6px 8px">Type</th><th></th></tr></thead><tbody>' + lignes + '</tbody></table></div>'
         : '<p style="color:var(--gray-5)">Aucun centre interne pour le moment.</p>')
     + (retires.length ? '<details id="cf-retires" style="margin-top:12px;font-size:13px"><summary style="cursor:pointer;color:var(--gray-6)">Centres retirés de la liste (' + retires.length + ')</summary>'
@@ -28018,6 +28018,64 @@ function cfRemettre(id){
     c => 'Centre « ' + cfNumero(c) + ' » remis dans la liste');
 }
 async function cfRendreGestion(){ await cfCharger(); cfDessiner(); }
+// 03/12 : ajouter un centre interne qui n'est pas dans la liste fixe (ex. F00014, OUTILLAGE). Sans SQL : une ligne de chantiers_lyneo de type « interne ».
+function cfCodesPris(tous){
+  const s = new Set();
+  (tous || []).forEach(c => { const n = cfNumero(c).toUpperCase(); if(n) s.add(n); String(c.code_pointages || '').split(/[,;]/).forEach(x => { x = x.trim().toUpperCase(); if(x) s.add(x); }); });
+  return s;
+}
+function cfProchainF(tous){
+  let m = 0; cfCodesPris(tous).forEach(x => { const r = /^F(\d{5})$/.exec(x); if(r) m = Math.max(m, +r[1]); });
+  return 'F' + String(m + 1).padStart(5, '0');
+}
+// Contrôle du numéro : null si correct, sinon le message
+function cfNumeroInvalide(num, tous){
+  if(!num) return 'Indiquez le numéro du centre';
+  if(!/^[A-Z0-9][A-Z0-9_-]{0,19}$/.test(num)) return 'Numéro : lettres, chiffres, « - » ou « _ », sans espace (20 caractères au plus)';
+  if(/^(P\d{5}|CF\d{4})$/.test(num)) return 'Ce numéro suit la série des chantiers (P00001 / CF0001) : choisissez un autre numéro';
+  if(cfCodesPris(tous).has(num)) return 'Le numéro « ' + num + ' » est déjà utilisé (centre ou code pointages)';
+  return null;
+}
+async function cfNouveauCentre(){
+  if(!currentUser || currentUser.role !== 'admin'){ showToast('Réservé aux administrateurs', 'error'); return; }
+  if(!(await daPeutDefinir())){ await daRefuser(); return; }
+  await cfCharger();
+  const prop = cfProchainF(_cfEtat.tous);
+  showModal(`<div class="modal-overlay"><div class="modal" style="max-width:520px">
+    <div class="modal-header"><h3>Nouveau centre interne</h3><button class="modal-close" onclick="closeModal()"><i class="ti ti-x"></i></button></div>
+    <div class="modal-body">
+      <p style="font-size:13px;color:var(--gray-6);margin-bottom:12px">Comme les autres centres de frais : seulement pour les achats (commandes, factures fournisseurs, notes de frais). Il n'apparaît ni dans les Chantiers, ni dans les devis et factures clients, ni dans les pointages.</p>
+      <div class="form-grid">
+        <div class="form-group"><label class="field-label" for="cf-nv-num">Numéro *</label><input id="cf-nv-num" value="${escHtml(prop)}" maxlength="20" autocomplete="off" oninput="this.value=this.value.toUpperCase()"/>
+          <span style="font-size:11px;color:var(--gray-5)">${escHtml(prop)} = centre de frais suivant. Ou un code court (ex. OUTILLAGE).</span></div>
+        <div class="form-group"><label class="field-label" for="cf-nv-nom">Nom *</label><input id="cf-nv-nom" maxlength="120" placeholder="Ex : Marketing / Communication"/></div>
+      </div>
+    </div>
+    <div class="modal-footer"><button class="btn btn-secondary" onclick="closeModal()">Annuler</button><button class="btn btn-primary" id="cf-nv-ok" onclick="cfEnregistrerNouveau()"><i class="ti ti-check"></i> Créer le centre</button></div>
+  </div></div>`);
+  setTimeout(() => { const n = el('cf-nv-nom'); if(n) n.focus(); }, 50);
+}
+async function cfEnregistrerNouveau(){
+  const b = el('cf-nv-ok'); if(!b || b.disabled) return;
+  const num = String((el('cf-nv-num') || {}).value || '').trim().toUpperCase();
+  const nom = String((el('cf-nv-nom') || {}).value || '').trim();
+  if(!nom){ showToast('Indiquez le nom du centre', 'error'); return; }
+  b.disabled = true;
+  try{
+    if(!(await daPeutDefinir())){ await daRefuser(); return; }
+    await cfCharger();                                     // relire juste avant d'écrire (un collègue a pu créer le même numéro)
+    if(_cfEtat.erreur) throw new Error(_cfEtat.erreur);
+    const pb = cfNumeroInvalide(num, _cfEtat.tous);
+    if(pb){ showToast(escHtml(pb), 'error'); return; }
+    const r = await sb.from('chantiers_lyneo').insert({numero:num, nom, client:'INTERNE - LYNEO', statut:'actif', type_centre:'interne'}).select('id,numero');
+    if(r.error){ const m = r.error.message || String(r.error); throw new Error(/duplicate|unique|23505/i.test(m) ? 'le numéro « ' + num + ' » existe déjà' : m); }
+    if(!r.data || !r.data.length) throw new Error('création refusée (droits insuffisants)');
+    closeModal();
+    showToast('Centre « ' + escHtml(num + ' — ' + nom) + ' » créé');
+    await cfRendreGestion();
+  }catch(e){ showToast(escHtml('Impossible de créer le centre : ' + ((e && e.message) || String(e))), 'error', 6000); }
+  finally{ if(el('cf-nv-ok')) el('cf-nv-ok').disabled = false; }
+}
 async function cfCreerManquants(){
   if(_cfEtat.occupe) return;
   if(!currentUser || currentUser.role !== 'admin'){ showToast('Réservé aux administrateurs', 'error'); return; }
