@@ -1,8 +1,8 @@
 <!DOCTYPE html>
-<html lang="fr">
+<html lang="fr" spellcheck="true">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-02-c2ed451"/>
+<meta name="lyneo-build" content="BUILD:2026-12-03-3611438"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -2645,7 +2645,89 @@ async function mettreAJourStatutsDevisFactures(){
   }
 }
 // Montant TTC restant dû sur une facture une fois les notes de crédit émises déduites
-function soldeFv(f, av){ return (parseFloat(f.total_ttc)||0) + ((av && av[f.id]) ? av[f.id].ttc : 0); }
+function fvSousPartiel(f){ const e = parseFloat(f && f.montant_encaisse)||0; if(!(e > 0.005)) return ''; const t = (parseFloat(f.total_ttc)||0) + ((typeof _fvAvoirs !== 'undefined' && _fvAvoirs && _fvAvoirs[f.id]) ? _fvAvoirs[f.id].ttc : 0); return ' · '+(t > 0 ? Math.floor(e/t*100) : 0)+' % · reste '+fmt(Math.max(0, Math.round((t - e)*100)/100)); }
+function soldeFv(f, av){ return (parseFloat(f.total_ttc)||0) + ((av && av[f.id]) ? av[f.id].ttc : 0) - (parseFloat(f && f.montant_encaisse)||0); }   // 03/12 : moins les encaissements
+// ── ENCAISSEMENTS (03/12/2026) : une facture client payée en plusieurs fois — table encaissements (migration-encaissements.sql) ──
+const ENC_SQL = 'migration-encaissements.sql';
+let _encCol = null;          // true = colonne factures_vente.montant_encaisse + table encaissements présentes
+async function fvEncDetecter(){
+  if(_encCol === true) return true;
+  try{ const r = await sb.from('encaissements').select('id').limit(1); const r2 = r.error ? r : await sb.from('factures_vente').select('montant_encaisse').limit(1); _encCol = !r.error && !r2.error; }catch(e){ _encCol = false; }
+  return _encCol;
+}
+const fvColEnc = () => _encCol === true ? ',montant_encaisse' : '';
+const ENC_MODES = {virement:'Virement', cheque:'Chèque', carte:'Carte', especes:'Espèces', domiciliation:'Domiciliation', compensation:'Compensation'};
+const fvPeutEncaisser = () => !!currentUser && (currentUser.role === 'admin' || currentUser.role === 'comptabilite');
+async function fvOuvrirEncaissement(facId){
+  const {data:f} = await sb.from('factures_vente').select('id,numero,statut,type_facture,total_ttc,montant_encaisse,clients(nom)').eq('id', facId).single();
+  if(!f){ showToast('Facture introuvable', 'error'); return; }
+  const ra = await sb.from('factures_vente').select('total_ttc,statut').eq('facture_origine_id', facId).eq('type_facture','avoir');
+  const av = (ra.data||[]).filter(a=>!['brouillon','annulee'].includes(a.statut)).reduce((t,a)=>t + (parseFloat(a.total_ttc)||0), 0);
+  const net = Math.round(((parseFloat(f.total_ttc)||0) + av)*100)/100, deja = parseFloat(f.montant_encaisse)||0, reste = Math.max(0, Math.round((net - deja)*100)/100);
+  showModal(`<div class="modal-overlay"><div class="modal" style="max-width:560px">
+    <div class="modal-header"><h3>Encaissement — ${escHtml(f.numero||'')}</h3><button class="modal-close" onclick="closeModal()"><i class="ti ti-x"></i></button></div>
+    <div class="modal-body">
+      <div class="alert alert-info" id="enc-resume" style="margin-bottom:12px"><i class="ti ti-info-circle"></i><span>${escHtml((f.clients||{}).nom||'')} — ${escHtml(fmt(net))} TTC${av ? ' (notes de crédit déduites)' : ''}${deja > 0.005 ? ' — déjà encaissé <strong>'+escHtml(fmt(deja))+'</strong> ('+(net > 0 ? Math.floor(deja/net*100) : 0)+' %)' : ''} — reste <strong>${escHtml(fmt(reste))}</strong></span></div>
+      <div class="form-grid">
+        <div class="form-group"><label class="field-label" for="enc-date">Date</label><input type="date" id="enc-date" value="${today()}"/></div>
+        <div class="form-group"><label class="field-label" for="enc-montant">Montant encaissé (€)</label><input type="text" inputmode="decimal" autocomplete="off" id="enc-montant" value="${escHtml(reste.toFixed(2))}" data-reste="${reste.toFixed(2)}" data-net="${net.toFixed(2)}" data-deja="${deja.toFixed(2)}" oninput="encMajInfo()"/>
+          <span id="enc-info" style="font-size:12px;color:var(--gray-5)">Payée en totalité : ne changez rien. Paiement partiel : indiquez le montant reçu.</span></div>
+        <div class="form-group"><label class="field-label" for="enc-mode">Mode</label><select id="enc-mode">${Object.entries(ENC_MODES).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')}</select></div>
+        <div class="form-group"><label class="field-label" for="enc-ref">Référence (facultatif)</label><input id="enc-ref" maxlength="250" placeholder="Réf. du virement…"/></div>
+      </div>
+      <div class="form-actions"><button class="btn btn-secondary" onclick="closeModal()">Annuler</button><button class="btn btn-success" id="enc-ok" onclick="fvEnregistrerEncaissement('${escHtml(String(facId))}')"><i class="ti ti-check"></i> Enregistrer l'encaissement</button></div>
+    </div></div></div>`);
+}
+function encMajInfo(){
+  const i = el('enc-montant'), z = el('enc-info'); if(!i || !z) return;
+  const m = payLireMontant(i.value), reste = parseFloat(i.dataset.reste)||0, net = parseFloat(i.dataset.net)||0, deja = parseFloat(i.dataset.deja)||0;
+  if(!(m > 0)){ z.textContent = 'Indiquez le montant reçu'; z.style.color = 'var(--red)'; return; }
+  if(m > reste + 0.01){ z.textContent = 'Plus que le reste à encaisser ('+fmt(reste)+')'; z.style.color = 'var(--red)'; return; }
+  z.style.color = 'var(--gray-5)';
+  z.textContent = Math.abs(m - reste) <= 0.01 ? 'Facture payée en totalité' : 'Paiement partiel : '+(net > 0 ? Math.floor((deja + m)/net*100) : 0)+' % encaissé — il restera '+fmt(Math.round((reste - m)*100)/100);
+}
+async function fvEnregistrerEncaissement(facId){
+  const i = el('enc-montant'), m = payLireMontant((i||{}).value), reste = parseFloat((i||{dataset:{}}).dataset.reste)||0;
+  if(!(m > 0)){ showToast('Indiquez le montant reçu', 'error'); return; }
+  if(m > reste + 0.01){ showToast('Montant supérieur au reste à encaisser ('+fmt(reste)+')', 'error'); return; }
+  if(!/^\d{4}-\d{2}-\d{2}$/.test((el('enc-date')||{}).value||'')){ showToast('Indiquez la date', 'error'); return; }
+  const b = el('enc-ok'); if(b) b.disabled = true;
+  const r = await sb.from('encaissements').insert({facture_vente_id:facId, date_encaissement:el('enc-date').value, montant:m, mode_paiement:(el('enc-mode')||{}).value||'virement', reference:String((el('enc-ref')||{}).value||'').trim()||null}).select('id');
+  if(r.error || !(r.data||[]).length){
+    const msg = String((r.error && r.error.message)||'');
+    showToast(/ENCAISSEMENT_TROP/.test(msg) ? 'Refusé : '+msg.replace(/^.*ENCAISSEMENT_TROP\s*:\s*/, '') : /ENCAISSEMENT/.test(msg) ? msg.replace(/^.*ENCAISSEMENT\s*:\s*/, 'Refusé : ') : /row-level security|permission/i.test(msg) || !msg ? 'Encaissement réservé aux administrateurs et à la comptabilité' : /relation|does not exist|schema cache/i.test(msg) ? 'Exécutez d\'abord « '+ENC_SQL+' » dans Supabase' : 'Erreur : '+escHtml(msg), 'error');
+    if(b) b.disabled = false; return;
+  }
+  const {data:f} = await sb.from('factures_vente').select('statut,total_ttc,montant_encaisse').eq('id', facId).single();
+  const rr = Math.round((reste - m)*100)/100;
+  showToast(f && f.statut === 'payee' ? 'Encaissement enregistré — facture payée' : 'Encaissement partiel enregistré — reste '+fmt(rr));
+  closeModal(); rafraichirPage(); openFactureVenteDetail(facId);
+}
+async function fvSupprimerEncaissement(id, facId){
+  if(!fvPeutEncaisser()){ showToast('Réservé aux administrateurs et à la comptabilité', 'error'); return; }
+  if(!confirm('Supprimer cet encaissement ?\n\nLe statut de la facture est recalculé (payée → part. payée / envoyée). La suppression reste visible dans le journal.')) return;
+  const d = await sb.from('encaissements').delete().eq('id', id).select('id');
+  if(d.error || !(d.data||[]).length){ showToast('Suppression impossible : '+escHtml((d.error && d.error.message) || 'droits insuffisants'), 'error'); return; }
+  showToast('Encaissement supprimé'); closeModal(); rafraichirPage(); openFactureVenteDetail(facId);
+}
+async function htmlEncaissementsFV(f, netTtc){
+  let rows = [];
+  try{ const r = await sb.from('encaissements').select('*,utilisateurs!cree_par(nom,prenom)').eq('facture_vente_id', f.id).order('date_encaissement');
+       if(r.error){ const r2 = await sb.from('encaissements').select('*').eq('facture_vente_id', f.id).order('date_encaissement'); rows = r2.data||[]; } else rows = r.data||[]; }catch(e){ rows = []; }
+  if(!rows.length) return '';
+  const enc = rows.reduce((t,x)=>t + (parseFloat(x.montant)||0), 0), reste = Math.max(0, Math.round((netTtc - enc)*100)/100), pct = netTtc > 0 ? Math.min(100, Math.floor(enc/netTtc*100)) : 0, g = fvPeutEncaisser();
+  return `<div id="fv-encaissements" style="margin-top:16px;border:1px solid var(--gray-3);border-radius:var(--radius);padding:12px 14px">
+    <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><strong style="font-size:13px"><i class="ti ti-cash"></i> Encaissements (${rows.length})</strong><span style="font-size:12.5px;color:var(--gray-5)">encaissé ${escHtml(fmt(enc))} sur ${escHtml(fmt(netTtc))} TTC (${pct} %)${reste > 0.01 ? ' — <strong style="color:#92400E">reste '+escHtml(fmt(reste))+'</strong>' : ''}</span></div>
+    <div style="height:6px;background:var(--gray-2);border-radius:3px;overflow:hidden;margin:6px 0"><div style="width:${pct}%;height:6px;background:${reste > 0.01 ? '#F59E0B' : 'var(--green)'}"></div></div>
+    <table style="width:100%;border-collapse:collapse;font-size:13px"><tbody>${rows.map(x=>{ const m = parseFloat(x.montant)||0; return `<tr class="fv-encaissement" data-id="${escHtml(String(x.id))}">
+      <td style="padding:5px 8px;border-bottom:1px solid var(--gray-2)">${escHtml(fmtDate(x.date_encaissement))}</td>
+      <td style="padding:5px 8px;border-bottom:1px solid var(--gray-2);text-align:right;font-weight:600">${escHtml(fmt(m))}</td>
+      <td style="padding:5px 8px;border-bottom:1px solid var(--gray-2);text-align:right">${netTtc > 0 ? String(Math.round(m/netTtc*1000)/10).replace('.', ',') : 0} %</td>
+      <td style="padding:5px 8px;border-bottom:1px solid var(--gray-2)">${escHtml(ENC_MODES[x.mode_paiement]||x.mode_paiement||'')}</td>
+      <td style="padding:5px 8px;border-bottom:1px solid var(--gray-2)">${escHtml(x.reference||'')}</td>
+      <td style="padding:5px 8px;border-bottom:1px solid var(--gray-2);font-size:12px;color:var(--gray-5)">${x.utilisateurs ? escHtml(nomPers(x.utilisateurs)) : ''}</td>
+      ${g ? `<td style="padding:3px 6px;border-bottom:1px solid var(--gray-2);text-align:right"><button class="btn btn-ghost btn-sm" style="color:var(--red)" title="Supprimer cet encaissement" onclick="fvSupprimerEncaissement('${escHtml(String(x.id))}','${escHtml(String(f.id))}')"><i class="ti ti-trash"></i></button></td>` : ''}</tr>`; }).join('')}</tbody></table></div>`;
+}
 function bCH(s){ return `<span class="badge badge-${escHtml(s)}">${escHtml(STATUT_CH[s]||s)}</span>`; }
 // ── CYCLE DE VIE D'UN CHANTIER ─────────────────────────────────────────────────────────────────────────
 // En cours (actif) → Terminé (travaux finis ; reste peut-être à encaisser / retenue de garantie) → Archivé.
@@ -2683,7 +2765,7 @@ async function lireFacturesVenteChantiers(ids){
   const rows = [];
   for(let i=0;i<liste.length;i+=15){
     try{
-      const {data,error} = await sb.from('factures_vente').select('id,chantier_id,statut,type_facture,total_ht,total_ttc,facture_origine_id').in('chantier_id', liste.slice(i,i+15));
+      const {data,error} = await sb.from('factures_vente').select('id,chantier_id,statut,type_facture,total_ht,total_ttc,facture_origine_id'+fvColEnc()).in('chantier_id', liste.slice(i,i+15));
       if(error) return {ok:false, rows:[]};
       rows.push(...(data||[]));
     }catch(e){ return {ok:false, rows:[]}; }
@@ -2879,7 +2961,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-02-c2ed451';
+const APP_BUILD = 'BUILD:2026-12-03-3611438';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -2980,7 +3062,8 @@ function initApp(){
   setTimeout(()=>{ afficherNotifAnniversaire().catch(()=>{}); }, 900);   // « Aujourd'hui, c'est l'anniversaire de … » (une fois par jour)
   demarrerVerifVersion();   // version affichée dans le menu + contrôle périodique « Nouvelle version disponible »
   setTimeout(()=>{ if(typeof havDemarrer==='function') havDemarrer().catch(()=>{}); }, 700);
-  setTimeout(()=>{ if(typeof cgMajMenu==='function') cgMajMenu().catch(()=>{}); }, 900);   // 30/11 : menu « Congés » (listes d'accès)
+  setTimeout(()=>{ if(typeof cgMajMenu==='function') cgMajMenu().catch(()=>{}); }, 900);
+  setTimeout(()=>{ if(typeof fvEncDetecter==='function') fvEncDetecter().catch(()=>{}); }, 600);   // 03/12 : encaissements installés ?   // 30/11 : menu « Congés » (listes d'accès)
   setTimeout(()=>{ if(typeof dfDemarrer==='function') dfDemarrer().catch(()=>{}); }, 1100);   // « Demandes de facturation » : à traiter (direction) / réponses (chefs de projet)   // « Vous avez N h à valider » (responsables de chantier)
   setTimeout(()=>{ if(typeof ptiDemarrer==='function') ptiDemarrer().catch(()=>{}); }, 1500);   // « Pointages incomplets de la semaine précédente » (direction, à partir du lundi 12 h)
   if(currentUser && currentUser.mdp_provisoire === true) mdpObligatoireOuvrir();   // mot de passe provisoire : à changer avant tout
@@ -11189,8 +11272,31 @@ const iconeObsFac = r => { const t = obsFac(r); return !t ? '' : `<i class="ti t
 // (une facture qui arrive à échéance aujourd'hui n'est pas encore échue, comme au tableau de bord).
 const facAPayer = r => FA_A_PAYER.includes(r.statut);
 const facEchue = r => facAPayer(r) && !!r.date_echeance && jourFac(r.date_echeance) < today();
-const etatPaiementFac = r => { const e = statutFaNorm(r.statut); return e==='validee' ? (facEchue(r) ? 'echue' : 'apayer') : e; };
-const RANG_PAIE_FAC = {echue:0, apayer:1, litige:2, payee:3, avoir:4, annulee:5};
+const etatPaiementFac = r => { const e = statutFaNorm(r.statut); return e==='validee' ? (facEchue(r) ? 'echue' : (facDejaPaye(r) > 0.005 ? 'partiel' : 'apayer')) : e; };
+const RANG_PAIE_FAC = {echue:0, partiel:1, apayer:2, litige:3, payee:4, avoir:5, annulee:6};
+// ── PAIEMENTS EN PLUSIEURS FOIS (03/12/2026) : déjà payé = paiements de la facture + notes de crédit « déduites de la facture N° » ──
+let _facPaie = {};
+const facDejaPaye = r => { const p = _facPaie[String(r && r.id)]; return p ? Math.round((p.paye + p.credits)*100)/100 : 0; };
+const facResteAPayer = r => Math.max(0, Math.round(((parseFloat(r && r.montant_ttc)||0) - facDejaPaye(r))*100)/100);
+const facPctPaye = r => { const t = parseFloat(r && r.montant_ttc)||0; return t > 0 ? Math.min(100, Math.floor(facDejaPaye(r) / t * 100)) : 0; };
+async function chargerPaiementsFac(){
+  _facPaie = {};
+  const fs = (_facsListe||[]).filter(f=>!estAvoirFournisseur(f));
+  const ids = fs.map(f=>f.id);
+  if(ids.length){
+    try{ const r = await lireParLots('paiements', 'id,facture_id,montant', 'facture_id', ids);
+         if(r.ok) r.rows.forEach(p=>{ const k = String(p.facture_id), m = parseFloat(p.montant)||0; const o = _facPaie[k] || (_facPaie[k] = {paye:0, credits:0, n:0}); if(m > 0){ o.paye += m; o.n++; } }); }catch(e){}
+  }
+  // notes de crédit « Déduite de la facture N° » (même fournisseur) : elles diminuent le reste de cette facture
+  (_facsListe||[]).filter(estAvoirFournisseur).forEach(a=>{
+    const u = _facAvoirUtil[String(a.id)], m = u && /^Déduite de la facture (.+?)(?: — .*)?$/.exec(String(u.reference_virement||''));
+    if(!m) return;
+    const f = fs.find(x=>String(x.fournisseur_id||'')===String(a.fournisseur_id||'') && String(x.numero_facture_fournisseur||'').trim()===m[1].trim());
+    if(!f) return;
+    const o = _facPaie[String(f.id)] || (_facPaie[String(f.id)] = {paye:0, credits:0, n:0});
+    o.credits += Math.abs(parseFloat(u.montant)||0);
+  });
+}
 const rangPaiementFac = r => { const e = etatPaiementFac(r); return Object.prototype.hasOwnProperty.call(RANG_PAIE_FAC, e) ? RANG_PAIE_FAC[e] : 9; };
 // ── NOTES DE CRÉDIT FOURNISSEUR : « Déduite » / « Remboursée » (23/11/2026) — une ligne dans « paiements » (montant négatif) ──
 let _facAvoirUtil = {};
@@ -11248,6 +11354,14 @@ async function annulerAvoirUtilise(facId){
 function cellPaiementFac(r){
   if(estAvoirFournisseur(r)) return cellAvoirFac(r);
   if(statutFaNorm(r.statut)==='validee'){
+    const deja = facDejaPaye(r);
+    if(deja > 0.005){
+      const pct = facPctPaye(r), reste = facResteAPayer(r);
+      return `<div class="fac-pay" style="flex-wrap:wrap"><span class="badge badge-payee_partiel" data-fac-etat="partiel" title="Déjà payé ${escHtml(fmt(deja))} sur ${escHtml(fmt(parseFloat(r.montant_ttc)||0))} TTC">Part. payée ${pct} %</span>
+        <button class="btn btn-primary btn-sm" data-fac-payer="${r.id}" onclick="openPayModal('${r.id}','${r.po_id||''}',${reste})" title="Enregistrer un autre paiement (reste ${escHtml(fmt(reste))})"><i class="ti ti-currency-euro"></i> Payer</button>
+        <div style="flex-basis:100%;font-size:11.5px;color:var(--gray-5);margin-top:2px">reste ${escHtml(fmt(reste))}</div>
+        <div class="fac-pay-barre" style="flex-basis:100%;height:4px;background:var(--gray-2);border-radius:2px;overflow:hidden"><div style="width:${pct}%;height:4px;background:#F59E0B"></div></div>${facEchue(r)?'<div style="flex-basis:100%;font-size:11.5px;color:var(--red)">⚠ Échue</div>':''}</div>`;
+    }
     return `<div class="fac-pay"><button class="btn btn-primary btn-sm" data-fac-payer="${r.id}" onclick="openPayModal('${r.id}','${r.po_id||''}',${parseFloat(r.montant_ttc)||0})" title="Enregistrer le paiement de cette facture"><i class="ti ti-currency-euro"></i> Payer</button>${facEchue(r) ? `<span class="fac-echue" title="${escHtml('Échéance dépassée : '+fmtDate(r.date_echeance))}">⚠ Échue</span>` : ''}</div>`;
   }
   return `<span data-fac-etat="${escHtml(statutFaNorm(r.statut))}">${bFA(r.statut)}</span>`;
@@ -11443,6 +11557,7 @@ async function renderFactures(){
   await tracChargerUtilisateurs();
   _facIntervRefs = await chargerRefsInterventions(_facsListe.map(f=>f.intervention_id));
   await chargerAvoirsUtilises();
+  await chargerPaiementsFac();
   const ids = new Set(_facsListe.map(f=>f.id));
   _facSel = new Set([..._facSel].filter(id=>ids.has(id)));
   const F = _facFiltres, sel = (a,b)=>a===b?' selected':'';
@@ -11496,8 +11611,9 @@ async function renderFactures(){
 function enteteFacturesHtml(){
   const F = _facFiltres, sel = (a,b)=>a===b?' selected':'', v = colVisibleFac;
   const fours = [...new Set(_facsListe.map(nomFournisseurFac).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
-  const nbP = {apayer:0, echue:0, payee:0, litige:0, annulee:0, avoir:0};
-  _facsListe.forEach(r=>{ const e = etatPaiementFac(r); if(e==='echue'){ nbP.echue++; nbP.apayer++; } else if(e in nbP) nbP[e]++; });
+  const nbP = {apayer:0, echue:0, payee:0, litige:0, annulee:0, avoir:0, partiel:0};
+  _facsListe.forEach(r=>{ const e = etatPaiementFac(r); if(e==='echue'){ nbP.echue++; nbP.apayer++; } else if(e==='partiel') nbP.apayer++; else if(e in nbP) nbP[e]++;
+    if(statutFaNorm(r.statut)==='validee' && facDejaPaye(r) > 0.005) nbP.partiel++; });
   let thCodes = '';
   if(v('codes')){
     const nbCodes = {a_coder:0, ok:0, sans:0, na:0}, nbParCode = {}; _facsListe.forEach(r=>{ const e = etatCodesFacture(r); nbCodes[e.etat]++; e.ids.forEach(id=>{ nbParCode[id] = (nbParCode[id]||0)+1; }); });
@@ -11517,7 +11633,7 @@ function enteteFacturesHtml(){
               <th><input id="facc-cmd" placeholder="Filtrer…" style="min-width:90px" value="${escHtml(F.cmd)}" oninput="majFiltreFactures('cmd',this.value)"/></th>
               ${v('chantier') ? `<th><select id="facc-chantier" style="min-width:150px" onchange="majFiltreFactures('chantier',this.value)"><option value="">Tous</option><option value="sans"${sel('sans',F.chantier)}>Sans centre de coûts (à affecter)</option>${_facChantiers.map(c=>`<option value="${c.id}"${sel(c.id,F.chantier)}>${escHtml(libelleChantierFac(c))}</option>`).join('')}</select></th>` : ''}
               ${thCodes}
-              <th><select id="facc-paie" style="min-width:120px" title="Factures à payer, échues ou déjà payées" onchange="majFiltreFactures('paie',this.value)"><option value="">Tous</option><option value="apayer"${sel('apayer',F.paie)}>À payer (${nbP.apayer})</option><option value="echue"${sel('echue',F.paie)}>Échues (${nbP.echue})</option><option value="payee"${sel('payee',F.paie)}>Payées (${nbP.payee})</option><option value="litige"${sel('litige',F.paie)}>Litige (${nbP.litige})</option><option value="annulee"${sel('annulee',F.paie)}>Annulées (${nbP.annulee})</option><option value="avoir"${sel('avoir',F.paie)}>Avoirs (${nbP.avoir})</option></select></th>
+              <th><select id="facc-paie" style="min-width:120px" title="Factures à payer, échues ou déjà payées" onchange="majFiltreFactures('paie',this.value)"><option value="">Tous</option><option value="apayer"${sel('apayer',F.paie)}>À payer (${nbP.apayer})</option><option value="echue"${sel('echue',F.paie)}>Échues (${nbP.echue})</option><option value="partiel"${sel('partiel',F.paie)}>Partiellement payées (${nbP.partiel})</option><option value="payee"${sel('payee',F.paie)}>Payées (${nbP.payee})</option><option value="litige"${sel('litige',F.paie)}>Litige (${nbP.litige})</option><option value="annulee"${sel('annulee',F.paie)}>Annulées (${nbP.annulee})</option><option value="avoir"${sel('avoir',F.paie)}>Avoirs (${nbP.avoir})</option></select></th>
               <th></th>
               <th></th>
               <th></th>
@@ -11571,7 +11687,8 @@ function facturesFiltrees(){
   const res = _facsListe.filter(r=>{
     const nomF = nomFournisseurFac(r);
     if(F.four && nomF!==F.four) return false;
-    if(F.paie){ const e = etatPaiementFac(r); if(F.paie==='apayer' ? !(e==='apayer' || e==='echue') : e!==F.paie) return false; }
+    if(F.paie){ const e = etatPaiementFac(r), part = statutFaNorm(r.statut)==='validee' && facDejaPaye(r) > 0.005;
+      if(F.paie==='apayer' ? !(e==='apayer' || e==='echue' || e==='partiel') : F.paie==='partiel' ? !part : F.paie==='echue' ? e!=='echue' : e!==F.paie) return false; }
     if(F.obs==='oui' && !obsFac(r)) return false;
     if(F.type==='ndf' && !estNoteDeFrais(r)) return false;
     if(F.type==='fac' && (estNoteDeFrais(r) || estAvoirFournisseur(r))) return false;
@@ -12002,6 +12119,43 @@ function htmlLignesFactureDetail(fac, lignes, ok, ndf){
     </table></div>${avert}`);
 }
 
+// Fiche facture : liste des paiements (03/12) — suppression réservée aux administrateurs ; la facture revient « à payer » si besoin
+async function htmlPaiementsFac(fac){
+  let rows = [];
+  try{ const r = await sb.from('paiements').select('*,utilisateurs!effectue_par(nom,prenom)').eq('facture_id', fac.id).order('date_paiement');
+       if(r.error){ const r2 = await sb.from('paiements').select('*').eq('facture_id', fac.id).order('date_paiement'); rows = r2.data||[]; } else rows = r.data||[]; }catch(e){ rows = []; }
+  rows = rows.filter(p=>(parseFloat(p.montant)||0) > 0);
+  const ttc = parseFloat(fac.montant_ttc)||0, loc = _facPaie[String(fac.id)], credits = loc ? loc.credits : 0;
+  const paye = Math.round((rows.reduce((t,p)=>t + (parseFloat(p.montant)||0), 0) + credits)*100)/100, reste = Math.max(0, Math.round((ttc - paye)*100)/100);
+  const pct = ttc > 0 ? Math.min(100, Math.floor(paye/ttc*100)) : 0, admin = !!currentUser && currentUser.role === 'admin';
+  const MODES = {virement:'Virement', cheque:'Chèque', carte:'Carte'};
+  if(!rows.length && !credits) return '';
+  return `<div id="fac-det-paiements" style="margin:0 0 16px">
+    <div class="section-title"><span><i class="ti ti-cash"></i> Paiements (${rows.length})</span><span style="font-size:12.5px;font-weight:400;color:var(--gray-5)">payé ${escHtml(fmt(paye))} sur ${escHtml(fmt(ttc))} TTC (${pct} %)${reste > 0.01 ? ' — <strong style="color:#92400E">reste '+escHtml(fmt(reste))+'</strong>' : ''}</span></div>
+    <div style="height:6px;background:var(--gray-2);border-radius:3px;overflow:hidden;margin:4px 0 8px"><div style="width:${pct}%;height:6px;background:${reste > 0.01 ? '#F59E0B' : 'var(--green)'}"></div></div>
+    <table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:var(--gray-1)"><th style="padding:6px 8px;text-align:left">Date</th><th style="padding:6px 8px;text-align:right">Montant</th><th style="padding:6px 8px;text-align:right">%</th><th style="padding:6px 8px;text-align:left">Mode</th><th style="padding:6px 8px;text-align:left">Référence</th><th style="padding:6px 8px;text-align:left">Par</th>${admin?'<th></th>':''}</tr></thead><tbody>
+    ${rows.map(p=>{ const m = parseFloat(p.montant)||0; return `<tr class="fac-paiement" data-id="${escHtml(String(p.id))}"><td style="padding:6px 8px">${escHtml(fmtDate(p.date_paiement))}</td><td style="padding:6px 8px;text-align:right;font-weight:600">${escHtml(fmt(m))}</td><td style="padding:6px 8px;text-align:right">${ttc > 0 ? String(Math.round(m/ttc*1000)/10).replace('.', ',') : 0} %</td><td style="padding:6px 8px">${escHtml(MODES[p.mode_paiement]||p.mode_paiement||'')}</td><td style="padding:6px 8px">${escHtml(p.reference_virement||'')}</td><td style="padding:6px 8px;font-size:12px;color:var(--gray-5)">${p.utilisateurs ? escHtml(nomPers(p.utilisateurs)) : ''}</td>${admin?`<td style="padding:4px 8px;text-align:right"><button class="btn btn-ghost btn-sm" style="color:var(--red)" title="Supprimer ce paiement" onclick="supprimerPaiementFac('${escHtml(String(p.id))}','${escHtml(String(fac.id))}')"><i class="ti ti-trash"></i></button></td>`:''}</tr>`; }).join('')}
+    ${credits ? `<tr><td style="padding:6px 8px;color:var(--gray-5)" colspan="${admin?7:6}">+ notes de crédit déduites : ${escHtml(fmt(credits))}</td></tr>` : ''}
+    </tbody></table></div>`;
+}
+async function supprimerPaiementFac(pid, facId){
+  if(!(currentUser && currentUser.role === 'admin')){ showToast('Réservé aux administrateurs', 'error'); return; }
+  if(!confirm('Supprimer ce paiement ?\n\nSi la facture était « Payée », elle redevient « à payer ». La suppression reste visible dans le journal.')) return;
+  const d = await sb.from('paiements').delete().eq('id', pid).select('id');
+  if(d.error || !(d.data||[]).length){ showToast('Suppression impossible : '+escHtml((d.error && d.error.message) || 'droits insuffisants'), 'error'); return; }
+  const rf = await sb.from('factures').select('id,montant_ttc,statut,po_id').eq('id', facId).maybeSingle();
+  const rp = await sb.from('paiements').select('montant').eq('facture_id', facId);
+  if(rf.data && !rp.error){
+    const loc = _facPaie[String(facId)], credits = loc ? loc.credits : 0;
+    const paye = (rp.data||[]).reduce((t,x)=>t + Math.max(0, parseFloat(x.montant)||0), 0) + credits;
+    if(statutFaNorm(rf.data.statut)==='payee' && paye < (parseFloat(rf.data.montant_ttc)||0) - 0.01){
+      await sb.from('factures').update({statut:'validee'}).eq('id', facId).select('id');
+      if(rf.data.po_id) await sb.from('purchase_orders_lyneo').update({statut:'facturee'}).eq('id', rf.data.po_id).eq('statut','payee');
+    }
+  }
+  showToast('Paiement supprimé');
+  closeModal(); await renderFactures(); openFacDetail(facId);
+}
 async function openFacDetail(facId){
   const {data:fac} = await sb.from('factures').select('*,chantiers_lyneo!chantier_id(numero,nom),fournisseurs!fournisseur_id(nom),purchase_orders_lyneo(numero,fournisseurs!fournisseur_id(nom))').eq('id',facId).single();
   const {data:annexes} = await sb.from('anexos').select('*,utilisateurs(nom,prenom)').eq('factura_id',facId).order('created_at',{ascending:false});
@@ -12066,6 +12220,7 @@ async function openFacDetail(facId){
 
       <!-- LIGNES DE LA FACTURE (lecture seule) -->
       ${htmlLignesFactureDetail(fac, lignesFac, lignesOk, ndfFac)}
+      ${estAvoirFournisseur(fac) ? '' : await htmlPaiementsFac(fac)}
 
       <!-- ZONE ANNEXES -->
       <div style="border:2px dashed var(--gray-3);border-radius:var(--radius);padding:20px;margin-bottom:16px;text-align:center;background:var(--gray-1)" id="drop-zone"
@@ -13677,13 +13832,21 @@ async function litigeFac(id){
   showToast('Facture mise en litige'); renderFactures();
 }
 
-function openPayModal(facId, poId, montant){
+async function openPayModal(facId, poId, montant){
+  const r = (_facsListe||[]).find(f=>String(f.id)===String(facId)) || {id:facId, montant_ttc:montant};
+  // relecture des paiements de cette facture (la liste peut dater) ; si la lecture échoue, on garde ce que la liste connaît
+  try{ const rp = await sb.from('paiements').select('montant').eq('facture_id', facId);
+       if(!rp.error && rp.data){ const o = _facPaie[String(facId)] || (_facPaie[String(facId)] = {paye:0, credits:0, n:0}); o.paye = rp.data.reduce((t,x)=>t + Math.max(0, parseFloat(x.montant)||0), 0); o.n = rp.data.length; } }catch(e){}
+  const ttc = parseFloat(r.montant_ttc)||0, deja = facDejaPaye(r);
+  const reste = deja > 0.005 ? facResteAPayer(r) : (parseFloat(montant)||ttc);
   showModal(`<div class="modal-overlay"><div class="modal">
     <div class="modal-header"><h3>Enregistrer le paiement</h3><button class="modal-close" onclick="closeModal()"><i class="ti ti-x"></i></button></div>
     <div class="modal-body">
+      ${deja > 0.005 ? `<div class="alert alert-info" id="pay-deja" style="margin-bottom:12px"><i class="ti ti-info-circle"></i><span>Facture ${escHtml(fmt(ttc))} TTC — déjà payé <strong>${escHtml(fmt(deja))}</strong> (${facPctPaye(r)} %) — reste <strong>${escHtml(fmt(reste))}</strong></span></div>` : ''}
       <div class="form-grid">
         <div class="form-group"><label class="field-label">Date de paiement</label><input type="date" id="pay-date" value="${today()}"/></div>
-        <div class="form-group"><label class="field-label">Montant payé (€)</label><input type="text" data-calc="2" autocomplete="off" step="0.01" id="pay-montant" value="${montant}"/></div>
+        <div class="form-group"><label class="field-label">Montant payé (€)</label><input type="text" data-calc="2" autocomplete="off" step="0.01" id="pay-montant" value="${escHtml(reste.toFixed(2))}" data-reste="${reste.toFixed(2)}" data-ttc="${ttc.toFixed(2)}" data-deja="${deja.toFixed(2)}" oninput="payMajInfo()"/>
+          <span id="pay-info" style="font-size:12px;color:var(--gray-5)">Payée en totalité : ne changez rien. Paiement partiel : indiquez le montant payé.</span></div>
         <div class="form-group"><label class="field-label">Mode de paiement</label>
           <select id="pay-mode">
             <option value="virement">Virement bancaire</option>
@@ -13695,16 +13858,42 @@ function openPayModal(facId, poId, montant){
       </div>
       <div class="form-actions">
         <button class="btn btn-secondary" onclick="closeModal()">Annuler</button>
-        <button class="btn btn-primary" onclick="savePay('${facId}','${poId}')"><i class="ti ti-check"></i> Confirmer le paiement</button>
+        <button class="btn btn-primary" id="pay-ok" onclick="savePay('${facId}','${poId}')"><i class="ti ti-check"></i> Confirmer le paiement</button>
       </div>
     </div>
   </div></div>`);
 }
+const payLireMontant = v => { const t = String(v==null?'':v).trim().replace(/\s/g,'').replace(',', '.'); const n = Number(t); return t !== '' && isFinite(n) ? Math.round(n*100)/100 : NaN; };
+function payMajInfo(){
+  const i = el('pay-montant'), z = el('pay-info'); if(!i || !z) return;
+  const m = payLireMontant(i.value), reste = parseFloat(i.dataset.reste)||0, ttc = parseFloat(i.dataset.ttc)||0, deja = parseFloat(i.dataset.deja)||0;
+  if(!(m > 0)){ z.textContent = 'Indiquez le montant payé'; z.style.color = 'var(--red)'; return; }
+  if(m > reste + 0.01){ z.textContent = 'Plus que le reste à payer ('+fmt(reste)+')'; z.style.color = 'var(--red)'; return; }
+  z.style.color = 'var(--gray-5)';
+  z.textContent = Math.abs(m - reste) <= 0.01 ? 'Facture payée en totalité' : 'Paiement partiel : '+(ttc > 0 ? Math.floor((deja + m)/ttc*100) : 0)+' % payé — il restera '+fmt(Math.round((reste - m)*100)/100);
+}
 
 async function savePay(facId, poId){
-  // Le paiement d'abord ; la facture ne passe « Payée » que si le paiement est bien enregistré (droits, réseau). Une facture sans commande n'a pas de commande à mettre à jour.
-  const p = await sb.from('paiements').insert({facture_id:facId,date_paiement:el('pay-date').value,montant:parseFloat(el('pay-montant').value),mode_paiement:el('pay-mode').value,reference_virement:el('pay-ref').value,effectue_par:currentUser.id});
-  if(p && p.error){ showToast('Paiement non enregistré : '+p.error.message, 'error'); return; }
+  // 03/12 : plusieurs paiements possibles ; la facture ne passe « Payée » que quand le total payé (+ notes de crédit déduites) atteint le TTC.
+  const m = payLireMontant((el('pay-montant')||{}).value);
+  if(!(m > 0)){ showToast('Indiquez le montant payé', 'error'); return; }
+  if(!/^\d{4}-\d{2}-\d{2}$/.test((el('pay-date')||{}).value||'')){ showToast('Indiquez la date de paiement', 'error'); return; }
+  const b = el('pay-ok'); if(b) b.disabled = true;
+  const rf = await sb.from('factures').select('id,montant_ttc,statut').eq('id', facId).maybeSingle();
+  const rp = await sb.from('paiements').select('montant').eq('facture_id', facId);
+  // relecture (un collègue a pu payer entre-temps) ; si elle échoue, on garde ce que la liste connaît
+  const loc = (_facsListe||[]).find(f=>String(f.id)===String(facId)) || {id:facId}, pl = _facPaie[String(facId)] || {paye:0, credits:0}, credits = pl.credits;
+  const ttc = (rf.data && !rf.error) ? (parseFloat(rf.data.montant_ttc)||0) : (parseFloat(loc.montant_ttc)||parseFloat((el('pay-montant')||{dataset:{}}).dataset.ttc)||m);
+  const dejaBase = Math.round(((rp.error || !rp.data) ? pl.paye + credits : (rp.data.reduce((t,x)=>t + Math.max(0, parseFloat(x.montant)||0), 0) + credits))*100)/100;
+  const reste = Math.round((ttc - dejaBase)*100)/100;
+  if(m > reste + 0.01){ showToast('Montant supérieur au reste à payer ('+fmt(Math.max(0,reste))+')', 'error'); if(b) b.disabled = false; return; }
+  const p = await sb.from('paiements').insert({facture_id:facId,date_paiement:el('pay-date').value,montant:m,mode_paiement:el('pay-mode').value,effectue_par:(currentUser&&currentUser.id)||null,reference_virement:el('pay-ref').value,effectue_par:currentUser.id});
+  if(p && p.error){ showToast('Paiement non enregistré : '+p.error.message, 'error'); if(b) b.disabled = false; return; }
+  const nouveauReste = Math.round((reste - m)*100)/100;
+  if(nouveauReste > 0.01){
+    showToast('Paiement partiel enregistré — '+(ttc > 0 ? Math.floor((ttc - nouveauReste)/ttc*100) : 0)+' % payé, reste '+fmt(nouveauReste));
+    closeModal(); renderFactures(); return;
+  }
   const f = await sb.from('factures').update({statut:'payee'}).eq('id',facId).select('id');
   if((f && f.error) || !(f && f.data && f.data.length)){ const ms = f && f.error && erreurStatutFacture(f.error, 'payee'); showToast("Le paiement est enregistré mais la facture n'est pas passée à « Payée »"+(f && f.error ? ' : '+(ms||f.error.message) : ' (droits insuffisants ?)')+'. Vérifiez la facture.', 'error', ms ? 15000 : 3500); renderFactures(); return; }
   if(poId) await sb.from('purchase_orders_lyneo').update({statut:'payee'}).eq('id',poId);
@@ -16598,7 +16787,7 @@ function afficherFacturesVente(){
       <td>${escHtml(TYPE_FV[f.type_facture]||f.type_facture||'—')}</td>
       ${montant(f.total_ht,'ht')}${montant(tvaDe(f),'tva')}
       <td data-som="ttc" data-v="${num(f.total_ttc)}" style="text-align:right;white-space:nowrap;font-weight:700;font-variant-numeric:tabular-nums;${annulee?'text-decoration:line-through;color:var(--gray-5)':(avoir?'color:var(--red)':'')}">${fmt(f.total_ttc)}</td>
-      <td style="white-space:nowrap">${jr?`<span class="badge badge-litige">En retard</span>${relLibFV(f.id,sub)}${f.statut==='payee_partiel'?`<div style="${sub}">Part. payée</div>`:''}`:bFV(f.statut, avoir)}${av?`<div style="${sub}">${soldeFv(f,_fvAvoirs)<=0.005?'Crédité en totalité':'Avoir '+fmt(av.ttc)}</div>`:''}</td>
+      <td style="white-space:nowrap">${jr?`<span class="badge badge-litige">En retard</span>${relLibFV(f.id,sub)}${f.statut==='payee_partiel'?`<div style="${sub}">Part. payée${fvSousPartiel(f)}</div>`:''}`:bFV(f.statut, avoir)+(f.statut==='payee_partiel' && fvSousPartiel(f) ? `<div class="fv-part" style="${sub}">${fvSousPartiel(f).replace(/^ · /,'')}</div>` : '')}${av?`<div style="${sub}">${soldeFv(f,_fvAvoirs)<=0.005?'Crédité en totalité':'Avoir '+fmt(av.ttc)}</div>`:''}</td>
       <td>${tracCell(f.cree_par)}</td>
       ${cvCelluleListe(f)}
     </tr>`;
@@ -18272,7 +18461,8 @@ function niveauRelanceConseille(retard, derniere, jourIso){
 }
 // Factures ÉMISES et non soldées, lues dans la base (indépendant de la liste affichée) + notes de crédit émises ; ne garde que celles en retard
 async function chargerEchuesFV(jourIso){
-  const fact = await avecEmailFact(avec=>lirePagine('factures_vente', 'id,numero,client_id,statut,type_facture,date_creation,date_echeance,total_ttc,clients(nom,email'+(avec?',email_facturation':'')+')', q=>q.in('statut', ['envoyee','payee_partiel'])));
+  await fvEncDetecter();
+  const fact = await avecEmailFact(avec=>lirePagine('factures_vente', 'id,numero,client_id,statut,type_facture,date_creation,date_echeance,total_ttc'+fvColEnc()+',clients(nom,email'+(avec?',email_facturation':'')+')', q=>q.in('statut', ['envoyee','payee_partiel'])));
   const avRows = await lirePagine('factures_vente', 'id,facture_origine_id,total_ht,total_ttc,statut,type_facture', q=>q.eq('type_facture', 'avoir'));
   const av = avoirsParFacture(avRows);
   return {factures: fact.filter(f=>joursRetardAvec(f, av, jourIso) > 0), av};
@@ -18791,6 +18981,8 @@ async function openFactureVenteDetail(facId){
   await chargerCloture();
   await cvCharger();
   const clos = estClotureFV(f);
+  const encOk = !avoir && await fvEncDetecter();
+  const encHtml = encOk ? await htmlEncaissementsFV(f, netTtc) : '';
   const anexosR = await chargerAnexesFV(facId);
   const blocRelancesFV = await htmlRelancesFiche(f);
   const blocAnexesFV = `<div id="fv-annexes" style="margin-top:18px">
@@ -18865,6 +19057,7 @@ async function openFactureVenteDetail(facId){
         </table>
         <div style="display:flex;justify-content:space-between;margin-top:8px;font-size:13px"><span>Net après notes de crédit émises</span><strong>${fmt(netTtc)} TTC</strong></div>
       </div>`:''}
+      ${encHtml}
       ${f.observations?`<div style="margin-top:16px"><strong style="font-size:13px">${avoir?'Motif / observations':'Observations'}</strong><p style="font-size:13px;color:var(--gray-6);margin-top:4px">${escHtml(f.observations)}</p></div>`:''}
       ${blocRelancesFV}
       ${blocAnexesFV}
@@ -18882,8 +19075,9 @@ async function openFactureVenteDetail(facId){
         ${f.statut==='brouillon'?(estRefProvisoire(f.numero)
           ? `<button class="btn btn-primary" id="btn-valider-fv" onclick="changerStatutFactureVente('${f.id}','envoyee')" title="Attribue le numéro définitif et passe ${avoir?'la note':'la facture'} à « ${avoir?'Émise':'Envoyée'} »"><i class="ti ti-circle-check"></i> Valider</button>`
           : `<button class="btn btn-primary" onclick="changerStatutFactureVente('${f.id}','envoyee')"><i class="ti ti-send"></i> ${avoir?'Émettre':'Marquer envoyée'}</button>`):''}
+        ${(encOk && ['envoyee','payee_partiel'].includes(f.statut)) ? (fvPeutEncaisser() ? `<button class="btn btn-success" id="btn-encaisser" onclick="fvOuvrirEncaissement('${f.id}')" title="Enregistrer un paiement reçu : montant = reste à encaisser (modifiable si le paiement est partiel)"><i class="ti ti-cash"></i> Encaisser</button>` : '') : `
         ${['envoyee','payee_partiel'].includes(f.statut)?`<button class="btn btn-success" onclick="changerStatutFactureVente('${f.id}','payee')"><i class="ti ti-check"></i> ${avoir?'Marquer soldée (imputée / remboursée)':'Marquer payée'}</button>`:''}
-        ${(f.statut==='envoyee' && !avoir)?`<button class="btn btn-secondary" onclick="changerStatutFactureVente('${f.id}','payee_partiel')"><i class="ti ti-cash"></i> Paiement partiel</button>`:''}
+        ${(f.statut==='envoyee' && !avoir)?`<button class="btn btn-secondary" onclick="changerStatutFactureVente('${f.id}','payee_partiel')"><i class="ti ti-cash"></i> Paiement partiel</button>`:''}`}
         ${(['brouillon','envoyee'].includes(f.statut) && !clos)?`<button class="btn btn-danger" onclick="changerStatutFactureVente('${f.id}','annulee')"><i class="ti ti-ban"></i> Annuler</button>`:''}
       </div>
       ${voitHisto?`<div style="margin-top:14px"><button class="btn btn-ghost btn-sm" id="btn-histo-fv" onclick="afficherHistorique('${f.id}','fv-histo')"><i class="ti ti-history"></i> Historique des modifications</button><div id="fv-histo" style="margin-top:8px"></div></div>`:''}
