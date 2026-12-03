@@ -2,7 +2,7 @@
 <html lang="fr" spellcheck="true">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-03-3611438"/>
+<meta name="lyneo-build" content="BUILD:2026-12-03-8707e20"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -2366,9 +2366,19 @@ function sousStatutFacturation(e){
   return t ? `<div class="fact-sous" style="font-size:11.5px;color:${e.etat==='sur'?'var(--orange)':'var(--gray-5)'};margin-top:2px;white-space:nowrap">${escHtml(t)}</div>` : '';
 }
 // Cellule « Statut » de la liste SAV : le statut enregistré + ce qu'il ne dit pas (part facturée) ; l'info-bulle donne le détail de la facturation.
+// 03/12 : « Terminée » = travail fini ; la facturation part de la « Demande de facture » (quand le client a envoyé son PO)
+function dfDemandeOuverte(type, id){
+  try{ return ((typeof _df!=='undefined' && _df && _df.d && _df.d.lignes) || []).find(l=>l.origine_type===type && String(l[DF_COL[type]])===String(id) && l.statut==='demandee') || null; }catch(e){ return null; }
+}
+function savSousDemande(i){
+  if(!i || i.statut!=='terminee' || typeof _df==='undefined' || !_df || !_df.d) return '';
+  return dfDemandeOuverte('intervention', i.id)
+    ? '<div class="sav-df-env" style="font-size:11px;color:#1D4ED8;margin-top:2px">Demande de facture envoyée</div>'
+    : '<div class="sav-df-att" style="font-size:11px;color:var(--gray-5);margin-top:2px">Pas encore de demande de facture</div>';
+}
 function cellStatutSAV(i, e){
   const inconnu = !e || e.etat==='inconnu';
-  return `<td class="td-st" data-fact="${inconnu?'inconnu':e.etat}" title="${escHtml(titreFacturation(e))}">${bSAV(i.statut)}${sousStatutFacturation(e)}</td>`;
+  return `<td class="td-st" data-fact="${inconnu?'inconnu':e.etat}" title="${escHtml(titreFacturation(e))}">${bSAV(i.statut)}${sousStatutFacturation(e)}${savSousDemande(i)}</td>`;
 }
 // Paiement de chaque intervention de la liste. Factures ou notes de crédit illisibles ⇒ « — » (jamais un faux « À encaisser » ni un faux « Payée »).
 function paiementsInterventions(ivs, lu, auj){
@@ -2812,7 +2822,7 @@ function pastillesSituationChantier(s){
 const STATUT_DV = {brouillon:'Brouillon', envoye:'Envoyé', accepte:'Accepté', refuse:'Refusé', expire:'Expiré'};
 function bDV(s){ return `<span class="badge badge-${s}">${STATUT_DV[s]||s}</span>`; }
 function bFA(s){ const k = statutFaNorm(s); return `<span class="badge badge-${k}">${STATUT_FA[k]||k}</span>`; }
-const STATUT_SAV = {nouvelle:'Nouvelle', attribuee:'Attribuée', encours:'En cours', terminee:'Terminée — à facturer', facturee_partiel:'Partiellement facturée', facturee:'Facturée'};
+const STATUT_SAV = {nouvelle:'Nouvelle', attribuee:'Attribuée', encours:'En cours', terminee:'Terminée', facturee_partiel:'Partiellement facturée', facturee:'Facturée'};
 function bSAV(s){ return `<span class="badge badge-${s}">${STATUT_SAV[s]||s}</span>`; }
 const ARTICLES_SAV = ["Main d'œuvre","Frais de déplacement","Matériel","Astreinte","Sous-traitance","Divers"];
 // Texte proposé dans « Description » quand on choisit la catégorie d'une ligne de facture d'intervention. Une catégorie absente de la liste = rien de proposé.
@@ -2961,7 +2971,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-03-3611438';
+const APP_BUILD = 'BUILD:2026-12-03-8707e20';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -24220,7 +24230,7 @@ async function renderInterventionsSAV(search='', filterStatut='encours'){
       </div>
       <div style="display:flex;gap:16px;margin-top:10px;font-size:12px;color:var(--gray-6);flex-wrap:wrap">
         <span><strong style="font-size:15px;color:var(--gray-8)">${s.total}</strong> intervention${s.total>1?'s':''}</span>
-        <span><strong style="font-size:15px;color:${s.afacturer?'var(--orange)':'var(--gray-8)'}">${s.afacturer}</strong> à facturer</span>
+        <span><strong style="font-size:15px;color:${s.afacturer?'var(--orange)':'var(--gray-8)'}">${s.afacturer}</strong> terminée${s.afacturer>1?'s':''} non facturée${s.afacturer>1?'s':''}</span>
         <span><strong style="font-size:15px;color:var(--green)">${fmt(facParCentre[c.id]||0)}</strong> facturé HT</span>
       </div>
     </div>`;
@@ -24256,7 +24266,7 @@ async function renderInterventionsSAV(search='', filterStatut='encours'){
               ${cellStatutSAV(i, _savFacturation.ok ? _savFacturation.parId[i.id] : null)}
               ${cellPaiement(_savPaiement[i.id])}
               <td>${tracCell(i.cree_par)}</td>
-              <td><div class="td-actions"><button class="btn btn-secondary btn-sm" onclick="event.stopPropagation();openInterventionDetail('${i.id}')"><i class="ti ti-eye"></i></button>${(i.statut==='terminee' || i.statut==='facturee_partiel')?`<button class="btn btn-primary btn-sm" data-sav-facturer="${i.id}" onclick="event.stopPropagation();openFactureSAVModal('${i.id}')" title="${i.statut==='terminee'?'Terminée — à facturer : créer la facture':'Partiellement facturée : facturer le reste'}"><i class="ti ti-receipt"></i></button>`:''}</div></td>
+              <td><div class="td-actions"><button class="btn btn-secondary btn-sm" onclick="event.stopPropagation();openInterventionDetail('${i.id}')"><i class="ti ti-eye"></i></button>${(i.statut==='terminee' || i.statut==='facturee_partiel')?`<button class="btn btn-primary btn-sm" data-sav-facturer="${i.id}" onclick="event.stopPropagation();openFactureSAVModal('${i.id}')" title="${i.statut==='terminee'?'Terminée : créer la facture':'Partiellement facturée : facturer le reste'}"><i class="ti ti-receipt"></i></button>`:''}</div></td>
             </tr>`};
   el('page-content').innerHTML = `
     <div class="page-header">
@@ -24801,6 +24811,16 @@ async function saveIntervention(id){
   if(dfSuite) await dfFormulaireApresCreation('intervention', idFiche);   // vient de « Demander la facturation » → « Créer une intervention »
 }
 
+// Fiche intervention terminée : « Demande de facture » à part (le travail peut être fini sans que le client ait envoyé son PO)
+function intZoneDemande(i){
+  if(!i || !['terminee','facturee_partiel'].includes(i.statut)) return '';
+  const sep = '<span style="width:1px;align-self:stretch;background:var(--gray-3);margin:0 4px"></span>';
+  const ouverte = dfDemandeOuverte('intervention', i.id);
+  if(ouverte) return sep + '<span class="badge int-df-envoyee" style="background:#DBEAFE;color:#1D4ED8;align-self:center"><i class="ti ti-receipt-2"></i> Demande de facture envoyée'+(ouverte.num!=null?' ('+escHtml(dfRef(ouverte))+')':'')+'</span>';
+  if(typeof _df==='undefined' || !_df || !_df.ctx || !_df.ctx.peutDemander) return '';
+  return sep + '<button type="button" class="btn btn-sm btn-warning df-btn-demander" id="int-btn-demande" onclick="dfOuvrirDemande(\'intervention\',\''+escHtml(String(i.id))+'\')" title="Le client a envoyé son bon de commande (PO) : demander à la direction de facturer"><i class="ti ti-receipt-2"></i> Demande de facture</button>'
+    + (i.statut==='terminee' ? '<div class="int-df-aide" style="flex-basis:100%;font-size:12px;color:var(--gray-5)">Travail terminé. Quand le client a envoyé son bon de commande (PO), cliquez « Demande de facture ».</div>' : '');
+}
 async function changerStatutIntervention(id, statut){
   const {error} = await sb.from('interventions_sav').update({statut}).eq('id',id);
   if(error){ showToast('Erreur: '+error.message, 'error'); return; }
@@ -24968,6 +24988,7 @@ async function openInterventionDetail(interventionId){
     <div class="modal-body">
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px">
         ${statusOrder.map(s=>`<button class="btn btn-sm ${i.statut===s?'btn-primary':'btn-secondary'}" onclick="changerStatutIntervention('${i.id}','${s}')">${STATUT_SAV[s]}</button>`).join('')}
+        ${intZoneDemande(i)}
       </div>
 
       <div class="info-grid" style="margin-bottom:20px">
@@ -24988,7 +25009,7 @@ async function openInterventionDetail(interventionId){
 
       <div class="form-actions" style="margin-bottom:20px">
         <button class="btn ${i.statut==='facturee'?'btn-secondary':'btn-primary'}" id="int-btn-facturer" onclick="closeModal();openFactureSAVModal('${i.id}')" title="Créer la facture client de cette intervention"><i class="ti ti-receipt"></i> Facturer</button>
-        ${typeof dfBtnHtml==='function' ? dfBtnHtml('intervention', i.id, i.statut!=='facturee', 'btn-secondary') : ''}
+        ${typeof dfBtnHtml==='function' ? dfBtnHtml('intervention', i.id, !['terminee','facturee_partiel','facturee'].includes(i.statut), 'btn-secondary') : ''}
         <button class="btn btn-ghost" onclick="closeModal();editInterventionById('${i.id}')"><i class="ti ti-edit"></i> Modifier</button>
         <button class="btn btn-secondary" id="int-btn-pdf-client" onclick="downloadPDF_InterventionSav('${i.id}')" title="PDF pour le client : lignes, totaux et total (sans coûts ni remarques internes)"><i class="ti ti-file-type-pdf"></i> PDF client</button>
         <button class="btn btn-secondary" onclick="emailClientIntervention('${i.id}')"><i class="ti ti-mail"></i> Email client</button>
@@ -25533,7 +25554,7 @@ async function havCharger(force){
         try{ await sbPT.from('semaine_validations').select('id').limit(1).then(r=>{ if(r.error && havAbsentSQL(r.error.message)) sqlManque = true; }); }catch(e){}
       }
       const cfg = await havLireConfig();
-      const d = {brouillons, brouillonsErreur, emps, chantiers, interventions, ptRows, ptEmp, semaines, picages, absences, validations, sqlManque, cfg, feries, feriesIndispo: semaines.length>0 && feries===null, lienIndispo: emps.lienIndispo===true};
+      const d = {brouillons, brouillonsErreur, emps, chantiers, interventions, ptRows, ptEmp, semaines, picages, absences, validations, sqlManque, cfg, feries, feriesIndispo: semaines.length>0 && (feries===null || !!(feries && feries.secours)), lienIndispo: emps.lienIndispo===true};
       const calc = havCalculer(d), ctx = havContexte(currentUser, d);
       _hav = {t:Date.now(), d, ctx, semaines:calc, resume:havResume(calc, ctx)};
       return _hav;
@@ -25621,7 +25642,8 @@ async function havAppliquerSemaine(emp, debut, explicite){
   const r = await havRelireSemaine(emp, debut);
   if(!r.sem || !r.w || !r.w.complet) return {approuvee:false};
   if(r.w.vide && !explicite) return {approuvee:false};
-  if(r.w.incomplete && !explicite) return {approuvee:false, incomplete:true, total:r.w.total, attendues:r.w.attendues};
+  if(r.w.attendues==null && !r.w.vide && !explicite) return {approuvee:false};                 // heures prévues inconnues : pas d'approbation automatique
+  if(r.w.incomplete && (!explicite || !havPeutForcer())) return {approuvee:false, incomplete:true, total:r.w.total, attendues:r.w.attendues};
   let q = sbPT.from('semaines').update({statut:'approuve', valide_le:new Date().toISOString()}).eq('id',r.sem.id).eq('statut','soumis');
   if(r.sem.soumis_le) q = q.eq('soumis_le', r.sem.soumis_le);
   const res = await q.select('id');
@@ -25727,7 +25749,7 @@ async function havBtnApprouver(btn){
   { const k = havParseCle(btn.dataset.k), w = _hav && _hav.semaines.find(x=>x.emp===k.emp && x.debut===k.debut);
     if(w && w.incomplete && !confirm('Cette semaine est incomplète : '+havH(w.total)+' h sur '+havH(w.attendues)+' h prévues (il manque '+havH(w.manque)+' h).\n\nL\'approuver la verrouille : l\'employé ne pourra plus la compléter.\nApprouver quand même ?')) return; }
   const c = havParseCle(btn.dataset.k); btn.disabled = true;
-  try{ const r = await havAppliquerSemaine(c.emp, c.debut, true); havToast(r.approuvee ? 'Semaine approuvée ✓' : "La semaine n'a pas pu être approuvée (déjà traitée ?)", r.approuvee?undefined:'warn'); }
+  try{ const r = await havAppliquerSemaine(c.emp, c.debut, true); havToast(r.approuvee ? 'Semaine approuvée ✓' : r.incomplete ? 'Semaine incomplète : seules Vera et Corinne peuvent l\'approuver' : "La semaine n'a pas pu être approuvée (déjà traitée ?)", r.approuvee?undefined:'warn'); }
   catch(e){ havToast('Erreur : '+((e&&e.message)||e), 'error'); }
   await havRafraichir();
 }
@@ -25864,7 +25886,7 @@ async function havDessiner(){
   const peut = ctx.peutHeures || ctx.valideAbs;
   const voirTout = peut && _havVue==='tout';
   const respApprouve = w => !!ctx.peutHeures && w.complet && !w.vide && !w.incomplete && !havBrPropre(w, ctx);   // 25/11 : semaine reprise déjà toute validée
-  const aTraiter = w => (ctx.superviseur && (w.vide || w.complet)) || respApprouve(w);          // tout validé (ou vide) mais pas encore approuvée : à approuver
+  const aTraiter = w => (ctx.superviseur && (w.vide || w.complet)) || respApprouve(w) || (w.complet && w.incomplete && havPeutForcer());   // 03/12 : Vera / Corinne voient toujours les semaines incomplètes à approuver          // tout validé (ou vide) mais pas encore approuvée : à approuver
   const visibles = h.semaines.filter(w=>voirTout ? true : (w.blocs.some(b=>b.etat==='attente' && havMien(b, ctx)) || aTraiter(w)));
   const actif = !d.sqlManque;
   let dg = null; if(ctx.superviseur){ try{ dg = await havDiagnostic(h); }catch(e){} }
@@ -25873,11 +25895,11 @@ async function havDessiner(){
     const num = havSemNum(w.debut);
     const puces = w.blocs.map(b=>havPuce(b, d, ctx)).join('');
     const aValider = w.blocs.filter(b=>b.etat==='attente' && (voirTout ? havPeutValider(b, ctx) : havMien(b, ctx)));
-    const aApprouver = (ctx.superviseur && (w.complet || w.vide)) || respApprouve(w);
+    const aApprouver = ((ctx.superviseur && (w.complet || w.vide)) || respApprouve(w) || (w.complet && w.incomplete && havPeutForcer())) && (!w.incomplete || havPeutForcer());
     return '<div class="card hav-semaine" data-sem="'+escHtml(w.emp+'|'+w.debut)+'" style="padding:14px 16px;margin-bottom:12px">'
       + '<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px"><div><strong>'+escHtml(w.empNom)+'</strong> <span style="color:#6B7280">— S'+escHtml(String(num))+' · '+escHtml(w.jours[0].split('-').reverse().join('/'))+' → '+escHtml(w.jours[6].split('-').reverse().join('/'))+'</span></div><div style="color:#6B7280;display:flex;align-items:center;gap:8px">Semaine : '+escHtml(havH(w.total))+' h <button type="button" class="btn btn-ghost btn-sm hav-oeil hav-oeil-sem" data-k="'+escHtml(w.emp+'|'+w.debut+'|')+'" onclick="havBtnOeil(this)" title="Voir ce que '+escHtml(w.empNom)+' a pointé cette semaine" aria-label="Voir le détail des heures pointées de '+escHtml(w.empNom)+'"><i class="ti ti-eye"></i></button>'+havBtnCorriger(w)+'</div></div>'
       + '<div style="margin-top:6px">'+puces+'</div>'
-      + (w.incomplete ? '<div class="hav-incomplete" style="margin-top:6px;font-size:12.5px;color:#B45309">⚠ Semaine incomplète : '+escHtml(havH(w.total))+' h sur '+escHtml(havH(w.attendues))+' h prévues (il manque '+escHtml(havH(w.manque))+' h). Elle ne sera pas approuvée automatiquement : l\'employé peut la compléter.</div>' : '')
+      + (w.incomplete ? '<div class="hav-incomplete" style="margin-top:6px;font-size:12.5px;color:#B45309">⚠ Semaine incomplète : '+escHtml(havH(w.total))+' h sur '+escHtml(havH(w.attendues))+' h prévues (il manque '+escHtml(havH(w.manque))+' h). Elle ne sera pas approuvée automatiquement : l\'employé peut la compléter, ou Vera / Corinne peuvent l\'approuver quand même.</div>' : '')
       + aValider.map(b=>havHtmlBloc(w, b, d, ctx, actif)).join('')
       + (aApprouver ? '<div style="margin-top:8px"><button class="btn btn-primary btn-sm hav-approuver" '+(actif?'':'disabled ')+'onclick="havBtnApprouver(this)" data-k="'+escHtml(w.emp+'|'+w.debut)+'"><i class="ti ti-circle-check"></i> '+(w.incomplete ? 'Approuver quand même ('+escHtml(havH(w.total))+' h sur '+escHtml(havH(w.attendues))+' h)' : 'Approuver la semaine ('+(w.vide?'aucune heure encodée':'tous les blocs sont validés')+')')+'</button></div>' : '')
       + '</div>';
@@ -25889,7 +25911,7 @@ async function havDessiner(){
   page.innerHTML = '<div class="page-header"><div class="page-header-left"><h1>Heures à valider</h1><p>Validation des heures pointées, chantier par chantier</p></div>'
     + '<div class="page-actions">'+(peut?'<select id="hav-vue" onchange="havChangerVue(this.value)" style="padding:7px 10px;border:1px solid var(--gray-3);border-radius:6px"><option value="mes" '+(voirTout?'':'selected')+'>Mes blocs à valider</option><option value="tout" '+(voirTout?'selected':'')+'>Toutes les semaines soumises</option></select> ':'')+'<button class="btn btn-secondary" id="hav-actualiser" onclick="havRafraichir()"><i class="ti ti-refresh"></i> Actualiser</button></div></div>'
     + (d.sqlManque ? '<div class="alert alert-warning" id="hav-sql"><i class="ti ti-database-exclamation"></i><span><strong>Lecture seule.</strong> La base des pointages doit être mise à jour pour valider par chantier : exécutez le script « '+HAV_SQL+' » dans le SQL Editor du projet <strong>POINTAGES</strong>.</span></div>' : '')
-    + intro + (d.lienIndispo ? '<div class="alert alert-warning" id="hav-lien"><i class="ti ti-alert-triangle"></i><span>Les colonnes « lien pointages », date d\'embauche et de sortie n\'ont pas pu être lues sur les fiches employés : la règle « personne ne valide ses propres heures » et les périodes d\'emploi sont désactivées tant que ce n\'est pas corrigé (RH → Employés).</span></div>' : '') + (d.feriesIndispo ? '<div class="alert alert-warning" id="hav-feries"><i class="ti ti-alert-triangle"></i><span>Les jours fériés n\'ont pas pu être lus : le contrôle des heures prévues est désactivé (les semaines entièrement validées sont approuvées comme avant).</span></div>' : '')
+    + intro + (d.lienIndispo ? '<div class="alert alert-warning" id="hav-lien"><i class="ti ti-alert-triangle"></i><span>Les colonnes « lien pointages », date d\'embauche et de sortie n\'ont pas pu être lues sur les fiches employés : la règle « personne ne valide ses propres heures » et les périodes d\'emploi sont désactivées tant que ce n\'est pas corrigé (RH → Employés).</span></div>' : '') + (d.feriesIndispo ? '<div class="alert alert-warning" id="hav-feries"><i class="ti ti-alert-triangle"></i><span>Les jours fériés des pointages n\'ont pas pu être lus : l\'ERP utilise les jours fériés légaux luxembourgeois pour calculer les heures prévues.</span></div>' : '')
     + (dg ? havHtmlReglageAbs(h, dg) + havHtmlDiagnostic(dg) : '')
     + cartes
     + havHtmlBrouillons(h);
@@ -27128,8 +27150,12 @@ async function havLireFeries(a, z){
     const o = {};
     (await lirePT('feries', '*', q=>q.gte('date', a).lte('date', z))).forEach(f=>{ if(f.date) o[havJ10(f.date)] = f.nom || f.libelle || 'Jour férié'; });
     return o;
-  }catch(e){ return null; }
+  }catch(e){                                                     // 03/12 : table illisible → fériés légaux calculés (sinon la semaine passait pour complète)
+    const o = {}, f = cgFeriesPlage(+String(a).slice(0,4), +String(z).slice(0,4)); Object.keys(f).forEach(k=>{ if(k>=a && k<=z) o[k] = f[k]; }); Object.defineProperty(o, 'secours', {value:true}); return o;
+  }
 }
+// Approuver une semaine incomplète : Vera ou Corinne seulement (03/12)
+const havPeutForcer = () => typeof corbAutorise==='function' && corbAutorise(currentUser);
 // Heures prévues d'une semaine pour un employé des pointages (même définition que l'app des pointages) ; null si on ne peut pas le dire
 function havAttendues(d, ptEmpId, debut){
   if(!d || !d.feries) return null;
