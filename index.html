@@ -2,7 +2,7 @@
 <html lang="fr" spellcheck="true">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-04-a2a20dc"/>
+<meta name="lyneo-build" content="BUILD:2026-12-04-8cffa8a"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -2971,7 +2971,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-04-a2a20dc';
+const APP_BUILD = 'BUILD:2026-12-04-8cffa8a';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -13241,6 +13241,7 @@ async function openFacLibreModal(){
   const fours = (foursData||[]).filter(f=>!f.employe_id);   // les fournisseurs « salarié » ne servent qu'aux notes de frais
   await chargerCodesRessource();
   _facLignesLibre = [{description:'',reference_article:'',quantite:1,unite:'u',prix_unitaire_ht:0,taux_tva:17}];
+  _faclPdfs = [];
   tvaReset('facl', renderFacLignesLibre);
 
   showModal(`<div class="modal-overlay"><div class="modal modal-lg">
@@ -13260,8 +13261,13 @@ async function openFacLibreModal(){
       </div>
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
         <span><strong style="font-size:13px">Lignes</strong>${crLienGerer('renderFacLignesLibre')}</span>
-        <button class="btn btn-secondary btn-sm" onclick="addFacLigneLibre()"><i class="ti ti-plus"></i> Ajouter ligne</button>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+          <label class="btn btn-secondary btn-sm" for="facl-pdf-fichier" id="facl-pdf-btn" style="cursor:pointer" title="Facture PDF du fournisseur (${PDF_FORMATS.map(x=>x.nom).join(', ')}) : lignes, n°, date, TVA et PDF joint"><i class="ti ti-file-type-pdf"></i> Importer PDF fournisseur</label>
+          <input type="file" id="facl-pdf-fichier" accept=".pdf,application/pdf" onchange="faclImporterPdf(this)" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0"/>
+          <button class="btn btn-secondary btn-sm" onclick="addFacLigneLibre()"><i class="ti ti-plus"></i> Ajouter ligne</button>
+        </div>
       </div>
+      <div id="facl-import-res" style="display:none;margin-bottom:10px"></div>
       <div id="cr-tous-zone"></div>
       <div style="overflow-x:auto;max-width:100%">
         <table style="width:100%;border-collapse:collapse;min-width:600px">
@@ -13441,6 +13447,69 @@ async function proposerDescriptionReference(lignes, i, fournisseurId, redessiner
 }
 function updFacLigneLibre(i,f,v){ _facLignesLibre[i][f]=v; renderFacLignesLibre(); if(f==='reference_article') proposerDescriptionReference(_facLignesLibre, i, (el('facl-fournisseur')||{}).value, renderFacLignesLibre, {code:true}); }
 
+// ── 04/12 : « Facture sans commande » → « Importer PDF fournisseur » (mêmes lecteurs que les bons de commande : PDF_FORMATS) ──────────
+// Remplit : lignes (remise comprise), fournisseur, n° de facture, date (+ échéance auto), centre autorisé du fournisseur (s'il est unique) ;
+// TVA du PDF reprise avec le crayon de correction si l'écart d'arrondi est ≤ 1 € ; le PDF est joint à la facture à sa création.
+let _faclPdfs = [];
+const faclDateIso = d => { const m = /^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/.exec(String(d||'').trim()); if(!m) return ''; const y = m[3].length === 2 ? '20'+m[3] : m[3]; return y+'-'+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0'); };
+function faclAfficherImport(html, ok){ const z = el('facl-import-res'); if(!z) return; z.style.display = ''; z.className = 'alert ' + (ok ? 'alert-success' : 'alert-danger'); z.innerHTML = html; }
+async function faclImporterPdf(input){
+  const f = input && input.files && input.files[0]; if(input) input.value = '';
+  if(!f) return;
+  const b = el('facl-pdf-btn'); if(b) b.style.opacity = '.6';
+  faclAfficherImport('<i class="ti ti-loader"></i> Lecture du PDF « '+escHtml(f.name)+' »…', true);
+  try{
+    if(f.size > 10*1024*1024) throw new Error('PDF trop volumineux (10 Mo maximum, limite des documents joints)');
+    const pages = await pdfLignesTexte(new Uint8Array(await f.arrayBuffer()));
+    const texte = pages.flat().map(l=>l.it.map(i=>i.s).join(' ')).join('\n');
+    const fmtPdf = PDF_FORMATS.find(x=>x.reconnait(texte));
+    if(!fmtPdf){ faclAfficherImport(`<i class="ti ti-alert-circle"></i> <strong>Format de PDF non reconnu</strong> (« ${escHtml(f.name)} »). Formats connus : ${escHtml(PDF_FORMATS.map(x=>x.nom).join(', '))}. Pour ajouter ce fournisseur, envoyez 2 ou 3 factures PDF en exemple.`, false); return; }
+    const a = fmtPdf.analyser(pages);
+    if(a.sansPrix){ faclAfficherImport(`<i class="ti ti-alert-circle"></i> <strong>Rien n'a été importé</strong> : ce PDF ${escHtml(fmtPdf.nom)} n'a pas de prix (bon de livraison). Importez la facture.`, false); return; }
+    const r = pdfVersLignesPO(a);
+    if(r.erreurs.length){ faclAfficherImport(`<div><i class="ti ti-alert-circle"></i> <strong>Rien n'a été importé</strong> (« ${escHtml(f.name)} », ${escHtml(fmtPdf.nom)}).</div><ul style="margin:6px 0 0 18px">${r.erreurs.slice(0,12).map(x=>'<li>'+escHtml(x)+'</li>').join('')}</ul>`, false); return; }
+    const vide = l => !String(l.description||'').trim() && !String(l.reference_article||'').trim() && !(parseFloat(l.prix_unitaire_ht)>0);
+    const remplace = _facLignesLibre.every(vide);
+    _facLignesLibre = (remplace ? [] : _facLignesLibre.filter(l=>!vide(l))).concat(r.lignes.map(l=>Object.assign({}, l)));
+    if(!_faclPdfs.some(x=>x.name===f.name && x.size===f.size)) _faclPdfs.push(f);
+    const avert = r.avert.slice();
+    // fournisseur (s'il est encore vide) → échéance auto ; centre autorisé unique (ex. Brandbox → SALAIRES) si aucun centre choisi
+    const sf = el('facl-fournisseur'), four = a.choisirFournisseur ? null : Array.from((sf && sf.options) || []).find(o=>o.value && (fmtPdf.four || new RegExp(fmtPdf.nom, 'i')).test(o.textContent||''));
+    if(sf && !sf.value && four){ sf.value = four.value; sf.dispatchEvent(new Event('change', {bubbles:true})); }
+    if(sf && !sf.value) avert.push('Fournisseur ' + fmtPdf.nom + ' introuvable dans la liste : choisissez-le (ou créez-le).');
+    const sc = el('facl-chantier');
+    if(sc && !sc.value && sf && sf.value){ await poFCCharger(true); const exc = poCentresDuFour(sf.value);
+      if(exc.length === 1 && Array.from(sc.options).some(o=>String(o.value)===exc[0])){ sc.value = exc[0]; const ri = el('facl-chantier-rech'); if(ri && typeof selCentresLabel === 'function') ri.value = selCentresLabel(sc); sc.dispatchEvent(new Event('change', {bubbles:true})); } }
+    // n° et date de la facture (seulement si les champs sont encore vides / à la valeur du jour)
+    const estFacture = /^facture$/i.test(a.libDoc || 'Confirmation');
+    const num = el('facl-num');
+    if(num && !num.value.trim() && a.doc && estFacture) num.value = a.doc;
+    if(!estFacture) avert.push(`Ce PDF est une « ${a.libDoc || 'Confirmation'} », pas une facture : le n° de facture n'a pas été repris.`);
+    // doublon : cette facture est-elle déjà encodée pour ce fournisseur ? (signalé tout de suite ; « Créer la facture » la refuse de toute façon)
+    let deja = [];
+    if(sf && sf.value && a.doc && estFacture){ try{ const cle = cleNumeroFacture(a.doc); deja = (await facturesDuFournisseur(sf.value)).filter(x=>factureActive(x) && cleNumeroFacture(x.numero_facture_fournisseur)===cle); }catch(e){ deja = []; } }
+    const d = el('facl-date'), iso = faclDateIso(a.date);
+    if(d && iso && (!d.value || d.value === today())){ d.value = iso; await majEcheanceFourn('facl'); }
+    // TVA : celle du PDF si l'écart avec le calcul des lignes n'est qu'un arrondi (≤ 1 €)
+    tvaReset('facl', renderFacLignesLibre);
+    renderFacLignesLibre();
+    const calc = window._tvaCalc['facl'];
+    let tvaTxt = '';
+    if(a.totaux && isFinite(a.totaux.tva) && isFinite(calc) && remplace){
+      const ecart = arr2(a.totaux.tva - calc);
+      if(Math.abs(ecart) > 0.004 && Math.abs(ecart) <= TVA_ECART_ALERTE){ window._tvaMan['facl'] = {val:arr2(a.totaux.tva), ref:calc}; renderFacLignesLibre(); tvaTxt = ` TVA du PDF reprise (${fmt(a.totaux.tva)} au lieu de ${fmt(calc)} : arrondi du fournisseur).`; }
+      else if(Math.abs(ecart) > TVA_ECART_ALERTE) avert.push(`TVA du PDF ${fmt(a.totaux.tva)} ≠ TVA des lignes ${fmt(calc)} : vérifiez les taux.`);
+    }
+    const ref = `${a.libDoc || 'Confirmation'} ${fmtPdf.nom} n° ${a.doc}${a.date ? ' du ' + a.date.replace(/\./g,'/') : ''}${a.ref ? ' (réf. ' + a.ref + ')' : ''}`;
+    const obs = el('facl-obs'); if(obs && !obs.value.trim() && a.ref) obs.value = 'Réf. ' + a.ref;
+    faclAfficherImport(`<div><i class="ti ti-circle-check"></i> <strong>${r.lignes.length} ligne${r.lignes.length>1?'s':''} importée${r.lignes.length>1?'s':''}</strong> — ${escHtml(ref)}${remplace?'':' (ajoutées après les lignes déjà saisies)'}${a.totaux ? ' — Total HT ' + escHtml(fmt(r.total)) + ' = PDF, TTC du PDF ' + escHtml(fmt(a.totaux.ttc)) + '.' : '.'}${escHtml(tvaTxt)} Choisissez le code ressource, vérifiez puis « Créer la facture ».</div>`
+      + (deja.length ? `<div class="facl-deja" style="color:var(--red);margin-top:4px"><i class="ti ti-alert-triangle"></i> <strong>Cette facture est déjà encodée</strong> (${deja.map(x=>escHtml(x.numero_facture_fournisseur)+' du '+escHtml(fmtDate(x.date_facture))).join(', ')}) : ne la créez pas une seconde fois.</div>` : '')
+      + (avert.length ? `<ul style="margin:6px 0 0 18px;color:var(--orange)">${avert.map(x=>'<li>'+escHtml(x)+'</li>').join('')}</ul>` : '')
+      + `<div class="facl-pdf-joint" style="margin-top:4px;color:var(--gray-6)"><i class="ti ti-paperclip"></i> Le PDF sera joint à la facture (Documents).</div>`, true);
+  }catch(e){
+    faclAfficherImport('<i class="ti ti-alert-circle"></i> Lecture du PDF impossible : '+escHtml((e && e.message) || e)+'.', false);
+  }finally{ const b2 = el('facl-pdf-btn'); if(b2) b2.style.opacity = ''; }
+}
 async function saveFacLibre(){
   const chantierId = el('facl-chantier').value;
   const fournisseurId = el('facl-fournisseur').value;
@@ -13475,8 +13544,10 @@ async function saveFacLibre(){
     ...crPayload(l)
   })));
 
+  const pdfs = _faclPdfs.slice(); _faclPdfs = [];
   showToast('Facture créée — '+numero+nIntTxt(fac));
   closeModal();
+  if(pdfs.length) await uploadAnnexes(pdfs, fac.id);           // 04/12 : PDF importé joint à la facture (rouvre la fiche avec le document)
   await rafraichirPage();
   openFacDetail(fac.id);
 }
