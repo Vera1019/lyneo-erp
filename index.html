@@ -2,7 +2,7 @@
 <html lang="fr" spellcheck="true">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-04-45e429f"/>
+<meta name="lyneo-build" content="BUILD:2026-12-04-a2a20dc"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -2971,7 +2971,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-04-45e429f';
+const APP_BUILD = 'BUILD:2026-12-04-a2a20dc';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -7959,6 +7959,7 @@ function openFourModal(r=null, selectId=null){
           </select>
         </div>
       </div>
+      ${(r?.employe_id || !currentUser || currentUser.role !== 'admin') ? '' : '<div class="form-group full" style="margin-top:10px"><label class="field-label">Bons de commande : centres internes autorisés pour ce fournisseur</label><div style="font-size:11.5px;color:var(--gray-5);margin-bottom:4px">En plus des chantiers P… / CF…, centres SAV et STOCK. Ex. Brandbox → SALAIRES (EPI, vêtements).</div><div id="f-po-centres"><span style="font-size:12px;color:var(--gray-5)">Chargement…</span></div></div>'}
       ${r?.employe_id ? '' : tiaZone('fournisseur', r?.id)}
       <div class="form-actions">
         ${isEdit && !selectId ? `<button class="btn btn-danger" id="f-suppr" onclick="supprimerFournisseur('${r.id}')" style="margin-right:auto"><i class="ti ti-trash"></i> Supprimer</button>` : ''}
@@ -7967,7 +7968,7 @@ function openFourModal(r=null, selectId=null){
       </div>
     </div>
   </div></div>`;
-  if(!selectId){ showModal(html); tiaMonter('fournisseur', r?.id||null); return; }
+  if(!selectId){ showModal(html); tiaMonter('fournisseur', r?.id||null); fourFCMonter(r?.id||null); return; }
   let c = el('four-rapide-container');
   if(!c){ c = document.createElement('div'); c.id = 'four-rapide-container'; document.body.appendChild(c); }
   c.innerHTML = html;
@@ -7975,7 +7976,7 @@ function openFourModal(r=null, selectId=null){
   ov.style.zIndex = 300;
   ov.addEventListener('click', function(e){ if(e.target===this) fermerFourRapide(); });
   const n = el('f-nom'); if(n) n.focus();
-  tiaMonter('fournisseur', r?.id||null);
+  tiaMonter('fournisseur', r?.id||null); fourFCMonter(r?.id||null);
 }
 function fermerFourRapide(){ const c = el('four-rapide-container'); if(c) c.innerHTML = ''; }
 
@@ -8026,7 +8027,9 @@ async function saveFourCore(id, selectId=null){
     if(r.error){ showToast('Erreur: '+r.error.message, 'error'); return; }
     window._condFournCache = {};
     if(!id) await tiaEnvoyerEnAttente('fournisseur', r.data && r.data.id);
+    await fourFCEnregistrer(id || (r.data && r.data.id));
     fermerFourRapide();
+    if(el('po-four') && el('po-chantier')) await poMajCentresFour();
     majSelectFournisseur(selectId, {...data, id:(r.data&&r.data.id)||id});
     showToast(id?'Fournisseur mis à jour':'Fournisseur "'+nom+'" créé et sélectionné');
     return;
@@ -8035,6 +8038,7 @@ async function saveFourCore(id, selectId=null){
   if(error){ showToast('Erreur: '+error.message, 'error'); return; }
   window._condFournCache = {};
   if(!id) await tiaEnvoyerEnAttente('fournisseur', savedF && savedF.id);
+  await fourFCEnregistrer(id || (savedF && savedF.id));
   showToast(id?'Fournisseur mis à jour':'Fournisseur créé');
   closeModal(); renderFournisseurs();
 }
@@ -8309,17 +8313,71 @@ async function poCentresCommande(){
   try{ return chantiersFactureFournisseur(await lirePagine('chantiers_lyneo', '*')); }
   catch(e){ return _chantiersActive || []; }
 }
-function poCentresPermis(liste, interne, garderId){
+function poCentresPermis(liste, interne, garderId, fourId){
   const g = (garderId === undefined || garderId === null) ? '' : String(garderId);   // 26/11 : même pour la direction (plus de centres de frais dans les commandes)
-  return (liste || []).filter(c => { const k = cfGenre(c); return k === 'chantier' || k === 'sav' || poEstStock(c) || (g && String(c.id) === g); });
+  const exc = poCentresDuFour(fourId);                                               // 04/12 : + centres internes autorisés pour CE fournisseur (ex. Brandbox → SALAIRES)
+  return (liste || []).filter(c => { const k = cfGenre(c); return k === 'chantier' || k === 'sav' || poEstStock(c) || (g && String(c.id) === g) || exc.includes(String(c.id)); });
 }
-const PO_NOTE_INTERNES = '<div class="po-note-internes" style="font-size:11.5px;color:var(--gray-5);margin-top:3px">Commandes : chantiers P… / CF…, centres SAV et STOCK. Frais généraux (F…) : facture sans commande.</div>';
+// ── 04/12 : centres internes autorisés par fournisseur dans les bons de commande ────────────────────────────────────
+// Réglage dans la fiche du fournisseur (administrateurs). Stocké dans parametres_app, clé « po_centres_fournisseurs » : {map:{<fournisseur>:[<centre>…]}}. Sans SQL.
+const PO_FC_CLE = 'po_centres_fournisseurs';
+let _poFC = null;                                     // null = pas encore lu ; {} = lu (ou illisible : aucune exception, la règle normale s'applique)
+async function poFCCharger(forcer){
+  if(_poFC && !forcer) return _poFC;
+  try{ const r = await sb.from('parametres_app').select('valeur_json').eq('cle', PO_FC_CLE); const v = !r.error && r.data && r.data[0] && r.data[0].valeur_json;
+    _poFC = (v && v.map && typeof v.map === 'object') ? v.map : {}; }
+  catch(e){ _poFC = {}; }
+  return _poFC;
+}
+const poCentresDuFour = fourId => (fourId && _poFC && Array.isArray(_poFC[String(fourId)])) ? _poFC[String(fourId)].map(String) : [];
+// centres proposables comme exception : centres internes en cours (F…, SALAIRES, FLOTTE…), sauf HI / FORMATION pointés et STOCK (déjà ouvert à tous)
+const poFCCandidat = c => !!c && ['frais','interne'].includes(cfGenre(c)) && !cfEstPointe(c) && !poEstStock(c) && !['archive','termine'].includes(String(c.statut||''));
+// changement de fournisseur dans un bon de commande : la liste des centres suit ; un seul centre autorisé et aucun chantier choisi → pré-sélectionné
+async function poMajCentresFour(){
+  const sc = el('po-chantier'), sf = el('po-four'); if(!sc || !sf) return;
+  await poFCCharger();
+  const liste = window._poCentresListe || [], cur = sc.value, garder = sc.dataset.garder || '';
+  const autor = poCentresPermis(liste, true, garder, sf.value);
+  const vide = sc.options[0] && !sc.options[0].value ? sc.options[0].outerHTML : '<option value="">— Sélectionner —</option>';
+  const exc = poCentresDuFour(sf.value), garde = cur && autor.some(c=>String(c.id)===String(cur));
+  const choix = garde ? cur : (exc.length === 1 && autor.some(c=>String(c.id)===exc[0]) ? exc[0] : '');
+  sc.innerHTML = vide + cfGroupesAchat(autor, choix, sc.dataset.statut ? {statut:true} : undefined);
+  sc.value = choix;
+  const inp = el('po-chantier-rech'); if(inp && typeof selCentresLabel === 'function') inp.value = selCentresLabel(sc);
+  if(String(choix) !== String(cur)) sc.dispatchEvent(new Event('change', {bubbles:true}));
+}
+// fiche fournisseur : cases à cocher des centres internes autorisés dans les commandes
+async function fourFCMonter(fid){
+  const z = el('f-po-centres'); if(!z) return;
+  try{
+    await poFCCharger(true);
+    const tous = (await lirePagine('chantiers_lyneo', '*')).filter(poFCCandidat).sort((a,b)=>String(cfNumero(a)).localeCompare(String(cfNumero(b)), 'fr', {numeric:true}));
+    const coches = poCentresDuFour(fid);
+    z.innerHTML = tous.length ? tous.map(c=>'<label style="display:inline-flex;align-items:center;gap:4px;margin:2px 10px 2px 0;font-size:12.5px;white-space:nowrap"><input type="checkbox" class="f-po-centre" value="'+escHtml(String(c.id))+'"'+(coches.includes(String(c.id))?' checked':'')+'/> '+escHtml(cfNumero(c))+(c.nom && c.nom!==cfNumero(c) ? ' — '+escHtml(c.nom) : '')+'</label>').join('')
+      : '<span style="font-size:12px;color:var(--gray-5)">Aucun centre interne (Documents → Centres de frais).</span>';
+    z.dataset.pret = '1';
+  }catch(e){ z.innerHTML = '<span style="font-size:12px;color:var(--danger)">Centres illisibles : réglage indisponible.</span>'; }
+}
+async function fourFCEnregistrer(fid){
+  const z = el('f-po-centres'); if(!z || z.dataset.pret !== '1' || !fid) return;
+  const ids = Array.from(z.querySelectorAll('.f-po-centre:checked')).map(x=>String(x.value));
+  await poFCCharger(true);
+  const avant = poCentresDuFour(fid);
+  if(avant.length === ids.length && avant.every(x=>ids.includes(x))) return;
+  const map = Object.assign({}, _poFC); if(ids.length) map[String(fid)] = ids; else delete map[String(fid)];
+  const r = await sb.from('parametres_app').upsert({cle:PO_FC_CLE, valeur_json:{map, maj_par:String((currentUser||{}).email||''), maj_le:new Date().toISOString()}}, {onConflict:'cle'}).select('cle');
+  if(r.error || !r.data || !r.data.length){ showToast('Fournisseur enregistré, mais pas les centres autorisés dans les commandes'+(r.error ? ' : '+escHtml(r.error.message||'') : ' (droits insuffisants)'), 'error', 6000); return; }
+  _poFC = map;
+}
+const PO_NOTE_INTERNES = '<div class="po-note-internes" style="font-size:11.5px;color:var(--gray-5);margin-top:3px">Commandes : chantiers P… / CF…, centres SAV et STOCK (+ centres internes autorisés pour le fournisseur, dans sa fiche). Frais généraux (F…) : facture sans commande.</div>';
 async function openNewPO(){
   _poPdfsImportes = [];
   const interne = await poPeutCentresInternes();
   const champRecept = await poRecChampHtml('');
   poLignes = [{description:'',reference_article:'',quantite:1,unite:'u',prix_unitaire_ht:0,taux_tva:17}];
-  const chantsOpts = cfGroupesAchat(poCentresPermis(await poCentresCommande(), interne, ''), '');
+  await poFCCharger(true);
+  window._poCentresListe = await poCentresCommande();
+  const chantsOpts = cfGroupesAchat(poCentresPermis(window._poCentresListe, interne, ''), '');
   const foursOpts = _foursActive.filter(f=>!f.employe_id).map(f=>`<option value="${escHtml(f.id)}">${escHtml(f.nom)}</option>`).join('');   // pas de salariés (notes de frais)
   showModal(`<div class="modal-overlay"><div class="modal modal-lg">
     <div class="modal-header"><h3>Nouvelle commande</h3><button class="modal-close" onclick="closeModal()"><i class="ti ti-x"></i></button></div>
@@ -8327,7 +8385,7 @@ async function openNewPO(){
       <div class="form-grid" style="margin-bottom:16px">
         <div class="form-group"><label class="field-label">Chantier *</label><select id="po-chantier" onchange="majInterventionAchat('po','purchase_orders_lyneo')"><option value="">— Sélectionner —</option>${chantsOpts}</select>${interne ? '' : PO_NOTE_INTERNES}</div>
         ${htmlChampIntervention('po').replace('id="po-int-wrap"', 'id="po-int-wrap" data-oblige="1"').replace('(facultatif)', '*')}
-        <div class="form-group"><label class="field-label">Fournisseur *</label><div style="display:flex;gap:6px"><select id="po-four" style="flex:1" data-recherche="oui" data-rech-label="Fournisseur : tapez une partie du nom"><option value="">— Sélectionner —</option>${foursOpts}</select>${boutonsFournisseurRapide('po-four')}</div></div>
+        <div class="form-group"><label class="field-label">Fournisseur *</label><div style="display:flex;gap:6px"><select id="po-four" style="flex:1" data-recherche="oui" data-rech-label="Fournisseur : tapez une partie du nom" onchange="poMajCentresFour()"><option value="">— Sélectionner —</option>${foursOpts}</select>${boutonsFournisseurRapide('po-four')}</div></div>
         ${champRecept}
       </div>
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
@@ -9128,7 +9186,7 @@ async function poImporterPdf(input){
     poDocsNewRendre();
     // fournisseur et observations, seulement s'ils sont encore vides
     const sel = el('po-four'), four = a.choisirFournisseur ? null : (_foursActive||[]).find(x=>(fmtPdf.four || new RegExp(fmtPdf.nom, 'i')).test(x.nom||''));
-    if(sel && !sel.value && four) sel.value = four.id;
+    if(sel && !sel.value && four){ sel.value = four.id; const ri = el('po-four-rech'); if(ri && typeof selCentresLabel === 'function') ri.value = selCentresLabel(sel); await poMajCentresFour(); }
     let est = null;
     if(a.sansPrix){ est = await poEstimerPrix(r.lignes, sel && sel.value); r.total = arr2(r.lignes.reduce((t,l)=>t + l.quantite * l.prix_unitaire_ht, 0)); renderPoLignes(); }
     const ref = `${a.libDoc || 'Confirmation'} ${fmtPdf.nom} n° ${a.doc}${a.date ? ' du ' + a.date.replace(/\./g,'/') : ''}${a.ref ? ' (réf. ' + a.ref + ')' : ''}`;
@@ -29834,7 +29892,9 @@ async function openEditPO(poId){
   }
   const interne = await poPeutCentresInternes();
   const champRecept = await poRecChampHtml(po.receptionnaire_id);
-  const chantsOpts = cfGroupesAchat(poCentresPermis(chantsPo, interne, po.chantier_id), po.chantier_id, {statut:true});
+  await poFCCharger(true);
+  window._poCentresListe = chantsPo;
+  const chantsOpts = cfGroupesAchat(poCentresPermis(chantsPo, interne, po.chantier_id, po.fournisseur_id), po.chantier_id, {statut:true});
   const foursOpts = _foursActive.filter(f=>!f.employe_id || po.fournisseur_id===f.id).map(f=>'<option value="'+escHtml(f.id)+'"'+(po.fournisseur_id===f.id?' selected':'')+'>'+escHtml(f.nom)+'</option>').join('');
 
   showModal('<div class="modal-overlay"><div class="modal modal-lg">'
@@ -29846,10 +29906,10 @@ async function openEditPO(poId){
     +'<div class="modal-body">'
     +  '<div class="form-grid" style="margin-bottom:16px">'
     +    '<div class="form-group"><label class="field-label">Chantier *</label>'
-    +      '<select id="po-chantier" onchange="majInterventionAchat(\'po\',\'purchase_orders_lyneo\')"><option value="">— Sélectionner —</option>'+chantsOpts+'</select>'+(interne ? '' : PO_NOTE_INTERNES)+'</div>'
+    +      '<select id="po-chantier" data-statut="1" data-garder="'+escHtml(String(po.chantier_id||''))+'" onchange="majInterventionAchat(\'po\',\'purchase_orders_lyneo\')"><option value="">— Sélectionner —</option>'+chantsOpts+'</select>'+(interne ? '' : PO_NOTE_INTERNES)+'</div>'
     +    htmlChampIntervention('po')
     +    '<div class="form-group"><label class="field-label">Fournisseur *</label>'
-    +      '<div style="display:flex;gap:6px"><select id="po-four" style="flex:1" data-recherche="oui" data-rech-label="Fournisseur : tapez une partie du nom"><option value="">— Sélectionner —</option>'+foursOpts+'</select>'+boutonsFournisseurRapide('po-four')+'</div></div>'
+    +      '<div style="display:flex;gap:6px"><select id="po-four" style="flex:1" data-recherche="oui" data-rech-label="Fournisseur : tapez une partie du nom" onchange="poMajCentresFour()"><option value="">— Sélectionner —</option>'+foursOpts+'</select>'+boutonsFournisseurRapide('po-four')+'</div></div>'
     +    champRecept
     +  '</div>'
     +  '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;gap:8px;flex-wrap:wrap">'
