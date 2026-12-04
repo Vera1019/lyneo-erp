@@ -2,7 +2,7 @@
 <html lang="fr" spellcheck="true">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-04-8cffa8a"/>
+<meta name="lyneo-build" content="BUILD:2026-12-04-5f83700"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -753,6 +753,12 @@ button.frm-pill:hover{filter:brightness(.96)}
 .frm-c-val{background:#D1FAE5;color:#065F46}
 .frm-c-sans{background:var(--gray-1);color:var(--gray-6);font-weight:500}
 .frm-c-vide{color:var(--gray-3);font-weight:400}
+  /* 04/12 : colonnes figées des factures fournisseurs */
+  #fac-liste .fac-fige{position:sticky;z-index:2;background:var(--white,#fff)}
+  #fac-liste thead .fac-fige{z-index:3;background:var(--gray-1,#F8FAFC)}
+  #fac-liste tr.fac-sel .fac-fige{background:#EFF6FF}
+  #fac-liste tbody tr:hover .fac-fige{background:#F8FAFC}
+  #fac-liste .fac-fige-der{box-shadow:6px 0 6px -4px rgba(15,23,42,.18)}
 </style>
 </head>
 <body>
@@ -1143,6 +1149,9 @@ function _morphNoeudLigne(a, b){
   if(a.nodeType!==b.nodeType || a.nodeName!==b.nodeName) return false;
   if(a.nodeType!==1){ if(a.nodeValue!==b.nodeValue) a.nodeValue = b.nodeValue; return true; }
   const actif = document.activeElement===a;
+  // 04/12 : option choisie lue AVANT de fusionner les enfants (la fusion peut déplacer les <option> de b vers a → sinon toujours la 1re option ;
+  // cas réel : intervention SAV d'une ligne de note de frais qui revenait à « Centre seulement » à côté d'un champ chantier avec recherche)
+  const ixSel = a.nodeName==='SELECT' ? Array.from(b.querySelectorAll('option')).findIndex(o=>o.hasAttribute('selected')) : -1;
   Array.from(b.attributes).forEach(at=>{ if(actif && at.name==='value') return; if(a.getAttribute(at.name)!==at.value) a.setAttribute(at.name, at.value); });
   Array.from(a.attributes).forEach(at=>{ if(b.hasAttribute(at.name) || at.name==='title' || at.name==='data-prev' || (actif && at.name==='value')) return; a.removeAttribute(at.name); });
   if(a.nodeName==='INPUT' && !actif){
@@ -1153,7 +1162,7 @@ function _morphNoeudLigne(a, b){
   for(let i=0;i<n;i++){ if(!_morphNoeudLigne(ac[i], bc[i])) a.replaceChild(bc[i], ac[i]); }
   for(let i=n;i<ac.length;i++) a.removeChild(ac[i]);
   for(let i=n;i<bc.length;i++) a.appendChild(bc[i]);
-  if(a.nodeName==='SELECT'){ const ix = Array.from(b.querySelectorAll('option')).findIndex(o=>o.hasAttribute('selected')); a.selectedIndex = ix>=0 ? ix : 0; }
+  if(a.nodeName==='SELECT') a.selectedIndex = ixSel>=0 ? ixSel : 0;
   return true;
 }
 function morphLignes(cible, html){
@@ -2971,7 +2980,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-04-8cffa8a';
+const APP_BUILD = 'BUILD:2026-12-04-5f83700';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -11534,6 +11543,7 @@ function cellPaiementFac(r){
 const COLS_OPT_FAC = [
   {k:'ech', lib:'Échéance', filtres:['echDe','echA']},
   {k:'tva', lib:'TVA', filtres:[]},
+  {k:'cmd', lib:'Commande', filtres:['cmd']},
   {k:'chantier', lib:'Centre de coûts', filtres:['chantier']},
   {k:'codes', lib:'Codes', filtres:['codes'], si:()=>_facCodesOk}
 ];
@@ -11556,7 +11566,7 @@ function colVisibleFac(k){
   if(c.si && !c.si()) return false;      // « Codes » n'existe que si la base les gère
   return !colsMasqueesFac().has(k);
 }
-const nbColsFac = () => 13 + COLS_OPT_FAC.filter(c=>colVisibleFac(c.k)).length;
+const nbColsFac = () => 12 + COLS_OPT_FAC.filter(c=>colVisibleFac(c.k)).length;
 function menuColsFacHtml(){
   return `<div class="fac-cols-titre">Colonnes optionnelles</div>`
     + colsOptDispoFac().map(c=>`<label class="fac-cols-opt"><input type="checkbox" data-fac-col="${c.k}"${colVisibleFac(c.k)?' checked':''} onchange="basculerColFac('${c.k}',this.checked)"/> ${escHtml(c.lib)}</label>`).join('')
@@ -11791,7 +11801,7 @@ function enteteFacturesHtml(){
               <th></th>
               ${v('tva') ? '<th></th>' : ''}
               <th><div class="fac-range"><span>Min</span><input type="number" step="0.01" id="facc-mont-min" placeholder="€" value="${escHtml(F.montMin)}" oninput="majFiltreFactures('montMin',this.value)"/><span>Max</span><input type="number" step="0.01" id="facc-mont-max" placeholder="€" value="${escHtml(F.montMax)}" oninput="majFiltreFactures('montMax',this.value)"/></div></th>
-              <th><input id="facc-cmd" placeholder="Filtrer…" style="min-width:90px" value="${escHtml(F.cmd)}" oninput="majFiltreFactures('cmd',this.value)"/></th>
+              ${v('cmd') ? `<th><input id="facc-cmd" placeholder="Filtrer…" style="min-width:90px" value="${escHtml(F.cmd)}" oninput="majFiltreFactures('cmd',this.value)"/></th>` : ''}
               ${v('chantier') ? `<th><select id="facc-chantier" style="min-width:150px" onchange="majFiltreFactures('chantier',this.value)"><option value="">Tous</option><option value="sans"${sel('sans',F.chantier)}>Sans centre de coûts (à affecter)</option>${_facChantiers.map(c=>`<option value="${c.id}"${sel(c.id,F.chantier)}>${escHtml(libelleChantierFac(c))}</option>`).join('')}</select></th>` : ''}
               ${thCodes}
               <th><select id="facc-paie" style="min-width:120px" title="Factures à payer, échues ou déjà payées" onchange="majFiltreFactures('paie',this.value)"><option value="">Tous</option><option value="apayer"${sel('apayer',F.paie)}>À payer (${nbP.apayer})</option><option value="echue"${sel('echue',F.paie)}>Échues (${nbP.echue})</option><option value="partiel"${sel('partiel',F.paie)}>Partiellement payées (${nbP.partiel})</option><option value="payee"${sel('payee',F.paie)}>Payées (${nbP.payee})</option><option value="litige"${sel('litige',F.paie)}>Litige (${nbP.litige})</option><option value="annulee"${sel('annulee',F.paie)}>Annulées (${nbP.annulee})</option><option value="avoir"${sel('avoir',F.paie)}>Avoirs (${nbP.avoir})</option></select></th>
@@ -11800,7 +11810,7 @@ function enteteFacturesHtml(){
               <th></th>
               <th class="fac-colmenu"></th>
             </tr>
-            <tr><th style="width:34px"><input type="checkbox" id="fac-sel-all" title="Tout sélectionner" onchange="toutSelectionnerFactures(this.checked)"/></th>${thTriFac('interne','N° interne')}${thTriFac('num','N° Facture four.')}${thTriFac('four','Fournisseur')}${thTriFac('date','Date')}${v('ech') ? thTriFac('ech','Échéance') : ''}${thTriFac('ht','Montant HT')}${v('tva') ? thTriFac('tva','TVA') : ''}${thTriFac('ttc','Montant TTC')}${thTriFac('cmd','Commande')}${v('chantier') ? thTriFac('chantier','Centre de coûts') : ''}${v('codes') ? thTriFac('codes','Codes') : ''}${thTriFac('paie','Paiement')}<th>Actions</th><th>Documents</th>${thTriFac('par','Saisie par')}<th class="fac-colmenu"><button type="button" class="fac-colbtn" id="fac-cols-btn" aria-haspopup="true" aria-expanded="${_facColsOuvert}" title="Colonnes optionnelles" aria-label="Colonnes optionnelles" onclick="basculerMenuColsFac(event)"><i class="ti ti-dots-vertical"></i></button></th></tr>`;
+            <tr><th style="width:34px"><input type="checkbox" id="fac-sel-all" title="Tout sélectionner" onchange="toutSelectionnerFactures(this.checked)"/></th>${thTriFac('interne','N° interne')}${thTriFac('num','N° Facture four.')}${thTriFac('four','Fournisseur')}${thTriFac('date','Date')}${v('ech') ? thTriFac('ech','Échéance') : ''}${thTriFac('ht','Montant HT')}${v('tva') ? thTriFac('tva','TVA') : ''}${thTriFac('ttc','Montant TTC')}${v('cmd') ? thTriFac('cmd','Commande') : ''}${v('chantier') ? thTriFac('chantier','Centre de coûts') : ''}${v('codes') ? thTriFac('codes','Codes') : ''}${thTriFac('paie','Paiement')}<th>Actions</th><th>Documents</th>${thTriFac('par','Saisie par')}<th class="fac-colmenu"><button type="button" class="fac-colbtn" id="fac-cols-btn" aria-haspopup="true" aria-expanded="${_facColsOuvert}" title="Colonnes optionnelles" aria-label="Colonnes optionnelles" onclick="basculerMenuColsFac(event)"><i class="ti ti-dots-vertical"></i></button></th></tr>`;
 }
 function majEnteteFactures(){
   const th = el('fac-thead'); if(!th) return;
@@ -11890,7 +11900,7 @@ function afficherFactures(){
   const all = el('fac-sel-all'); if(all) all.disabled = !selectables.length;
   const optChantiers = cfGroupesAchat(_facChantiers, '');
   const dblFac = doublonsFacturesParId(_facsListe);
-  const vis = {ech:colVisibleFac('ech'), tva:colVisibleFac('tva'), chantier:colVisibleFac('chantier'), codes:colVisibleFac('codes')};
+  const vis = {ech:colVisibleFac('ech'), tva:colVisibleFac('tva'), cmd:colVisibleFac('cmd'), chantier:colVisibleFac('chantier'), codes:colVisibleFac('codes')};
   tbody.innerHTML = tous.length===0 ? `<tr><td colspan="${nbColsFac()}"><div class="empty"><div class="empty-icon"><i class="ti ti-file-invoice"></i></div><p>${_facsListe.length===0 ? 'Aucune facture enregistrée' : 'Aucune facture ne correspond aux filtres'}</p></div></td></tr>` :
     items.map(r=>{
       const enRetard = facEchue(r);
@@ -11908,7 +11918,7 @@ function afficherFactures(){
         <td style="white-space:nowrap">${fmtHtFacture(r)}</td>
         ${vis.tva ? `<td data-col="tva" style="white-space:nowrap">${fmtTvaFacture(r)}</td>` : ''}
         <td style="white-space:nowrap"><strong>${fmt(r.montant_ttc)}</strong></td>
-        <td>${escHtml(r.purchase_orders_lyneo?.numero||'—')}</td>
+        ${vis.cmd ? `<td data-col="cmd">${escHtml(r.purchase_orders_lyneo?.numero||'—')}</td>` : ''}
         ${vis.chantier ? `<td data-col="chantier">${cellChantier}${r.imputation_multiple===true ? '<div class="fac-repartie" style="font-size:11px;font-weight:600;color:var(--orange)" title="Cette facture est répartie ligne par ligne entre plusieurs centres : ouvrez-la pour voir le détail">Répartie par ligne</div>' : ''}</td>` : ''}
         ${vis.codes ? `<td data-col="codes">${cellCodesFac(r)}</td>` : ''}
         <td data-col="paie">${cellPaiementFac(r)}</td>
@@ -11929,7 +11939,23 @@ function afficherFactures(){
   majPagerFactures(tous.length);
   syncDefilementFac();
   majEnteteTriFac();
+  figerColonnesFac();
 }
+// 04/12 : en faisant défiler la liste vers la droite, les colonnes jusqu'à l'« Échéance » (case, n° interne, n° fournisseur, fournisseur, date,
+// échéance) restent visibles, comme des colonnes figées dans Excel. Sur un écran étroit (< 900 px), rien n'est figé (la liste resterait illisible).
+function figerColonnesFac(){
+  const wrap = el('fac-liste'), table = wrap && wrap.querySelector('table'); if(!table) return;
+  const nb = 5 + (colVisibleFac('ech') ? 1 : 0);
+  const lignes = Array.from(table.querySelectorAll('thead tr, tbody tr'));
+  lignes.forEach(tr=>Array.from(tr.children).forEach(c=>{ if(c.classList.contains('fac-fige')){ c.classList.remove('fac-fige','fac-fige-der'); c.style.left = ''; } }));
+  if(window.innerWidth < 900) return;
+  const tete = table.querySelector('thead tr:last-child'); if(!tete || tete.children.length < nb) return;
+  const lefts = []; let x = 0;
+  for(let i=0; i<nb; i++){ lefts.push(x); x += tete.children[i].getBoundingClientRect().width; }
+  lignes.forEach(tr=>{ const cs = tr.children; if(cs.length < nb || (cs[0] && cs[0].colSpan > 1)) return;
+    for(let i=0; i<nb; i++){ cs[i].classList.add('fac-fige'); cs[i].style.left = lefts[i]+'px'; if(i===nb-1) cs[i].classList.add('fac-fige-der'); } });
+}
+window.addEventListener('resize', ()=>{ try{ if(el('fac-liste')) figerColonnesFac(); }catch(e){} });
 
 // ── Pagination et barre de défilement du haut ──
 function facturesPage(){ return facturesFiltrees().slice((_facPage-1)*_facParPage, _facPage*_facParPage); }
@@ -12277,7 +12303,28 @@ function htmlLignesFactureDetail(fac, lignes, ok, ndf){
       <tr><td style="padding:3px 12px 3px 0;color:var(--gray-5)">Total HT</td><td style="padding:3px 0;text-align:right" id="fac-det-tot-ht">${fmt(tot.ht)}</td></tr>
       ${lignesTva}${infoTva}
       <tr><td style="padding:6px 12px 3px 0;font-weight:700;border-top:1px solid var(--gray-3)">Total TTC</td><td style="padding:6px 0 3px;text-align:right;font-weight:700;color:var(--blue);border-top:1px solid var(--gray-3)" id="fac-det-tot-ttc">${fmt(ttcAff)}</td></tr>
-    </table></div>${avert}`);
+    </table></div>${avert}${rep ? htmlRepartitionFiche(fac, lignes, tc) : ''}`);
+}
+// 04/12 : fiche d'une facture répartie (note de frais) : même tableau « N imputations » que dans la fenêtre de saisie (HT / TVA / TTC par centre + intervention)
+function htmlRepartitionFiche(fac, lignes, tc){
+  const m = new Map();
+  (lignes||[]).forEach(l=>{ const ch = String(l.chantier_id || fac.chantier_id || ''), iv = String(l.intervention_id || ''), k = ch+'|'+iv;
+    if(!m.has(k)) m.set(k, {ch, iv, n:0, ht:0, tva:0});
+    const g = m.get(k), q = parseFloat(l.quantite)||0, pu = parseFloat(l.prix_unitaire_ht)||0;
+    g.n++; g.ht += centimesDe(q*pu); g.tva += centimesDe(q*pu*tvaNum(l.taux_tva,0)/100); });
+  const g = Array.from(m.values());
+  if(g.length < 2) return '';
+  const td = (t, st) => '<td style="padding:6px 8px;border-top:1px solid var(--gray-2)'+(st||'')+'">'+t+'</td>';
+  const corps = g.map(x=>'<tr class="fac-det-imput" data-ch="'+escHtml(x.ch)+'" data-iv="'+escHtml(x.iv)+'">'
+    + td(escHtml(imputLibCentre(x.ch))+(x.iv ? ' · <strong>'+escHtml((_imput.refs||{})[x.iv]||'intervention')+'</strong>' : ''))
+    + td(x.n+' ligne'+(x.n>1?'s':''), ';color:var(--gray-5);white-space:nowrap')
+    + td(fmt(x.ht/100), ';text-align:right;white-space:nowrap') + td(fmt(x.tva/100), ';text-align:right;white-space:nowrap') + td(fmt((x.ht+x.tva)/100), ';text-align:right;white-space:nowrap;font-weight:600')+'</tr>').join('');
+  const th = (t, al) => '<th style="padding:6px 8px;text-align:'+(al||'left')+';font-size:11px;text-transform:uppercase;letter-spacing:.3px;color:var(--gray-5)">'+t+'</th>';
+  return '<div class="ndf-repart" id="fac-det-repart" style="margin-top:14px;padding:10px 12px;border:1px solid var(--gray-2);border-radius:var(--radius);background:var(--gray-1)">'
+    + '<div style="font-size:12.5px;font-weight:700;color:var(--gray-7);margin-bottom:6px"><i class="ti ti-arrows-split"></i> '+g.length+' imputations : facture répartie ligne par ligne</div>'
+    + '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr>'+th('Imputation')+th('')+th('HT','right')+th('TVA','right')+th('TTC','right')+'</tr></thead><tbody>'+corps+'</tbody></table></div>'
+    + (tc && tc.corrigee ? '<div id="fac-det-repart-tva" style="font-size:11.5px;color:var(--gray-5);margin-top:6px">TVA par imputation calculée d\'après les lignes ; la TVA de la facture a été corrigée ('+fmt(tc.tva)+').</div>' : '')
+    + '</div>';
 }
 
 // Fiche facture : liste des paiements (03/12) — suppression réservée aux administrateurs ; la facture revient « à payer » si besoin
@@ -13501,7 +13548,7 @@ async function faclImporterPdf(input){
       else if(Math.abs(ecart) > TVA_ECART_ALERTE) avert.push(`TVA du PDF ${fmt(a.totaux.tva)} ≠ TVA des lignes ${fmt(calc)} : vérifiez les taux.`);
     }
     const ref = `${a.libDoc || 'Confirmation'} ${fmtPdf.nom} n° ${a.doc}${a.date ? ' du ' + a.date.replace(/\./g,'/') : ''}${a.ref ? ' (réf. ' + a.ref + ')' : ''}`;
-    const obs = el('facl-obs'); if(obs && !obs.value.trim() && a.ref) obs.value = 'Réf. ' + a.ref;
+    // (04/12 soir) la réf. du PDF n'est plus écrite dans les observations : une observation met la facture « à payer » en rouge 📝
     faclAfficherImport(`<div><i class="ti ti-circle-check"></i> <strong>${r.lignes.length} ligne${r.lignes.length>1?'s':''} importée${r.lignes.length>1?'s':''}</strong> — ${escHtml(ref)}${remplace?'':' (ajoutées après les lignes déjà saisies)'}${a.totaux ? ' — Total HT ' + escHtml(fmt(r.total)) + ' = PDF, TTC du PDF ' + escHtml(fmt(a.totaux.ttc)) + '.' : '.'}${escHtml(tvaTxt)} Choisissez le code ressource, vérifiez puis « Créer la facture ».</div>`
       + (deja.length ? `<div class="facl-deja" style="color:var(--red);margin-top:4px"><i class="ti ti-alert-triangle"></i> <strong>Cette facture est déjà encodée</strong> (${deja.map(x=>escHtml(x.numero_facture_fournisseur)+' du '+escHtml(fmtDate(x.date_facture))).join(', ')}) : ne la créez pas une seconde fois.</div>` : '')
       + (avert.length ? `<ul style="margin:6px 0 0 18px;color:var(--orange)">${avert.map(x=>'<li>'+escHtml(x)+'</li>').join('')}</ul>` : '')
