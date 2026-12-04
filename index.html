@@ -2,7 +2,7 @@
 <html lang="fr" spellcheck="true">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-03-a547487"/>
+<meta name="lyneo-build" content="BUILD:2026-12-03-021dbd0"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -2971,7 +2971,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-03-a547487';
+const APP_BUILD = 'BUILD:2026-12-03-021dbd0';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -11307,6 +11307,26 @@ async function chargerPaiementsFac(){
     o.credits += Math.abs(parseFloat(u.montant)||0);
   });
 }
+// 03/12 : comme dans Odoo, l'état suit les paiements. Une facture « à payer » dont les paiements (+ notes de crédit déduites) couvrent le TTC
+// EST payée : elle s'affiche « Payée » et son statut est enregistré (cas d'un ancien « Payer » dont le passage à « Payée » avait échoué).
+const facPayeeParPaiements = r => { const t = parseFloat(r && r.montant_ttc)||0; return statutFaNorm(r && r.statut)==='validee' && t > 0 && facDejaPaye(r) >= t - 0.01; };
+async function facSynchroPayees(){
+  const liste = (_facsListe||[]).filter(r=>!estAvoirFournisseur(r) && facPayeeParPaiements(r));
+  if(!liste.length) return 0;
+  liste.forEach(r=>{ r.statut = 'payee'; });                       // affichage, filtres et compteurs : « Payée »
+  let n = 0;
+  try{
+    const ids = liste.map(r=>r.id);
+    for(let k=0; k<ids.length; k+=40){
+      const u = await sb.from('factures').update({statut:'payee'}).in('id', ids.slice(k, k+40)).in('statut', ['validee','recue']).select('id');
+      if(u && u.error) throw u.error;
+      n += ((u && u.data) || []).length;
+    }
+    const pos = [...new Set(liste.map(r=>r.po_id).filter(Boolean).map(String))];
+    if(pos.length) await sb.from('purchase_orders_lyneo').update({statut:'payee'}).in('id', pos).neq('statut', 'payee');
+  }catch(e){ console.warn('Factures entièrement payées : statut « Payée » non enregistré', e); }
+  return n;
+}
 const rangPaiementFac = r => { const e = etatPaiementFac(r); return Object.prototype.hasOwnProperty.call(RANG_PAIE_FAC, e) ? RANG_PAIE_FAC[e] : 9; };
 // ── NOTES DE CRÉDIT FOURNISSEUR : « Déduite » / « Remboursée » (23/11/2026) — une ligne dans « paiements » (montant négatif) ──
 let _facAvoirUtil = {};
@@ -11568,6 +11588,7 @@ async function renderFactures(){
   _facIntervRefs = await chargerRefsInterventions(_facsListe.map(f=>f.intervention_id));
   await chargerAvoirsUtilises();
   await chargerPaiementsFac();
+  await facSynchroPayees();
   const ids = new Set(_facsListe.map(f=>f.id));
   _facSel = new Set([..._facSel].filter(id=>ids.has(id)));
   const F = _facFiltres, sel = (a,b)=>a===b?' selected':'';
@@ -15134,14 +15155,18 @@ function detectDevisColumns(rows){
     for(let j=0;j<row.length;j++){
       const cell = row[j];
       if(cell && /^d[ée]signation$/i.test(String(cell).trim())){
-        let uteCol=-1, qteCol=-1, puCol=-1, totalCol=-1;
+        let uteCol=-1, qteCol=-1, puCol=-1, totalCol=-1, pvCol=-1;
         row.forEach((c,idx)=>{
           const s = c?String(c).trim().toLowerCase().replace(/\s|\n/g,''):'';
+          // 03/12 : colonnes de calcul (« Majoration sur PV unitaire », marge, coefficient, remise…) : jamais le prix ni le total du devis
+          if(/majoration|marge|coef|remise|rabais|taux|%/.test(s)) return;
           if(/^ut[ée]$/.test(s)) uteCol=idx;
           else if(/^qt[ée]$/.test(s)) qteCol=idx;
           else if(/total/.test(s)) totalCol=idx;
-          else if(/^pv$|unitaire|p\.?u\.?/.test(s)) puCol=idx;
+          else if(/^pv$|unitaire|p\.?u\.?/.test(s)){ puCol=idx; if(/^pv/.test(s) && pvCol<0) pvCol=idx; }
         });
+        // le prix de VENTE (« PV unitaire ») passe avant les prix de revient / temps de pose « unitaires »
+        if(pvCol>=0) puCol=pvCol;
         return {headerRowIdx:i, descCol:j, uteCol, qteCol, puCol, totalCol};
       }
     }
