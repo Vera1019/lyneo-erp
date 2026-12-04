@@ -2,7 +2,7 @@
 <html lang="fr" spellcheck="true">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-04-241a5b3"/>
+<meta name="lyneo-build" content="BUILD:2026-12-04-45e429f"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -2971,7 +2971,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-04-241a5b3';
+const APP_BUILD = 'BUILD:2026-12-04-45e429f';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -9029,6 +9029,67 @@ function pdfAnalyserBerner(pages){
   delete res.libDoc_lu;
   return res;
 }
+// BRANDBOX (Pétange) — facture / devis Odoo : DESCRIPTION | QUANTITÉ | PRIX UNITAIRE | [REM.%] | TAXES | MONTANT ; description continuée sur les lignes suivantes
+function pdfAnalyserBrandbox(pages){
+  const res = {fournisseur:'Brandbox', libDoc:'Facture', lignes:[], erreurs:[], avert:[], doc:'', date:'', ref:'', totaux:null};
+  const num = t => /^-?\d[\d .]*(,\d+)?$/.test(String(t||'').trim());
+  const pc = t => { const m = /^(\d+(?:[.,]\d+)?)\s*%$/.exec(String(t||'').trim()); return m ? parseFloat(m[1].replace(',', '.')) : NaN; };
+  const tot = {}; let taux = [], cur = null, avoir = false;
+  const fermer = () => { if(cur){ res.lignes.push(cur); cur = null; } };
+  pages.forEach(lignes=>{
+    let xQ = null, xFin = null, aRem = false, fini = false;
+    lignes.forEach((l, k)=>{
+      const it = l.it, txt = pdfTexteLigne(l).trim();
+      // titre : « Facture FAC/2026/00836 », « Devis n° S00123 », « Avoir … »
+      const t = /^(Facture|Avoir|Note de crédit|Devis|Commande|Bon de commande)\s+(?:n°\s*)?(\S+)$/i.exec(txt);
+      if(t && !res.doc && it[0].x < 120){ res.doc = t[2]; const m = t[1].toLowerCase(); avoir = /avoir|crédit/.test(m); res.libDoc = /devis/.test(m) ? 'Offre' : /commande/.test(m) ? 'Confirmation' : 'Facture'; return; }
+      // en-tête : Date de facturation | Échéance | [Date de livraison] | Source | Référence → valeurs sur la ligne suivante, à la même abscisse
+      if(!res.date && /^Date (de facturation|du devis|de (la )?commande)/i.test(it[0].s) && lignes[k+1]){
+        const v = lignes[k+1].it, colonne = re => { const h = it.find(i=>re.test(i.s)); if(!h) return ''; const x = v.find(i=>Math.abs(i.x - h.x) <= 8); return x ? x.s.trim() : ''; };
+        res.date = colonne(/^Date (de facturation|du devis|de (la )?commande)/i); res.ref = colonne(/^Référence$/i) || colonne(/^Source$/i);
+        return;
+      }
+      // en-tête du tableau
+      if(it.some(i=>i.s === 'DESCRIPTION') && it.some(i=>/^QUANTIT/.test(i.s)) && it.some(i=>i.s === 'MONTANT')){
+        fermer(); xQ = it.find(i=>/^QUANTIT/.test(i.s)).x; aRem = it.some(i=>/^REM/.test(i.s)); fini = false; return;
+      }
+      // totaux (colonne de droite ; la même ligne peut porter à gauche le compte bancaire ou le texte du QR code)
+      const apres = lab => { const n = it.filter(i=>i.x > lab.x && num(i.s)); return n.length ? pdfMontant(n[n.length-1].s) : NaN; };
+      const lHt = it.find(i=>/^Montant hors taxes/i.test(i.s) && i.x > 200), lTva = it.find(i=>/^TVA\s+\d+(?:[.,]\d+)?\s*%$/i.test(i.s) && i.x > 200), lTot = it.find(i=>i.s === 'Total' && i.x > 200);
+      if(lHt){ fermer(); fini = true; tot.ht = apres(lHt); return; }
+      if(lTva){ taux.push(pc(/(\d+(?:[.,]\d+)?\s*%)$/.exec(lTva.s)[1])); tot.tva = (tot.tva||0) + apres(lTva); return; }
+      if(lTot){ tot.ttc = apres(lTot); return; }
+      if(xQ === null || fini) return;
+      if(/^BRANDBOX S\.à r\.l/i.test(txt) || /Page\s+\d+\s*\/\s*\d+$/.test(txt)){ fermer(); fini = true; return; }   // pied de page
+      const droite = it.filter(i=>i.x >= xQ - 45 && i.s !== '€'), gauche = it.filter(i=>i.x < xQ - 45);
+      const desc = pdfJoindre(gauche).trim();
+      const iTx = droite.findIndex(i=>isFinite(pc(i.s)));
+      if(iTx >= 0){                                                    // ligne d'article
+        fermer();
+        const av = droite.slice(0, iTx), ap = droite.slice(iTx + 1).filter(i=>num(i.s));
+        const lib = `Article « ${desc.slice(0,40)} »`;
+        if(av.length !== (aRem ? 3 : 2) || !av.every(i=>num(i.s)) || ap.length !== 1){ res.erreurs.push(`${lib} : colonnes illisibles (${droite.map(i=>i.s).join(' ')})`); return; }
+        const rem = aRem ? pdfMontant(av[2].s) : 0;
+        if(!(rem >= 0 && rem < 100)){ res.erreurs.push(`${lib} : remise « ${av[2].s} » illisible`); return; }
+        const m = /^\[([^\]]+)\]\s*(.*)$/.exec(desc) || /^([A-Z0-9][A-Z0-9./-]{1,19})\s+-\s+(.*)$/.exec(desc);
+        const prix = pdfMontant(av[1].s) * (1 - rem / 100);
+        if(rem > 0) res.avert.push(`Remise du fournisseur reprise : ${m ? m[1].trim() : desc.slice(0,30)} −${String(rem).replace('.', ',')} % (prix ${av[1].s} → ${String(arr2(prix)).replace('.', ',')})`);
+        cur = {pos:String(res.lignes.length + 1), code: m ? m[1].trim() : '', desc: m ? m[2].trim() : desc, suite:[], han:'', q:pdfMontant(av[0].s), ua:'u', prix, pm:'EIN', eff:prix, total:pdfMontant(ap[0].s), tva:pc(droite[iTx].s), remise: rem > 0};
+        return;
+      }
+      if(droite.some(i=>num(i.s))){ fermer(); return; }               // section Odoo (titre + sous-total) : ignorée
+      if(cur && desc) cur.suite.push(desc);                           // suite de la description (texte, couleur…)
+    });
+    fermer();
+  });
+  if(avoir){ res.erreurs.push('Ce PDF est une note de crédit (avoir), pas une commande : rien à importer'); return res; }
+  if(new Set(taux).size > 1){ res.erreurs.push('Plusieurs taux de TVA sur ce PDF : utilisez « Importer Excel »'); return res; }
+  if(isFinite(tot.ht) && isFinite(tot.tva)){
+    res.totaux = {ht:tot.ht, tva:tot.tva, ttc:isFinite(tot.ttc) ? tot.ttc : arr2(tot.ht + tot.tva)};
+    if(taux.length && res.lignes.some(l=>l.tva !== taux[0])) res.erreurs.push(`TVA des lignes ≠ taux du total (${taux[0]} %) : utilisez « Importer Excel »`);
+  }
+  return res;
+}
 const PDF_FORMATS = [
   {nom:'Minusines', four:/minusines/i, reconnait: txt => /MINUSINES/i.test(txt) && /Code article/.test(txt) && /Prix eff\./.test(txt), analyser: pdfAnalyserMinusines},
   {nom:'Ramirez', four:/ramirez/i, reconnait: txt => /RAMIREZ[\s-]*DATA/i.test(txt) && /Prix total ht/i.test(txt) && /Art\.-N°/i.test(txt), analyser: pdfAnalyserRamirez},
@@ -9037,7 +9098,8 @@ const PDF_FORMATS = [
   {nom:'Carl Mettler', four:/mettler/i, reconnait: txt => /bruder-gruppe/i.test(txt) && /N° document/.test(txt) && /Montant net/.test(txt) && /N° de livraison/.test(txt) && !/MINUSINES/i.test(txt), analyser: pdfAnalyserMettlerFacture},
   {nom:'Carl Mettler', four:/mettler/i, reconnait: txt => /carl-mettler/i.test(txt) && /Bordereau de/.test(txt) && /N° de livraison/.test(txt) && /Livr/.test(txt), analyser: pdfAnalyserMettlerBL},
   {nom:'Yesss', four:/yesss/i, reconnait: txt => /YESSS/i.test(txt) && /Artikelnummer/i.test(txt) && /(Auftragsnummer|Angebotsnummer)/i.test(txt) && /Netto\s*:/i.test(txt), analyser: pdfAnalyserYesss},
-  {nom:'Berner', four:/berner/i, reconnait: txt => /Berner/i.test(txt) && /berner\.lu/i.test(txt) && /Code Article/.test(txt) && /Montant Net HT/.test(txt), analyser: pdfAnalyserBerner}
+  {nom:'Berner', four:/berner/i, reconnait: txt => /Berner/i.test(txt) && /berner\.lu/i.test(txt) && /Code Article/.test(txt) && /Montant Net HT/.test(txt), analyser: pdfAnalyserBerner},
+  {nom:'Brandbox', four:/brand\s*bo[xs]/i, reconnait: txt => /BRANDBOX/i.test(txt) && /brandbox\.lu/i.test(txt) && /DESCRIPTION/.test(txt) && /PRIX UNITAIRE/.test(txt) && /MONTANT/.test(txt), analyser: pdfAnalyserBrandbox}
 ];
 async function poImporterPdf(input){
   const f = input && input.files && input.files[0]; if(input) input.value = '';
@@ -20305,7 +20367,9 @@ async function enregistrerCloture(supprimer){
 
 const TABLES_SAUVEGARDE = ['utilisateurs','clients','fournisseurs','codes_ressource','chantiers_lyneo','devis','lignes_devis','factures_vente','lignes_facture_vente',
   'interventions_sav','remarques_intervention','purchase_orders_lyneo','lignes_po','bons_livraison','lignes_bl','factures','lignes_facture','paiements',
-  'employes_rh','employes_remuneration','formations_types','formations_employes','habilitations_fonctions','habilitations_designations','anexos','anexos_chantier','anexos_devis','anexos_facture_vente','relances_facture','anexos_bl','anexos_po','anexos_employe','anexos_intervention','anexos_client','anexos_fournisseur','parametres_app','journal_audit'];
+  'employes_rh','employes_remuneration','formations_types','formations_employes','habilitations_fonctions','habilitations_designations','anexos','anexos_chantier','anexos_devis','anexos_facture_vente','relances_facture','anexos_bl','anexos_po','anexos_employe','anexos_intervention','anexos_client','anexos_fournisseur','parametres_app','journal_audit',
+  // 04/12 : tables ajoutées depuis (sites, lignes d'intervention, heures saisies par l'admin, demandes de facturation, congés, encaissements)
+  'sites_client','lignes_intervention','heures_saisie_admin','demandes_facturation','conges','conges_droits','encaissements'];
 async function telechargerSauvegarde(){
   const b = el('btn-sauvegarde'), etat = el('ctl-sauv-etat');
   if(b) b.disabled = true;
