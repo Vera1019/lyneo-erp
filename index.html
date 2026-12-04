@@ -2,7 +2,7 @@
 <html lang="fr" spellcheck="true">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-03-021dbd0"/>
+<meta name="lyneo-build" content="BUILD:2026-12-04-241a5b3"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -2971,7 +2971,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-03-021dbd0';
+const APP_BUILD = 'BUILD:2026-12-04-241a5b3';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -9352,8 +9352,15 @@ function emlEnTeteTexte(t){
 const nomPieceJointe = n => String(n||'').normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^[._]+/, '') || 'piece-jointe';
 const typeMimeSur = t => /^[a-z0-9][a-z0-9.+-]*\/[a-z0-9][a-z0-9.+-]*$/i.test(String(t||'')) ? String(t).toLowerCase() : 'application/octet-stream';
 // Message complet (RFC 5322 / MIME) : texte + pièces jointes [{nom, type, octets}]. « X-Unsent: 1 » = brouillon : Outlook / Thunderbird l'ouvrent en rédaction, prêt à envoyer.
+// 04/12 : version HTML du même texte → Outlook ouvre le brouillon en HTML (la signature habituelle garde sa mise en forme, plus besoin de passer en HTML à la main)
+function emlCorpsHtml(texte){
+  const lignes = String(texte).split(/\r?\n/).map(l => l === '' ? '&nbsp;' : escHtml(l).replace(/ {2}/g, ' &nbsp;'));
+  return '<!DOCTYPE html><html><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"></head>'
+    + '<body><div style="font-family:Aptos,Calibri,Arial,sans-serif;font-size:11pt;color:#000000">'
+    + lignes.map(l => '<p style="margin:0">' + l + '</p>').join('') + '</div></body></html>';
+}
 function construireEmlPJ({destinataires, cc, sujet, corps, pieces}){
-  const bord = '----=_Lyneo_' + Date.now().toString(36) + Math.random().toString(36).slice(2,10);
+  const bord = '----=_Lyneo_' + Date.now().toString(36) + Math.random().toString(36).slice(2,10), bordAlt = bord + '_alt';
   const adr = (destinataires||[]).filter(a=>EMAIL_RE.test(a)), adrCc = (cc||[]).filter(a=>EMAIL_RE.test(a));
   const texte = String(corps).replace(/\r?\n/g, '\r\n');
   const pris = new Set(), parts = [];
@@ -9366,7 +9373,10 @@ function construireEmlPJ({destinataires, cc, sujet, corps, pieces}){
   return emlUtf8([
     'X-Unsent: 1', 'To: '+adr.join(', ')].concat(adrCc.length ? ['Cc: '+adrCc.join(', ')] : []).concat([
     'Subject: '+emlEnTeteTexte(sujet), 'MIME-Version: 1.0', 'Content-Type: multipart/mixed; boundary="'+bord+'"', '',
-    '--'+bord, 'Content-Type: text/plain; charset="UTF-8"', 'Content-Transfer-Encoding: base64', '', emlBase64(emlUtf8(texte))]).concat(parts).concat([
+    '--'+bord, 'Content-Type: multipart/alternative; boundary="'+bordAlt+'"', '',
+    '--'+bordAlt, 'Content-Type: text/plain; charset="UTF-8"', 'Content-Transfer-Encoding: base64', '', emlBase64(emlUtf8(texte)),
+    '--'+bordAlt, 'Content-Type: text/html; charset="UTF-8"', 'Content-Transfer-Encoding: base64', '', emlBase64(emlUtf8(emlCorpsHtml(corps))),
+    '--'+bordAlt+'--']).concat(parts).concat([
     '--'+bord+'--', '']).join('\r\n'));
 }
 function construireEml({destinataires, sujet, corps, nomPdf, pdf}){
@@ -9684,7 +9694,7 @@ async function msAttacher(id, p){
 // Crée le brouillon complet. Si l'envoi d'une pièce jointe échoue, le brouillon incomplet est supprimé (pas de demi-message dans les Brouillons).
 async function msCreerBrouillon({destinataires, cc, sujet, corps, pieces}){
   const liste = msNomsUniques(pieces);
-  const base = {subject: sujet, body: {contentType: 'Text', content: corps}, toRecipients: msDest(destinataires), ccRecipients: msDest(cc)};
+  const base = {subject: sujet, body: {contentType: 'HTML', content: emlCorpsHtml(corps)}, toRecipients: msDest(destinataires), ccRecipients: msDest(cc)};
   const exp = msExpediteur();
   let avertissement = '', brouillon;
   try{ brouillon = await msGraph('POST', '/me/messages', exp ? Object.assign({}, base, {from: {emailAddress: {address: exp}}}) : base); }
