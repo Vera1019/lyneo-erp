@@ -2,7 +2,7 @@
 <html lang="fr" spellcheck="true">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-07-e8a3a29"/>
+<meta name="lyneo-build" content="BUILD:2026-12-07-84a5bad"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -260,6 +260,11 @@ table.rc-table tr.rc-tot td{font-weight:800;background:#E2E8F0;border-top:2px so
 .badge-recue{background:#DBEAFE;color:#1D4ED8}
 #sel-somme{position:fixed;left:240px;right:0;bottom:0;z-index:60;display:flex;flex-wrap:wrap;gap:6px 22px;align-items:center;justify-content:center;padding:10px 18px;background:var(--navy);color:#fff;box-shadow:0 -6px 20px rgba(15,23,42,.22);font-size:13px}
 #sel-somme[hidden]{display:none}
+body.dd-actif [ondrop], body.dd-actif #fac-drop-zone{outline:3px dashed var(--blue);outline-offset:2px;background:var(--blue-light)!important}
+#dd-menu{position:fixed;z-index:100000;background:#fff;border:1px solid var(--gray-3);border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,.18);padding:6px;min-width:260px;max-width:360px;font-size:13px}
+#dd-menu .dd-titre{padding:6px 10px 8px;font-size:12px;color:var(--gray-6);border-bottom:1px solid var(--gray-2);margin-bottom:4px}
+#dd-menu button{display:block;width:100%;text-align:left;border:0;background:none;padding:8px 10px;border-radius:7px;cursor:pointer;font-size:13px;color:var(--gray-8)}
+#dd-menu button:hover,#dd-menu button:focus{background:var(--blue-light);outline:none}
 .etq-cell{display:flex;flex-wrap:wrap;gap:4px;align-items:center;min-width:120px;max-width:260px}
 .etq-pill{display:inline-flex;align-items:center;gap:3px;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.02em;white-space:nowrap;line-height:18px}
 .etq-pill .etq-x{border:0;background:transparent;color:inherit;cursor:pointer;padding:0 0 0 2px;font-size:13px;line-height:1;opacity:.6}
@@ -2990,7 +2995,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-07-e8a3a29';
+const APP_BUILD = 'BUILD:2026-12-07-84a5bad';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -24412,6 +24417,91 @@ function barreFiltresSAV(base, montreClient){
     <span class="af-compte" id="sav-compte"></span>
   </div>`;
 }
+// ── GLISSER-DÉPOSER (07/12/2026) ─────────────────────────────────────────────────────────────────────────────────────────────
+// Un fichier lâché hors d'une zone de dépôt ouvrait le PDF dans le navigateur (et quittait l'ERP). Désormais : jamais.
+// Il est envoyé à la seule cible possible de l'écran ou de la fenêtre ouverte (zone « Glissez vos fichiers ici » ou bouton
+// « Importer PDF… »), un petit menu propose le choix s'il y en a plusieurs, sinon un message explique où le déposer.
+const ddVisible = n => !!n && n.getClientRects().length > 0 && getComputedStyle(n).visibility !== 'hidden';
+function ddRacine(){
+  const m = [...document.querySelectorAll('#modal-container .modal-overlay, #modal-container .modal')].filter(ddVisible);
+  if(m.length) return m[m.length-1].closest('.modal-overlay') || m[m.length-1];
+  return document.getElementById('page-content') || document.body;
+}
+const ddAvecFichiers = e => !!(e.dataTransfer && [...(e.dataTransfer.types||[])].includes('Files'));
+function ddAccepte(input, f){
+  const acc = String(input.getAttribute('accept')||'').trim(); if(!acc) return true;
+  const nom = String(f.name||'').toLowerCase(), type = String(f.type||'').toLowerCase();
+  return acc.split(',').map(x=>x.trim().toLowerCase()).filter(Boolean).some(a => a.startsWith('.') ? nom.endsWith(a) : a.endsWith('/*') ? type.startsWith(a.slice(0,-1)) : type===a);
+}
+const ddTexte = n => String((n && (n.innerText || n.textContent)) || '').replace(/\s+/g,' ').trim();
+// libellé lisible d'une zone : 1er texte (tel qu'écrit, pas en majuscules CSS), sans la parenthèse explicative, 60 caractères au plus
+function ddLibZone(z){
+  const f = [...z.querySelectorAll('*')].concat([z]).map(n=>[...n.childNodes].filter(c=>c.nodeType===3).map(c=>c.textContent).join(' ').replace(/\s+/g,' ').trim()).find(t=>t.length>2) || 'zone de dépôt';
+  const t = f.split(/\s[(—–-]\s?/)[0].trim(); return t.length>60 ? t.slice(0,59)+'…' : t;
+}
+// Cibles possibles dans la racine : zones de dépôt visibles, puis boutons visibles qui ouvrent un sélecteur de fichier
+function ddCibles(racine, fichiers){
+  const zones = [...racine.querySelectorAll('[ondrop], #fac-drop-zone')].filter(ddVisible);
+  const lies = new Set();
+  zones.forEach(z=>{ const a = (z.getAttribute('onclick')||'') + ' ' + z.innerHTML; (a.match(/['"]([\w-]+)['"]\)\.click\(\)/g)||[]).forEach(m=>lies.add(m.replace(/^['"]|['"]\)\.click\(\)$/g,''))); z.querySelectorAll('input[type=file]').forEach(i=>i.id && lies.add(i.id)); });
+  if(racine.querySelector('#fac-drop-zone')) lies.add('fac-file-input-new');
+  const cibles = zones.map(z=>({type:'zone', el:z, lib:'Joindre : ' + ddLibZone(z)}));
+  [...racine.querySelectorAll('input[type=file]')].forEach(inp=>{
+    if(inp.disabled || (inp.id && lies.has(inp.id))) return;
+    const ok = [...fichiers].filter(f=>ddAccepte(inp, f)); if(!ok.length) return;
+    const trig = [...racine.querySelectorAll(inp.id ? `label[for="${inp.id}"], [onclick*="'${inp.id}'"], [onclick*='"${inp.id}"']` : 'x-aucun')].filter(ddVisible)[0]
+              || (ddVisible(inp) ? inp : (inp.closest('label') && ddVisible(inp.closest('label')) ? inp.closest('label') : null));
+    if(!trig) return;
+    cibles.push({type:'input', el:inp, lib:ddTexte(trig).slice(0,70) || 'Choisir un fichier', nb:ok.length});
+  });
+  return cibles;
+}
+function ddAppliquer(c, fichiers){
+  const dt = new DataTransfer();
+  let liste = [...fichiers];
+  if(c.type==='input'){ liste = liste.filter(f=>ddAccepte(c.el, f)); if(!c.el.multiple) liste = liste.slice(0,1); }
+  liste.forEach(f=>dt.items.add(f));
+  if(c.type==='zone'){ c.el.dispatchEvent(new DragEvent('drop', {bubbles:true, cancelable:true, dataTransfer:dt})); return; }
+  c.el.files = dt.files; c.el.dispatchEvent(new Event('change', {bubbles:true}));
+}
+function ddFermerMenu(){ const m = document.getElementById('dd-menu'); if(m) m.remove(); }
+function ddMenu(cibles, fichiers, x, y){
+  ddFermerMenu();
+  const m = document.createElement('div'); m.id = 'dd-menu'; m.setAttribute('role','menu');
+  const n = fichiers.length;
+  m.innerHTML = '<div class="dd-titre">' + escHtml(n===1 ? fichiers[0].name : n+' fichiers') + ' — que voulez-vous faire ?</div>'
+    + cibles.map((c,k)=>'<button type="button" role="menuitem" data-k="'+k+'">'+escHtml(c.lib)+'</button>').join('')
+    + '<button type="button" role="menuitem" data-k="-1" style="color:var(--gray-5)">Annuler</button>';
+  document.body.appendChild(m);
+  m.style.left = Math.max(8, Math.min(x, innerWidth - m.offsetWidth - 8)) + 'px';
+  m.style.top = Math.max(8, Math.min(y, innerHeight - m.offsetHeight - 8)) + 'px';
+  m.addEventListener('click', ev=>{ const b = ev.target.closest('button'); if(!b) return; const k = +b.dataset.k; ddFermerMenu(); if(k>=0) ddAppliquer(cibles[k], fichiers); });
+  setTimeout(()=>{ const b = m.querySelector('button'); if(b) b.focus(); }, 0);
+}
+document.addEventListener('keydown', e=>{ if(e.key==='Escape') ddFermerMenu(); });
+document.addEventListener('mousedown', e=>{ const m = document.getElementById('dd-menu'); if(m && !m.contains(e.target)) ddFermerMenu(); });
+let _ddCompte = 0;
+window.addEventListener('dragenter', e=>{ if(!ddAvecFichiers(e)) return; _ddCompte++; document.body.classList.add('dd-actif'); });
+window.addEventListener('dragleave', e=>{ if(!ddAvecFichiers(e)) return; _ddCompte = Math.max(0, _ddCompte-1); if(!_ddCompte) document.body.classList.remove('dd-actif'); });
+window.addEventListener('dragover', e=>{
+  if(!ddAvecFichiers(e) || e.defaultPrevented) return;
+  if(e.target && e.target.matches && e.target.matches('input[type=file]')) return;     // dépôt natif sur un champ fichier visible
+  e.preventDefault(); try{ e.dataTransfer.dropEffect = 'copy'; }catch(x){}
+});
+window.addEventListener('drop', e=>{
+  _ddCompte = 0; document.body.classList.remove('dd-actif');
+  if(!e.dataTransfer || e.defaultPrevented) return;                                   // une zone de dépôt l'a déjà pris
+  if(e.target && e.target.matches && e.target.matches('input[type=file]')) return;
+  const fichiers = [...(e.dataTransfer.files||[])];
+  e.preventDefault();                                                                  // jamais d'ouverture du fichier dans le navigateur
+  if(!fichiers.length) return;
+  const cibles = ddCibles(ddRacine(), fichiers);
+  if(cibles.length===1){ ddAppliquer(cibles[0], fichiers); return; }
+  if(cibles.length>1){ ddMenu(cibles, fichiers, e.clientX, e.clientY); return; }
+  showToast("Ici, on ne peut pas déposer de fichier. Ouvrez la fiche (commande, facture, devis, intervention…) puis déposez-le dans la zone en pointillés.", 'error', 6000);
+});
+window.addEventListener('dragend', ()=>{ _ddCompte = 0; document.body.classList.remove('dd-actif'); });
+
 // ── ÉTIQUETTES DES INTERVENTIONS (07/12/2026, comme les étiquettes d'Odoo) ─────────────────────────────────────────────────
 // Liste fermée : créée, renommée, désactivée ou supprimée seulement par Vera et Corinne (Administration → Documents), toujours en MAJUSCULES.
 // Sur une intervention : le technicien principal, les responsables de chantier / centre SAV et les administrateurs choisissent une ou
