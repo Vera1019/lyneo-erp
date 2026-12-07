@@ -2,7 +2,7 @@
 <html lang="fr" spellcheck="true">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-07-84a5bad"/>
+<meta name="lyneo-build" content="BUILD:2026-12-07-01d4354"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -2995,7 +2995,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-07-84a5bad';
+const APP_BUILD = 'BUILD:2026-12-07-01d4354';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -9173,6 +9173,131 @@ function pdfAnalyserBrandbox(pages){
   }
   return res;
 }
+// ── Format DSL document solutions (facture mensuelle des copieurs, frais généraux) — 07/12/2026 ──
+// Le logo et le pied de page (« dsl document solutions sàrl ») sont des images : reconnaissance par l'adresse d'expédition
+// « exp: bp 1371 L-1013 Luxembourg » + « FACTURE Nr: » + « Total hors TVA » + « Ecotrel ».
+// Lignes : [n°] | Libellé (x ≈ 87) | Quantité | Prix | Total — nombres au point décimal (« 0.5900 », « 85.97 »).
+// « Contrat: … Type: MZ3501CI / Serie: … » = en-tête de machine (repris dans la référence et dans les libellés), « (197-0)= 197 * 0.0055 » = compteurs.
+const DSL_MOIS = {janvier:1,'février':2,fevrier:2,mars:3,avril:4,mai:5,juin:6,juillet:7,'août':8,aout:8,septembre:9,octobre:10,novembre:11,'décembre':12,decembre:12};
+const dslNombre = t => { const v = String(t==null?'':t).replace(/[\s  €]/g,''); if(/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(v)) return parseFloat(v.replace(/,/g,'')); return /^-?\d+(\.\d+)?$/.test(v) ? parseFloat(v) : NaN; };
+function pdfAnalyserDsl(pages){
+  const res = {fournisseur:'DSL', libDoc:'Facture', lignes:[], erreurs:[], avert:[], doc:'', date:'', ref:'', totaux:null};
+  const tot = {}; let taux = [], cur = null, xQ = null, fini = false, machine = '', contrat = '', avoir = false;
+  const fermer = () => { if(cur){ res.lignes.push(cur); cur = null; } };
+  pages.forEach(lignes=>{
+    lignes.forEach((l, k)=>{
+      const it = l.it, txt = pdfTexteLigne(l).replace(/\s+/g,' ').trim();
+      if(/NOTE DE CR[ÉE]DIT|\bAVOIR\b/i.test(txt) && !res.lignes.length) avoir = true;
+      const f = /FACTURE\s+N[r°o]\.?\s*:?\s*(\S+)/i.exec(txt); if(f && !res.doc) res.doc = f[1];
+      const d = /Luxembourg,\s*le\s+(\d{1,2})\s+([a-zéû]+)\.?(?:\s+(\d{4}))?/i.exec(txt);
+      if(d && !res.date){
+        let an = d[3]; if(!an && lignes[k+1]){ const y = /^\s*(\d{4})\s*$/.exec(pdfTexteLigne(lignes[k+1])); if(y) an = y[1]; }
+        const m = DSL_MOIS[d[2].toLowerCase()];
+        if(m && an) res.date = String(d[1]).padStart(2,'0') + '/' + String(m).padStart(2,'0') + '/' + an; else res.avert.push('Date de la facture illisible (« ' + d[0] + ' ») : vérifiez-la.');
+      }
+      if(it.some(i=>/^Libell/.test(i.s)) && it.some(i=>/^Quantit/.test(i.s)) && it.some(i=>i.s === 'Prix') && it.some(i=>i.s === 'Total')){ fermer(); xQ = it.find(i=>/^Quantit/.test(i.s)).x; fini = false; return; }
+      // totaux (colonne de droite)
+      const val = lab => { const n = it.filter(i=>i.x > lab.x && isFinite(dslNombre(i.s))); return n.length ? dslNombre(n[n.length-1].s) : NaN; };
+      const lHt = it.find(i=>/^Total hors TVA/i.test(i.s)), lTva = it.find(i=>/^TVA\s+\d+(?:[.,]\d+)?\s*%$/i.test(i.s)), lTtc = it.find(i=>/^Total TTC/i.test(i.s)), lEco = it.find(i=>/^Ecotrel/i.test(i.s)), lSous = it.find(i=>/^Sous-?total/i.test(i.s));
+      if(lSous){ fermer(); fini = true; return; }
+      if(lHt){ fermer(); fini = true; tot.ht = val(lHt); return; }
+      if(lEco){ tot.eco = val(lEco); return; }
+      if(lTva){ taux.push(parseFloat(/(\d+(?:[.,]\d+)?)\s*%$/.exec(lTva.s)[1].replace(',','.'))); tot.tva = (tot.tva||0) + val(lTva); return; }
+      if(lTtc){ tot.ttc = val(lTtc); return; }
+      if(xQ === null || fini) return;
+      const corps = it.filter(i=>i.x >= 70), droite = corps.filter(i=>i.x >= xQ - 15), gauche = corps.filter(i=>i.x < xQ - 15);
+      const desc = pdfJoindre(gauche).replace(/\s+/g,' ').trim();
+      const c = /^Contrat\s*:\s*(.+?)\s+Type\s*:\s*(\S+)/i.exec(desc);
+      if(c && !droite.length){ fermer(); contrat = c[1].trim(); machine = c[2].trim(); if(!res.ref) res.ref = 'contrat ' + contrat + ' · ' + machine; else if(!res.ref.includes(contrat)) res.ref += ', ' + contrat + ' · ' + machine; return; }
+      if(/^Serie\s*:/i.test(desc) && !droite.length){ return; }
+      if(droite.length){
+        fermer();
+        const lib = `Ligne « ${desc.slice(0,40)} »`;
+        if(droite.length !== 3 || !droite.every(i=>isFinite(dslNombre(i.s)))){ res.erreurs.push(`${lib} : colonnes illisibles (${droite.map(i=>i.s).join(' ')})`); return; }
+        const [q, p, t] = droite.map(i=>dslNombre(i.s));
+        cur = {pos:String(res.lignes.length + 1), code:'', desc: desc + (machine ? ' — ' + machine : ''), suite:[], han:'', q, ua:'u', prix:p, pm:'EIN', eff:p, total:t, tva:NaN};
+        return;
+      }
+      if(cur && desc) cur.suite.push(desc.replace(/\s*\*\s*/g,' × '));                  // compteurs « (197-0)= 197 × 0.0055 = 1.08 »
+    });
+    fermer();
+  });
+  if(avoir){ res.erreurs.push('Ce PDF est une note de crédit (avoir) : encodez-la comme note de crédit'); return res; }
+  if(new Set(taux).size > 1){ res.erreurs.push('Plusieurs taux de TVA sur ce PDF : encodez les lignes à la main'); return res; }
+  if(isFinite(tot.eco) && Math.abs(tot.eco) > 0.004){
+    res.lignes.push({pos:String(res.lignes.length + 1), code:'', desc:'Ecotrel (contribution environnementale)', suite:[], han:'', q:1, ua:'u', prix:tot.eco, pm:'EIN', eff:tot.eco, total:tot.eco, tva:NaN});
+    res.avert.push('Ecotrel ' + fmt(tot.eco) + ' ajouté comme ligne (soumis à la TVA) : vérifiez le total TTC avec le PDF.');
+    if(isFinite(tot.ht)) tot.ht = arr2(tot.ht + tot.eco);
+  }
+  res.lignes.forEach(l=>{ l.tva = taux.length ? taux[0] : NaN; });
+  if(!taux.length && res.lignes.length) res.erreurs.push('Taux de TVA introuvable sur le PDF');
+  if(isFinite(tot.ht) && isFinite(tot.tva)) res.totaux = {ht:tot.ht, tva:tot.tva, ttc:isFinite(tot.ttc) ? tot.ttc : arr2(tot.ht + tot.tva)};
+  if(res.totaux && isFinite(tot.ttc) && Math.abs(arr2(res.totaux.ht + res.totaux.tva) - tot.ttc) > 0.011 && !(isFinite(tot.eco) && Math.abs(tot.eco) > 0.004))
+    res.avert.push(`Total TTC du PDF ${fmt(tot.ttc)} ≠ HT + TVA ${fmt(arr2(res.totaux.ht + res.totaux.tva))} : vérifiez.`);
+  return res;
+}
+// ── Format LUXFLEET (location mensuelle d'outillage Milwaukee) — 07/12/2026 ──
+// En-tête « N° Doc. | Date » (valeurs sur la ligne suivante), « Nº réf. client ». Le texte en gras est écrit 2 fois (doublons à la même place).
+// Ligne : n° (x < 70) | Désignation (x ≈ 72) | Quantité | UdM | Prix | Total EUR ; ensuite la suite de la désignation,
+// « Numéro d'article: MIL 4933479863 » (→ code), « LUXFLEET du … Mensualité 5 sur 36 | SN: … » ; groupes « Basé sur livraison … » + nom du pack.
+function pdfAnalyserLuxfleet(pages){
+  const res = {fournisseur:'Luxfleet', libDoc:'Facture', lignes:[], erreurs:[], avert:[], doc:'', date:'', ref:'', totaux:null};
+  const num = t => /^-?\d[\d .]*(,\d+)?\s*€?$/.test(String(t||'').trim());
+  const tot = {}; let taux = [], cur = null, avoir = false, pack = '', attPack = false;
+  const fermer = () => { if(cur){ res.lignes.push(cur); cur = null; } };
+  const sansDoublons = it => it.filter((i,k)=>!it.slice(0,k).some(j=>j.s === i.s && Math.abs(j.x - i.x) < 2));
+  pages.forEach(lignes=>{
+    let xQ = null, fini = false;
+    lignes.forEach((l, k)=>{
+      const it = sansDoublons(l.it), txt = pdfJoindre(it).replace(/\s+/g,' ').trim();
+      if(k < 3 && /^(Note de cr[ée]dit|Avoir)$/i.test(txt)) avoir = true;
+      // en-tête : « N° Doc. | Date | Page » → valeurs à la même abscisse sur la ligne suivante
+      if(it.some(i=>/^N°\s*Doc/.test(i.s)) && lignes[k+1]){
+        const v = sansDoublons(lignes[k+1].it), col = re => { const h = it.find(i=>re.test(i.s)); if(!h) return ''; const x = v.find(i=>Math.abs(i.x - h.x) <= 8); return x ? x.s.trim() : ''; };
+        if(!res.doc) res.doc = col(/^N°\s*Doc/); if(!res.date) res.date = col(/^Date$/);
+        return;
+      }
+      if(/^N[º°o]\s*réf\.?\s*client/i.test(txt) && lignes[k+1] && !res.ref){ const v = sansDoublons(lignes[k+1].it).filter(i=>i.x < 300); res.ref = pdfJoindre(v).trim(); return; }
+      if(it.some(i=>i.s === 'Désignation') && it.some(i=>/^Quantit/.test(i.s)) && it.some(i=>/^Total/.test(i.s))){ fermer(); xQ = it.find(i=>/^Quantit/.test(i.s)).x; fini = false; return; }
+      // totaux
+      const apres = lab => { const n = it.filter(i=>i.x > lab.x + 20 && num(i.s)); return n.length ? pdfMontant(n[n.length-1].s) : NaN; };
+      const lNet = it.find(i=>/^Montant net$/i.test(i.s)), lTva = it.find(i=>/^Total TVA\s+\d+(?:[.,]\d+)?\s*%$/i.test(i.s)), lTot = it.find(i=>/^Total EUR$/i.test(i.s) && i.x > 200), lSous = it.find(i=>/^Sous-total$/i.test(i.s) && i.x > 200);
+      if(lSous){ fermer(); fini = true; return; }
+      if(lNet){ fermer(); fini = true; tot.ht = apres(lNet); return; }
+      if(lTva){ taux.push(parseFloat(/(\d+(?:[.,]\d+)?)\s*%$/.exec(lTva.s)[1].replace(',', '.'))); tot.tva = (tot.tva||0) + apres(lTva); return; }
+      if(lTot){ tot.ttc = apres(lTot); return; }
+      if(xQ === null || fini) return;
+      if(/^LUXFLEET SARL\b/.test(txt)){ fermer(); fini = true; return; }                 // pied de page
+      if(/^Basé sur livraison/i.test(txt)){ fermer(); attPack = true; return; }
+      if(attPack){ attPack = false; pack = txt.replace(/\s*\(\d+\)\s*$/, '').trim(); return; }
+      const posIt = it.find(i=>i.x < 70 && /^\d+$/.test(i.s));
+      const droite = it.filter(i=>i.x >= xQ - 10), gauche = it.filter(i=>i.x >= 70 && i.x < xQ - 10);
+      const desc = pdfJoindre(gauche).replace(/\s+/g,' ').trim();
+      if(posIt && droite.some(i=>num(i.s))){
+        fermer();
+        const lib = `Position ${posIt.s} (« ${desc.slice(0,40)} »)`;
+        const nums = droite.filter(i=>num(i.s)), ua = (droite.find(i=>!num(i.s)) || {}).s || 'u';
+        if(nums.length !== 3){ res.erreurs.push(`${lib} : colonnes illisibles (${droite.map(i=>i.s).join(' ')})`); return; }
+        const [q, p, t] = nums.map(i=>pdfMontant(i.s));
+        cur = {pos:posIt.s, code:'', desc, suite:[], han:'', q, ua: /^(unit|unité|st|stk|pce|pc)$/i.test(ua) ? 'u' : ua, prix:p, pm:'EIN', eff:p, total:t, tva:NaN, pack, desc2:[], infos:[]};
+        return;
+      }
+      if(!cur || !desc) return;
+      const art = /^Num[ée]ro d'article\s*:\s*(.+)$/i.exec(desc);
+      if(art){ cur.code = art[1].trim(); return; }
+      const loc = /^LUXFLEET du (\S+) au (\S+) Mensualit[ée] (\d+) sur (\d+)\s*(?:SN\s*:\s*(.*))?$/i.exec(desc);
+      if(loc){ cur.infos.push(`mensualité ${loc[3]}/${loc[4]} (${loc[1]} → ${loc[2]})` + (loc[5] && loc[5].replace(/[|\s]/g,'') ? ` SN ${loc[5].replace(/\s*\|\s*/g,' ').trim()}` : '')); return; }
+      if(cur.code || cur.infos.length) cur.infos.push(desc); else cur.desc2.push(desc);
+    });
+    fermer();
+  });
+  res.lignes.forEach(l=>{ l.desc = [l.desc].concat(l.desc2).join(' ').replace(/\s+-\s*$/,'').trim(); l.suite = (l.pack ? ['— ' + l.pack] : []).concat(l.infos.length ? ['· ' + l.infos.join(' · ')] : []); l.tva = taux.length ? taux[0] : NaN; delete l.desc2; delete l.infos; delete l.pack; });
+  if(avoir){ res.erreurs.push('Ce PDF est une note de crédit (avoir) : encodez-la comme note de crédit'); return res; }
+  if(new Set(taux).size > 1){ res.erreurs.push('Plusieurs taux de TVA sur ce PDF : encodez les lignes à la main'); return res; }
+  if(!taux.length && res.lignes.length) res.erreurs.push('Taux de TVA introuvable sur le PDF');
+  if(isFinite(tot.ht) && isFinite(tot.tva)) res.totaux = {ht:tot.ht, tva:tot.tva, ttc:isFinite(tot.ttc) ? tot.ttc : arr2(tot.ht + tot.tva)};
+  return res;
+}
 const PDF_FORMATS = [
   {nom:'Minusines', four:/minusines/i, reconnait: txt => /MINUSINES/i.test(txt) && /Code article/.test(txt) && /Prix eff\./.test(txt), analyser: pdfAnalyserMinusines},
   {nom:'Ramirez', four:/ramirez/i, reconnait: txt => /RAMIREZ[\s-]*DATA/i.test(txt) && /Prix total ht/i.test(txt) && /Art\.-N°/i.test(txt), analyser: pdfAnalyserRamirez},
@@ -9182,6 +9307,8 @@ const PDF_FORMATS = [
   {nom:'Carl Mettler', four:/mettler/i, reconnait: txt => /carl-mettler/i.test(txt) && /Bordereau de/.test(txt) && /N° de livraison/.test(txt) && /Livr/.test(txt), analyser: pdfAnalyserMettlerBL},
   {nom:'Yesss', four:/yesss/i, reconnait: txt => /YESSS/i.test(txt) && /Artikelnummer/i.test(txt) && /(Auftragsnummer|Angebotsnummer)/i.test(txt) && /Netto\s*:/i.test(txt), analyser: pdfAnalyserYesss},
   {nom:'Berner', four:/berner/i, reconnait: txt => /Berner/i.test(txt) && /berner\.lu/i.test(txt) && /Code Article/.test(txt) && /Montant Net HT/.test(txt), analyser: pdfAnalyserBerner},
+  {nom:'DSL', four:/\bdsl\b/i, reconnait: txt => /FACTURE\s+N[r°o]\.?\s*:/i.test(txt) && /bp\s*1371\s*L-1013\s*Luxembourg/i.test(txt) && /Total hors TVA/i.test(txt) && /Ecotrel/i.test(txt), analyser: pdfAnalyserDsl},
+  {nom:'Luxfleet', four:/lux\s*-?\s*fleet/i, reconnait: txt => /LUXFLEET SARL/i.test(txt) && /luxfleet\.lu/i.test(txt) && /Désignation/.test(txt) && /Montant net/.test(txt) && /N°\s*Doc/.test(txt), analyser: pdfAnalyserLuxfleet},
   {nom:'Brandbox', four:/brand\s*bo[xs]/i, reconnait: txt => /BRANDBOX/i.test(txt) && /brandbox\.lu/i.test(txt) && /DESCRIPTION/.test(txt) && /PRIX UNITAIRE/.test(txt) && /MONTANT/.test(txt), analyser: pdfAnalyserBrandbox}
 ];
 async function poImporterPdf(input){
