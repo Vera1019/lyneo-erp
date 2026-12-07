@@ -2,7 +2,7 @@
 <html lang="fr" spellcheck="true">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-04-5f83700"/>
+<meta name="lyneo-build" content="BUILD:2026-12-07-e8a3a29"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -260,6 +260,16 @@ table.rc-table tr.rc-tot td{font-weight:800;background:#E2E8F0;border-top:2px so
 .badge-recue{background:#DBEAFE;color:#1D4ED8}
 #sel-somme{position:fixed;left:240px;right:0;bottom:0;z-index:60;display:flex;flex-wrap:wrap;gap:6px 22px;align-items:center;justify-content:center;padding:10px 18px;background:var(--navy);color:#fff;box-shadow:0 -6px 20px rgba(15,23,42,.22);font-size:13px}
 #sel-somme[hidden]{display:none}
+.etq-cell{display:flex;flex-wrap:wrap;gap:4px;align-items:center;min-width:120px;max-width:260px}
+.etq-pill{display:inline-flex;align-items:center;gap:3px;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.02em;white-space:nowrap;line-height:18px}
+.etq-pill .etq-x{border:0;background:transparent;color:inherit;cursor:pointer;padding:0 0 0 2px;font-size:13px;line-height:1;opacity:.6}
+.etq-pill .etq-x:hover{opacity:1}
+.etq-pill.etq-off{opacity:.55;text-decoration:line-through}
+.etq-add{font-size:11px;padding:1px 4px;height:22px;max-width:120px;border:1px dashed var(--gray-3);border-radius:999px;background:#fff;color:var(--gray-6);cursor:pointer}
+.etq-coul{display:inline-flex;gap:6px;flex-wrap:wrap}
+.etq-coul label{cursor:pointer}
+.etq-coul input{position:absolute;opacity:0;width:0;height:0}
+.etq-coul input:checked + .etq-pill{outline:2px solid var(--navy);outline-offset:1px}
 #sel-somme .ss-n{font-weight:700}
 #sel-somme .ss-c{color:#CBD5E1}
 #sel-somme .ss-c b{color:#fff;font-size:14.5px;font-variant-numeric:tabular-nums;margin-left:2px}
@@ -2980,7 +2990,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-04-5f83700';
+const APP_BUILD = 'BUILD:2026-12-07-e8a3a29';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -4720,7 +4730,8 @@ function majBoutonsExport(){
 const SOMMES_SEL = {
   devis:{nom:['devis','devis'], f:false, cols:[['ht','HT']]},
   pos:{nom:['commande','commandes'], f:true, cols:[['ht','HT'],['ttc','TTC']]},
-  factures_vente:{nom:['facture','factures'], f:true, cols:[['ht','HT'],['tva','TVA'],['ttc','TTC']]}
+  factures_vente:{nom:['facture','factures'], f:true, cols:[['ht','HT'],['tva','TVA'],['ttc','TTC']]},
+  interventions_sav:{nom:['intervention','interventions'], f:true, cols:[['ht','HT']]}
 };
 function calculerSommeSelection(table, cfg){
   const lignes = Array.from(table.querySelectorAll('.sel-cb:checked')).map(c=>c.closest('tr')).filter(Boolean);
@@ -20048,6 +20059,8 @@ async function renderDocuments(){
 
     ${cvCarteDocumentsHtml()}
 
+    ${etqCarteDocumentsHtml()}
+
     ${daCarteExports()}
 
     <div id="da-zone"></div>`;
@@ -20055,6 +20068,7 @@ async function renderDocuments(){
   rendreGestionCodesRes();
   cfRendreGestion();
   cvRendreGestion();
+  etqRendreGestion();
   daRendreGestion();
 }
 
@@ -20545,7 +20559,7 @@ const TABLES_SAUVEGARDE = ['utilisateurs','clients','fournisseurs','codes_ressou
   'interventions_sav','remarques_intervention','purchase_orders_lyneo','lignes_po','bons_livraison','lignes_bl','factures','lignes_facture','paiements',
   'employes_rh','employes_remuneration','formations_types','formations_employes','habilitations_fonctions','habilitations_designations','anexos','anexos_chantier','anexos_devis','anexos_facture_vente','relances_facture','anexos_bl','anexos_po','anexos_employe','anexos_intervention','anexos_client','anexos_fournisseur','parametres_app','journal_audit',
   // 04/12 : tables ajoutées depuis (sites, lignes d'intervention, heures saisies par l'admin, demandes de facturation, congés, encaissements)
-  'sites_client','lignes_intervention','heures_saisie_admin','demandes_facturation','conges','conges_droits','encaissements'];
+  'sites_client','lignes_intervention','heures_saisie_admin','demandes_facturation','conges','conges_droits','encaissements','etiquettes'];
 async function telechargerSauvegarde(){
   const b = el('btn-sauvegarde'), etat = el('ctl-sauv-etat');
   if(b) b.disabled = true;
@@ -22750,8 +22764,8 @@ function definitionsExport(){
     // ─────────────── INTERVENTIONS SAV ───────────────
     interventions_sav:{ titre:'Interventions SAV', pivotDefaut:{ligne:'tech'}, fichier:'Interventions_SAV', feuille:'Interventions SAV',
       charger: async()=>{
-        const [lignes, clients, chantiers, emps, devis] = await Promise.all([lireTableComplete('interventions_sav'), lireOptionnelle('clients'), lireOptionnelle('chantiers_lyneo'), lireOptionnelle('employes_rh'), lireOptionnelle('devis')]);
-        return {lignes, ctx:{clients:parIdExport(clients), chantiers:parIdExport(chantiers), emps:parIdExport(emps), devis:parIdExport(devis)}};
+        const [lignes, clients, chantiers, emps, devis, etqs] = await Promise.all([lireTableComplete('interventions_sav'), lireOptionnelle('clients'), lireOptionnelle('chantiers_lyneo'), lireOptionnelle('employes_rh'), lireOptionnelle('devis'), lireOptionnelle('etiquettes')]);
+        return {lignes, ctx:{clients:parIdExport(clients), chantiers:parIdExport(chantiers), emps:parIdExport(emps), devis:parIdExport(devis), etq:parIdExport(etqs)}};
       },
       colonnes:[
         colX('ref','Réf.','txt',r=>r.ref,{g:'Identification'}),
@@ -22766,6 +22780,7 @@ function definitionsExport(){
         colX('offre_req','Offre requise','txt',r=>ouiNon(r.offre_requise===true),{g:'Offre'}), colX('offre_st','Statut de l\'offre','txt',r=>OFFRE_SAV[r.offre_statut]||r.offre_statut||'',{g:'Offre'}),
         colX('centre','Centre de coûts','txt',(r,c)=>{ const ch=c.chantiers[r.chantier_id]; return ch ? [ch.numero,ch.nom].filter(Boolean).join(' — ') : ''; },{g:'Rattachement'}),
         colX('devis','Devis','txt',(r,c)=>(c.devis[r.devis_id]||{}).numero||'',{g:'Rattachement'}),
+        colX('etq','Étiquettes','txt',(r,c)=>etqDe(r).map(id=>((c.etq||{})[id]||{}).libelle).filter(Boolean).join(', '),{g:'Suivi'}),
         colX('cree','Créé le','date',r=>r.created_at,{g:'Divers',d:false})
       ],
       syntheses:[
@@ -24371,7 +24386,7 @@ function savObjet(i, dv){
   return {court: ligne.length > 80 ? ligne.slice(0, 79).trim() + '…' : ligne, complet: src};
 }
 // ── FILTRES DE LA LISTE DES INTERVENTIONS (23/11/2026) ──
-const filtresSAVVides = () => ({search:'', client:'', site:'', tech:'', statut:'', de:'', a:'', par:''});
+const filtresSAVVides = () => ({search:'', client:'', site:'', tech:'', statut:'', de:'', a:'', par:'', etq:''});
 let _savF = filtresSAVVides(), _savCtx = null;
 const savTechIds = i => [i.technicien_id, ...(Array.isArray(i.techniciens_supplementaires) ? i.techniciens_supplementaires : [])].filter(x=>x!=null && x!=='').map(String);
 const savSiteLib = i => String(i.nom_site||'').trim() || String(i.adresse_site||'').trim();
@@ -24392,9 +24407,190 @@ function barreFiltresSAV(base, montreClient){
     ${afChamp('Date du', `<input type="date" id="sav-f-de" class="af-date" value="${escHtml(F.de)}" onchange="majFiltreSAV('de',this.value)"/>`)}
     ${afChamp('au', `<input type="date" id="sav-f-a" class="af-date" value="${escHtml(F.a)}" onchange="majFiltreSAV('a',this.value)"/>`)}
     ${afChamp('Créé par', `<select id="sav-f-par" onchange="majFiltreSAV('par',this.value)">${afOptions(tri(pars), F.par, 'Tous')}</select>`)}
+    ${_etq.ok ? afChamp('Étiquette', `<select id="sav-f-etq" data-ordre="fixe" onchange="majFiltreSAV('etq',this.value)">${afOptions([['__aucune','Sans étiquette'], ..._etq.liste.map(e=>[String(e.id), e.libelle])], F.etq, 'Toutes')}</select>`) : ''}
     <button class="btn btn-ghost btn-sm" id="sav-f-reset" onclick="reinitialiserFiltresSAV()" style="display:none"><i class="ti ti-x"></i> Réinitialiser les filtres</button>
     <span class="af-compte" id="sav-compte"></span>
   </div>`;
+}
+// ── ÉTIQUETTES DES INTERVENTIONS (07/12/2026, comme les étiquettes d'Odoo) ─────────────────────────────────────────────────
+// Liste fermée : créée, renommée, désactivée ou supprimée seulement par Vera et Corinne (Administration → Documents), toujours en MAJUSCULES.
+// Sur une intervention : le technicien principal, les responsables de chantier / centre SAV et les administrateurs choisissent une ou
+// plusieurs étiquettes de la liste (jamais deux fois la même). La base vérifie les mêmes règles (migration-etiquettes.sql).
+const ETQ_SQL = 'Exécutez migration-etiquettes.sql dans Supabase (projet ERP → SQL Editor) pour activer les étiquettes.';
+const ETQ_COULEURS = [['#F3F4F6','#374151','Gris'],['#FDE2DF','#B42318','Rouge'],['#FDEAD7','#B54708','Orange'],['#FEF7C3','#854A0E','Jaune'],
+  ['#DBEFFC','#0B6AA2','Bleu ciel'],['#F2E5EC','#6B2F4F','Prune'],['#FCE4E4','#A3292B','Saumon'],['#D6EEF2','#1D5F6E','Bleu canard'],
+  ['#E1E5EE','#2E3A59','Bleu nuit'],['#FCE3EC','#A10F48','Framboise'],['#D9F5E7','#0E7A4C','Vert'],['#EDE4F5','#5E3A84','Violet']];
+let _etq = {ok:null, liste:[], erreur:null, absente:false}, _savEtqCtx = null;
+const etqAbsente = e => { const m = String((e && e.message) || e || ''); return /etiquettes/i.test(m) && (['PGRST205','PGRST204','42P01','42703'].includes(e && e.code) || /Could not find|does not exist|schema cache/i.test(m)); };
+async function etqCharger(){
+  try{
+    const r = await sb.from('etiquettes').select('*').eq('module','intervention').order('libelle');
+    _etq = r.error ? {ok:false, liste:[], erreur:r.error.message, absente:etqAbsente(r.error)} : {ok:true, liste:(r.data||[]).slice().sort((a,b)=>String(a.libelle).localeCompare(String(b.libelle),'fr')), erreur:null, absente:false};
+  }catch(e){ _etq = {ok:false, liste:[], erreur:String((e && e.message) || e), absente:false}; }
+  return _etq;
+}
+const etqParId = id => _etq.liste.find(e=>String(e.id)===String(id)) || null;
+const etqDe = i => [...new Set((Array.isArray(i && i.etiquettes) ? i.etiquettes : []).map(String))];
+const etqNorm = t => String(t == null ? '' : t).replace(/\s+/g, ' ').trim().toLocaleUpperCase('fr');
+const etqCouleur = c => ETQ_COULEURS[(Number.isInteger(+c) && +c >= 0 && +c < ETQ_COULEURS.length) ? +c : 0];
+function etqPastille(e, croix){
+  const [bg, fg] = etqCouleur(e.couleur);
+  return '<span class="etq-pill'+(e.actif===false?' etq-off':'')+'" data-etq="'+escHtml(String(e.id))+'" style="background:'+bg+';color:'+fg+'"'+(e.actif===false?' title="Étiquette désactivée"':'')+'>'+escHtml(e.libelle)
+    + (croix ? '<button type="button" class="etq-x" title="Retirer « '+escHtml(e.libelle)+' »" aria-label="Retirer « '+escHtml(e.libelle)+' »" onclick="event.stopPropagation();'+croix+'">×</button>' : '') + '</span>';
+}
+// Qui est connecté : administrateur, responsable d'un chantier / centre SAV en cours, ou employé (technicien) — mêmes règles que la base
+async function etqContexteUtilisateur(){
+  const u = currentUser; if(!u) return null;
+  const ctx = {admin: u.role==='admin', empIds:[], chef:false};
+  if(ctx.admin) return ctx;
+  try{
+    const m = havNormEmail(u.email); if(!m) return ctx;
+    let a = await sb.from('employes_rh').select('id,email,email_pro');
+    if(a.error) a = await sb.from('employes_rh').select('id,email');
+    ctx.empIds = (a.data||[]).filter(e=>havEmpAMail(e, m)).map(e=>String(e.id));
+    if(ctx.empIds.length){
+      const c = await sb.from('chantiers_lyneo').select('id,chef_chantier_id,type_centre,statut');
+      ctx.chef = (c.data||[]).some(ch=>ctx.empIds.some(id=>havCentreDuChef(ch, id)));
+    }
+  }catch(e){}
+  return ctx;
+}
+const etqPeutEtiqueter = (i, ctx) => { ctx = ctx === undefined ? _savEtqCtx : ctx; return !!ctx && !!i && (ctx.admin || ctx.chef || (i.technicien_id!=null && ctx.empIds.includes(String(i.technicien_id)))); };
+const etqPeutGerer = u => corbAutorise(u);          // Vera et Corinne
+function savCelluleEtiquettes(i){
+  if(!_etq.ok) return '<td class="sav-etq" title="'+escHtml(_etq.absente || _etq.ok===null ? ETQ_SQL : 'Étiquettes illisibles : '+(_etq.erreur||''))+'"><span class="text-muted">—</span></td>';
+  const peut = etqPeutEtiqueter(i), mes = etqDe(i), id = escHtml(String(i.id));
+  const pills = mes.map(etqParId).filter(Boolean).map(e=>etqPastille(e, peut ? "etqModifier('"+id+"',null,'"+escHtml(String(e.id))+"')" : '')).join('');
+  const dispo = peut ? _etq.liste.filter(e=>e.actif!==false && !mes.includes(String(e.id))) : [];
+  const ajout = dispo.length ? '<select class="etq-add" aria-label="Ajouter une étiquette" title="Ajouter une étiquette (liste gérée par Vera et Corinne)" onclick="event.stopPropagation()" onchange="etqModifier(\''+id+'\',this.value,null)"><option value="">+ Étiquette</option>'
+    + dispo.map(e=>'<option value="'+escHtml(String(e.id))+'">'+escHtml(e.libelle)+'</option>').join('') + '</select>' : '';
+  return '<td class="sav-etq" onclick="'+(peut?'event.stopPropagation()':'')+'"><div class="etq-cell">'+(pills || ajout ? pills + ajout : '<span class="text-muted">—</span>')+'</div></td>';
+}
+function etqMessageErreur(e){
+  const m = String((e && e.message) || e || '');
+  if(etqAbsente(e)) return ETQ_SQL;
+  const k = m.indexOf('ÉTIQUETTES : '); return k>=0 ? m.slice(k + 13).split('\n')[0] : 'Erreur : ' + m;
+}
+// Ajoute (ajout = id) ou retire (retrait = id) une étiquette ; relit d'abord la valeur en base (un collègue a pu en mettre une entre-temps)
+async function etqModifier(intId, ajout, retrait){
+  const iv = (_interventionsSAV||[]).find(x=>String(x.id)===String(intId)); if(!iv) return;
+  if(!_etq.ok){ showToast(ETQ_SQL, 'error'); return; }
+  if(!etqPeutEtiqueter(iv)){ showToast("Réservé au technicien responsable de l'intervention, aux responsables et aux administrateurs", 'error'); afficherSAV(); return; }
+  if(ajout){ const e = etqParId(ajout); if(!e || e.actif===false){ showToast('Étiquette inconnue ou désactivée — demandez à Vera ou Corinne', 'error'); afficherSAV(); return; } }
+  if(!ajout && !retrait) return;
+  const cur = await sb.from('interventions_sav').select('id,etiquettes').eq('id', intId);
+  if(cur.error || !cur.data || !cur.data.length){ showToast(cur.error ? etqMessageErreur(cur.error) : 'Intervention introuvable', 'error'); afficherSAV(); return; }
+  let l = etqDe(cur.data[0]);
+  if(ajout && !l.includes(String(ajout))) l.push(String(ajout));
+  if(retrait) l = l.filter(x=>x!==String(retrait));
+  const r = await sb.from('interventions_sav').update({etiquettes:l}).eq('id', intId).select('id,etiquettes');
+  if(r.error){ showToast(etqMessageErreur(r.error), 'error'); afficherSAV(); return; }
+  if(!r.data || !r.data.length){ showToast("Modification refusée : vous n'avez pas le droit de modifier cette intervention", 'error'); afficherSAV(); return; }
+  iv.etiquettes = Array.isArray(r.data[0].etiquettes) ? r.data[0].etiquettes : l;
+  const e = etqParId(ajout || retrait);
+  showToast((ajout ? 'Étiquette ajoutée : ' : 'Étiquette retirée : ') + (e ? e.libelle : '') + ' (' + (iv.ref||'') + ')');
+  afficherSAV();
+}
+// Montant HT d'une intervention (référence du « % facturé ») : devis lié, sinon total des lignes de l'intervention. null = inconnu (devis illisible).
+function savMontantHT(i, devisMap){
+  const e = _savFacturation && _savFacturation.ok ? _savFacturation.parId[i.id] : null;
+  if(e && e.etat!=='inconnu') return arrondi2(parseFloat(e.montant)||0);
+  if(i.devis_id){ const d = (devisMap||{})[i.devis_id]; return d ? arrondi2(parseFloat(d.montant_ht)||0) : null; }
+  return e ? null : 0;
+}
+
+// ── Gestion des étiquettes (Administration → Documents) : Vera et Corinne ──
+function etqCarteDocumentsHtml(){
+  return '<div class="card" style="padding:20px;margin-bottom:16px" id="doc-etiquettes">'
+    + '<h3 style="font-size:15px;margin-bottom:6px"><i class="ti ti-tag"></i> Étiquettes des interventions</h3>'
+    + '<p style="font-size:13px;color:var(--gray-6);margin-bottom:12px">Comme dans Odoo : dans la liste des interventions, le technicien responsable et les responsables choisissent une ou plusieurs étiquettes de cette liste (ex. « ENVOYÉ AU CLIENT »). Seules Vera et Corinne créent, renomment ou suppriment les étiquettes. Toujours en MAJUSCULES.</p>'
+    + '<div id="etq-zone"><p style="color:var(--gray-5)">Chargement…</p></div></div>';
+}
+async function etqRendreGestion(){
+  const z = document.getElementById('etq-zone'); if(!z) return;
+  await etqCharger();
+  if(!_etq.ok){ z.innerHTML = '<div class="alert alert-warning"><i class="ti ti-alert-triangle"></i> ' + escHtml(_etq.absente ? ETQ_SQL : 'Étiquettes illisibles : ' + (_etq.erreur||'')) + '</div>'; return; }
+  const nb = {};
+  try{ (await lirePagine('interventions_sav', 'id,etiquettes')).forEach(i=>etqDe(i).forEach(id=>{ nb[id] = (nb[id]||0) + 1; })); }catch(e){}
+  _etq.nb = nb;
+  const gere = etqPeutGerer(currentUser);
+  const lignes = _etq.liste.map(e=>{ const id = escHtml(String(e.id)); return '<tr data-etq-id="'+id+'"><td>'+etqPastille(e,'')+'</td><td style="text-align:right">'+(nb[String(e.id)]||0)+'</td><td>'+(e.actif===false?'<span class="badge" style="background:var(--gray-2);color:var(--gray-6)">Désactivée</span>':'<span class="badge badge-success">Active</span>')+'</td>'
+    + (gere ? '<td style="white-space:nowrap"><button class="btn btn-secondary btn-sm" onclick="etqFormulaire(\''+id+'\')" title="Renommer / couleur"><i class="ti ti-pencil"></i></button> '
+      + '<button class="btn btn-secondary btn-sm" onclick="etqActiver(\''+id+'\','+(e.actif===false)+')" title="'+(e.actif===false?'Réactiver':'Désactiver : plus proposée, reste sur les interventions')+'"><i class="ti ti-'+(e.actif===false?'eye':'eye-off')+'"></i></button> '
+      + '<button class="btn btn-secondary btn-sm" onclick="etqSupprimer(\''+id+'\')" title="Supprimer (retirée de toutes les interventions)"><i class="ti ti-trash"></i></button></td>' : '') + '</tr>'; }).join('');
+  z.innerHTML = (gere ? '<div style="margin-bottom:10px"><button class="btn btn-primary btn-sm" id="etq-nouvelle" onclick="etqFormulaire(null)"><i class="ti ti-plus"></i> Nouvelle étiquette</button></div>'
+      : '<p style="font-size:12.5px;color:var(--gray-5);margin-bottom:8px"><i class="ti ti-lock"></i> Lecture seule : seules Vera et Corinne gèrent les étiquettes.</p>')
+    + (_etq.liste.length ? '<table class="table" style="max-width:640px"><thead><tr><th>Étiquette</th><th style="text-align:right">Interventions</th><th>État</th>'+(gere?'<th></th>':'')+'</tr></thead><tbody>'+lignes+'</tbody></table>'
+      : '<p style="color:var(--gray-5)">Aucune étiquette.</p>');
+}
+function etqFormulaire(id){
+  if(!etqPeutGerer(currentUser)){ showToast('Réservé à Vera et Corinne', 'error'); return; }
+  const e = id ? etqParId(id) : null; if(id && !e) return;
+  const coul = e ? (+e.couleur||0) : (_etq.liste.length + 1) % ETQ_COULEURS.length;
+  showModal(`<div class="modal-overlay"><div class="modal" style="max-width:520px">
+    <div class="modal-header"><h3>${e ? 'Modifier l’étiquette' : 'Nouvelle étiquette'}</h3><button class="modal-close" onclick="closeModal()"><i class="ti ti-x"></i></button></div>
+    <div class="modal-body">
+      <div class="form-group"><label class="field-label" for="etq-lib">Libellé *</label>
+        <input id="etq-lib" maxlength="40" autocomplete="off" value="${escHtml(e ? e.libelle : '')}" placeholder="EX. ENVOYÉ AU CLIENT" style="text-transform:uppercase" oninput="etqApercu()"/>
+        <span style="font-size:11px;color:var(--gray-5)">Enregistré en MAJUSCULES. 40 caractères au plus.</span></div>
+      <div class="form-group"><span class="field-label">Couleur</span>
+        <div class="etq-coul" id="etq-coul">${ETQ_COULEURS.map((c,k)=>`<label title="${c[2]}"><input type="radio" name="etq-c" value="${k}"${k===coul?' checked':''} onchange="etqApercu()"/><span class="etq-pill" style="background:${c[0]};color:${c[1]}">${escHtml(c[2])}</span></label>`).join('')}</div></div>
+      <div class="form-group"><span class="field-label">Aperçu</span><div id="etq-apercu"></div></div>
+      <div id="etq-err" style="display:none;color:var(--red);font-size:13px"></div>
+      <div class="form-actions"><button class="btn btn-secondary" onclick="closeModal()">Annuler</button><button class="btn btn-primary" id="etq-save" onclick="etqEnregistrer(${e ? "'"+escHtml(String(e.id))+"'" : 'null'})"><i class="ti ti-device-floppy"></i> Enregistrer</button></div>
+    </div>
+  </div></div>`);
+  etqApercu();
+  const f = document.getElementById('etq-lib'); if(f) f.focus();
+}
+function etqValeursForm(){
+  const lib = etqNorm((document.getElementById('etq-lib')||{}).value);
+  const c = document.querySelector('input[name="etq-c"]:checked');
+  return {libelle: lib, couleur: c ? +c.value : 0};
+}
+function etqApercu(){
+  const v = etqValeursForm(), z = document.getElementById('etq-apercu');
+  if(z) z.innerHTML = v.libelle ? etqPastille({id:'', libelle:v.libelle, couleur:v.couleur}, '') : '<span class="text-muted">—</span>';
+}
+// null si correct, sinon le message
+function etqInvalide(v, id){
+  if(!v.libelle) return 'Indiquez le libellé';
+  if(v.libelle.length > 40) return 'Libellé trop long (40 caractères au plus)';
+  const d = _etq.liste.find(e=>etqNorm(e.libelle)===v.libelle && String(e.id)!==String(id||''));
+  if(d) return 'L’étiquette « ' + v.libelle + ' » existe déjà' + (d.actif===false ? ' (désactivée : réactivez-la)' : '');
+  return null;
+}
+async function etqEnregistrer(id){
+  if(!etqPeutGerer(currentUser)){ showToast('Réservé à Vera et Corinne', 'error'); return; }
+  const v = etqValeursForm(), err = etqInvalide(v, id), ze = document.getElementById('etq-err');
+  if(err){ if(ze){ ze.textContent = err; ze.style.display = ''; } return; }
+  const b = document.getElementById('etq-save'); if(b) b.disabled = true;
+  const r = id ? await sb.from('etiquettes').update({libelle:v.libelle, couleur:v.couleur}).eq('id', id).select('id')
+               : await sb.from('etiquettes').insert({module:'intervention', libelle:v.libelle, couleur:v.couleur}).select('id');
+  if(r.error || !r.data || !r.data.length){
+    if(b) b.disabled = false;
+    const m = r.error ? (/ux_etiquettes|duplicate|23505/.test(String(r.error.message)+(r.error.code||'')) ? 'L’étiquette « '+v.libelle+' » existe déjà' : etqAbsente(r.error) ? ETQ_SQL : /row-level|42501/.test(String(r.error.message)+(r.error.code||'')) ? 'Refusé : réservé à Vera et Corinne' : 'Erreur : '+r.error.message) : 'Refusé : réservé à Vera et Corinne';
+    if(ze){ ze.textContent = m; ze.style.display = ''; } return;
+  }
+  closeModal(); showToast(id ? 'Étiquette modifiée : '+v.libelle : 'Étiquette créée : '+v.libelle);
+  await etqRendreGestion();
+}
+async function etqActiver(id, actif){
+  if(!etqPeutGerer(currentUser)){ showToast('Réservé à Vera et Corinne', 'error'); return; }
+  const r = await sb.from('etiquettes').update({actif:!!actif}).eq('id', id).select('id');
+  if(r.error || !r.data || !r.data.length){ showToast(r.error ? 'Erreur : '+r.error.message : 'Refusé : réservé à Vera et Corinne', 'error'); return; }
+  showToast(actif ? 'Étiquette réactivée' : 'Étiquette désactivée : elle n’est plus proposée, mais reste sur les interventions');
+  await etqRendreGestion();
+}
+async function etqSupprimer(id){
+  if(!etqPeutGerer(currentUser)){ showToast('Réservé à Vera et Corinne', 'error'); return; }
+  const e = etqParId(id); if(!e) return;
+  const n = (_etq.nb||{})[String(id)] || 0;
+  if(!confirm('Supprimer l’étiquette « '+e.libelle+' » ?' + (n ? '\nElle sera retirée de '+n+' intervention'+(n>1?'s':'')+'.' : '') + '\n(Pour la garder sur les interventions sans la proposer, choisissez plutôt « Désactiver ».)')) return;
+  const r = await sb.from('etiquettes').delete().eq('id', id).select('id');
+  if(r.error || !r.data || !r.data.length){ showToast(r.error ? 'Erreur : '+r.error.message : 'Refusé : réservé à Vera et Corinne', 'error'); return; }
+  showToast('Étiquette supprimée : '+e.libelle);
+  await etqRendreGestion();
 }
 function savFiltrees(){
   const C = _savCtx; if(!C) return [];
@@ -24405,10 +24601,11 @@ function savFiltrees(){
     if(F.tech && !savTechIds(i).includes(F.tech)) return false;
     if(F.statut && i.statut!==F.statut) return false;
     if(F.par && String(i.cree_par||'')!==F.par) return false;
+    if(F.etq==='__aucune' ? etqDe(i).length>0 : (F.etq && !etqDe(i).includes(F.etq))) return false;
     if(!_afPeriode(i.date_intervention, de, a)) return false;
     if(q){
       const dv = C.devisMap[i.devis_id];
-      const txt = [i.ref, i.clients?.nom, i.adresse_site, i.nom_site, C.centresLib[i.chantier_id], dv?.numero, i.description, dv?.objet, i.employes_rh ? nomPers(i.employes_rh) : ''].join(' ');
+      const txt = [i.ref, i.clients?.nom, i.adresse_site, i.nom_site, C.centresLib[i.chantier_id], dv?.numero, i.description, dv?.objet, i.employes_rh ? nomPers(i.employes_rh) : '', etqDe(i).map(id=>(etqParId(id)||{}).libelle||'').join(' ')].join(' ');
       if(!_afNorm(txt).includes(q)) return false;
     }
     return true;
@@ -24433,7 +24630,7 @@ function majFiltreSAV(k, v){
 }
 function reinitialiserFiltresSAV(){
   const s = _savF.search; _savF = filtresSAVVides(); _savF.search = s;      // la recherche a son propre champ : on la garde
-  afRemettreChamps(['sav-f-client','sav-f-site','sav-f-tech','sav-f-statut','sav-f-de','sav-f-a','sav-f-par']);
+  afRemettreChamps(['sav-f-client','sav-f-site','sav-f-tech','sav-f-statut','sav-f-de','sav-f-a','sav-f-par','sav-f-etq']);
   selExpVider('interventions_sav'); afficherSAV();
 }
 async function renderInterventionsSAV(search='', filterStatut='encours'){
@@ -24456,6 +24653,8 @@ async function renderInterventionsSAV(search='', filterStatut='encours'){
   // Facturation de chaque intervention (dérivée des factures clients). Illisible ⇒ colonne « — » : jamais un faux « Non facturée ».
   _savFacturation = await lireEtatsFacturationInterventions(_interventionsSAV, {paiement:true});
   _savPaiement = paiementsInterventions(_interventionsSAV, _savFacturation);
+  await etqCharger();                                   // 07/12 : étiquettes (script SQL absent ⇒ colonne « — » avec l'explication)
+  _savEtqCtx = _etq.ok ? await etqContexteUtilisateur() : null;
 
   // Centres de coûts SAV (SAV 1, SAV 2...) — requêtes séparées et protégées : sans effet si la migration n'est pas faite
   if(!search || !_savCentresCache){
@@ -24522,13 +24721,14 @@ async function renderInterventionsSAV(search='', filterStatut='encours'){
     ${centres.length===0?`<div class="alert alert-info" style="margin-bottom:16px"><i class="ti ti-info-circle"></i> Aucun centre de coûts SAV pour l'instant. Créez-les avec « Nouveau centre SAV » (ex : SAV 1, SAV 2) : chaque intervention y est rattachée, avec ses heures, ses devis et ses factures.</div>`:''}`;
   // Colonne « Client » inutile quand le centre filtré est celui d'un seul client (ex. SAV 2 = Delhaize) ; gardée pour « Clients divers » et sans filtre
   const montreClient = !(centreFiltre && centreFiltre.client_id);
-  const nbColsSav = montreClient ? 11 : 10;
+  const nbColsSav = montreClient ? 12 : 11;
   // Interventions facturées (ou en partie) dont le statut ne le dit pas encore : rattrapage en un clic pour admin / comptabilité
   const aMajStatut = _savFacturation.ok ? _interventionsSAV.filter(i=>statutCibleFacturation(i.statut, _savFacturation.parId[i.id])) : [];
   const peutMajStatut = !!currentUser && ['admin','comptabilite'].includes(currentUser.role) && await estDirectionFacturation();
   const bandeauMaj = (aMajStatut.length && peutMajStatut) ? `<div class="alert alert-warning" id="sav-resync" style="margin-bottom:16px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap"><span><i class="ti ti-refresh"></i> <strong>${aMajStatut.length}</strong> intervention${aMajStatut.length>1?'s ont':' a'} des factures clients, mais ${aMajStatut.length>1?'leur statut ne le reflète':'son statut ne le reflète'} pas encore (ex. « Terminée — à facturer »).</span><button class="btn btn-secondary btn-sm" id="sav-resync-btn" onclick="mettreAJourStatutsFacturationSAV()"><i class="ti ti-check"></i> Mettre à jour les statuts</button></div>` : '';
   const nouvelleIntArg = centreFiltre ? `{client_id:'${centreFiltre.client_id||''}',chantier_id:'${centreFiltre.id}'}` : '';
 
+  const montantHT = i => savMontantHT(i, devisMap);
   _savCtx = {base: items, devisMap, centresMap, centresLib, montreClient, nbCols: nbColsSav, onglet: filterStatut,
     ligne: i=>`<tr data-sel-id="${i.id}" style="cursor:pointer" onclick="openInterventionDetail('${i.id}')">
               <td style="white-space:nowrap"><strong class="text-blue">${escHtml(i.ref)}</strong>${i.astreinte?' <span class="sav-astreinte" title="Intervention en astreinte" style="color:#b45309">⚡</span>':''}</td>
@@ -24536,9 +24736,10 @@ async function renderInterventionsSAV(search='', filterStatut='encours'){
               ${montreClient?`<td>${i.clients?.nom?escHtml(i.clients.nom):'—'}</td>`:''}
               <td>${i.nom_site?'<strong>'+escHtml(i.nom_site)+'</strong><br><span style="font-size:12px;color:var(--gray-5)">'+ escHtml(i.adresse_site||'') +'</span>':(i.adresse_site?escHtml(i.adresse_site):'—')}</td>
               ${(()=>{ const o = savObjet(i, devisMap[i.devis_id]); return `<td class="sav-objet" style="min-width:160px;max-width:280px" title="${escHtml(o.complet)}">${o.court ? escHtml(o.court) : '—'}</td>`; })()}
-              <td>${devisMap[i.devis_id]?`<a href="#" class="text-blue" style="font-weight:600;white-space:nowrap" title="${escHtml(devisMap[i.devis_id].objet||'')} — ${fmt(devisMap[i.devis_id].montant_ht)} HT" onclick="event.stopPropagation();openDevisDetail('${i.devis_id}');return false">${devisMap[i.devis_id].numero}</a>`:'—'}</td>
+              ${savCelluleEtiquettes(i)}
               <td>${centresMap[i.chantier_id]?'<span class="badge" style="font-size:11px;background:var(--gray-2);color:var(--gray-6);white-space:normal">'+escHtml(centresLib[i.chantier_id])+'</span>':'—'}</td>
               ${cellStatutSAV(i, _savFacturation.ok ? _savFacturation.parId[i.id] : null)}
+              ${(()=>{ const m = montantHT(i); return `<td class="sav-ht" data-som="ht" data-v="${m==null?0:m}" style="text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums"${m==null?' title="Montant inconnu (devis illisible) : compté 0 dans la somme"':''}>${m==null?'<span class="text-muted">?</span>':(m>0?fmt(m):'<span class="text-muted">—</span>')}</td>`; })()}
               ${cellPaiement(_savPaiement[i.id])}
               <td>${tracCell(i.cree_par)}</td>
               <td><div class="td-actions"><button class="btn btn-secondary btn-sm" onclick="event.stopPropagation();openInterventionDetail('${i.id}')"><i class="ti ti-eye"></i></button>${(i.statut==='terminee' || i.statut==='facturee_partiel')?`<button class="btn btn-primary btn-sm" data-sav-facturer="${i.id}" onclick="event.stopPropagation();openFactureSAVModal('${i.id}')" title="${i.statut==='terminee'?'Terminée : créer la facture':'Partiellement facturée : facturer le reste'}"><i class="ti ti-receipt"></i></button>`:''}</div></td>
@@ -24565,7 +24766,7 @@ async function renderInterventionsSAV(search='', filterStatut='encours'){
     <div class="card">
       <div class="table-wrap" style="overflow-x:auto;-webkit-overflow-scrolling:touch">
         <table data-tri="oui" data-export="interventions_sav">
-          <thead><tr><th>N°</th><th>Date</th>${montreClient?'<th>Client</th>':''}<th>Site / Adresse</th><th>Objet</th><th>Devis</th><th>Centre</th><th>Statut</th><th>Paiement</th><th>Créé par</th><th>Actions</th></tr></thead>
+          <thead><tr><th>N°</th><th>Date</th>${montreClient?'<th>Client</th>':''}<th>Site / Adresse</th><th>Objet</th><th${_etq.ok?'':' title="'+escHtml(ETQ_SQL)+'"'}>Étiquettes</th><th>Centre</th><th>Statut</th><th style="text-align:right" title="Devis lié, sinon total des lignes de l'intervention">Montant HT</th><th>Paiement</th><th>Créé par</th><th>Actions</th></tr></thead>
           <tbody id="sav-tbody"></tbody>
         </table>
       </div>
