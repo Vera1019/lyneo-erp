@@ -2,7 +2,7 @@
 <html lang="fr" spellcheck="true">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-07-01d4354"/>
+<meta name="lyneo-build" content="BUILD:2026-12-08-19d9200"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -2995,7 +2995,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-07-01d4354';
+const APP_BUILD = 'BUILD:2026-12-08-19d9200';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -17059,7 +17059,9 @@ async function renderFacturesVente(){
           <tfoot id="fv-tfoot"></tfoot>
         </table>
       </div>
-    </div>`;
+    </div>
+    <div id="fv-cols-pop" class="fac-cols-pop" role="menu" aria-label="Colonnes optionnelles"></div>`;
+  _fvColsOuvert = false;
   afficherFacturesVente();
 }
 
@@ -17086,23 +17088,25 @@ function enteteFacturesVenteHtml(centres){
   const ordreType = Object.keys(TYPE_FV), rangType = k => { const i = ordreType.indexOf(k); return i<0 ? 99 : i; };
   const listeTypes = [...types.entries()].sort((a,b)=> rangType(a[0])-rangType(b[0]) || _afCmpTexte(a,b));
   const th = (t, al) => `<th style="${al?'text-align:'+al+';':''}white-space:nowrap">${t}</th>`;
+  const thc = (k, t, al) => `<th class="fvc-${k}" style="${al?'text-align:'+al+';':''}white-space:nowrap">${t}</th>`;      // colonne optionnelle (menu ⋮)
   const plage = (idDe, kDe, idA, kA, lDe, lA, typeChamp, evt, attrs) => `<div class="fv-range"><span>${lDe}</span><input type="${typeChamp}" id="${idDe}"${attrs||''} value="${v(kDe)}" ${evt}="majFiltreFV('${kDe}',this.value)"/><span>${lA}</span><input type="${typeChamp}" id="${idA}"${attrs||''} value="${v(kA)}" ${evt}="majFiltreFV('${kA}',this.value)"/></div>`;
   return `<tr class="fv-filtres">
       <th><input id="fvc-num" placeholder="Filtrer…" style="min-width:104px" value="${v('num')}" oninput="majFiltreFV('num',this.value)"/></th>
       <th>${plage('fvc-date-de','de','fvc-date-a','a','Du','Au','date','onchange')}</th>
-      <th>${plage('fvc-ech-de','echDe','fvc-ech-a','echA','Du','Au','date','onchange')}</th>
+      <th class="fvc-ech">${plage('fvc-ech-de','echDe','fvc-ech-a','echA','Du','Au','date','onchange')}</th>
       <th><select id="fvc-client" style="min-width:140px" onchange="majFiltreFV('client',this.value)">${afOptions(tri(clients), F.client, 'Tous')}</select></th>
-      <th><select id="fvf-centre" style="min-width:150px;max-width:230px" onchange="majFiltreFV('centre',this.value)">${afOptions([...centres, ['__aucun','Sans centre de coûts']], F.centre, 'Tous')}</select></th>
-      <th><input id="fvc-origine" placeholder="Filtrer…" style="min-width:104px" title="N° de devis, intervention SAV, facture d'origine d'une note de crédit, N° de commande du client" value="${v('origine')}" oninput="majFiltreFV('origine',this.value)"/></th>
-      <th><select id="fvc-type" style="min-width:100px" onchange="majFiltreFV('type',this.value)">${afOptions(listeTypes, F.type, 'Tous')}</select></th>
+      <th class="fvc-centre"><select id="fvf-centre" style="min-width:150px;max-width:230px" onchange="majFiltreFV('centre',this.value)">${afOptions([...centres, ['__aucun','Sans centre de coûts']], F.centre, 'Tous')}</select></th>
+      <th class="fvc-origine"><input id="fvc-origine" placeholder="Filtrer…" style="min-width:104px" title="N° de devis, intervention SAV, facture d'origine d'une note de crédit, N° de commande du client" value="${v('origine')}" oninput="majFiltreFV('origine',this.value)"/></th>
+      <th class="fvc-type"><select id="fvc-type" style="min-width:100px" onchange="majFiltreFV('type',this.value)">${afOptions(listeTypes, F.type, 'Tous')}</select></th>
       <th></th>
-      <th></th>
+      <th class="fvc-tva"></th>
       <th title="Montant TTC (une note de crédit est négative)">${plage('fvc-min','min','fvc-max','max','Min','Max','number','oninput',' step="0.01" placeholder="€"')}</th>
       <th><select id="fvf-statut" style="min-width:120px" onchange="majFiltreFV('statut',this.value)">${afOptions(FV_STATUTS_FILTRE, F.statut, 'Tous')}</select></th>
-      <th><select id="fvc-par" style="min-width:110px" onchange="majFiltreFV('par',this.value)">${afOptions(tri(pars), F.par, 'Tous')}</select></th>
-      <th><select id="fvc-compte" style="min-width:150px;max-width:230px"${_cv.col===false ? ' disabled title="Exécutez migration-compte-vente.sql pour activer le compte de vente"' : ''} onchange="majFiltreFV('compte',this.value)">${afOptions(cvOptionsFiltre(), F.compte, 'Tous')}</select></th>
+      <th class="fvc-par"><select id="fvc-par" style="min-width:110px" onchange="majFiltreFV('par',this.value)">${afOptions(tri(pars), F.par, 'Tous')}</select></th>
+      <th class="fvc-compte"><select id="fvc-compte" style="min-width:150px;max-width:230px"${_cv.col===false ? ' disabled title="Exécutez migration-compte-vente.sql pour activer le compte de vente"' : ''} onchange="majFiltreFV('compte',this.value)">${afOptions(cvOptionsFiltre(), F.compte, 'Tous')}</select></th>
+      <th class="fv-colmenu-vide"></th>
     </tr>
-    <tr>${th('N°')}${th('Date')}${th('Échéance')}${th('Client')}${th('Centre de coûts')}${th('Origine')}${th('Type')}${th('HT','right')}${th('TVA','right')}${th('TTC','right')}${th('Statut')}${th('Créé par')}${th('Compte de vente')}</tr>`;
+    <tr>${th('N°')}${th('Date')}${thc('ech','Échéance')}${th('Client')}${thc('centre','Centre de coûts')}${thc('origine','Origine')}${thc('type','Type')}${th('HT','right')}${thc('tva','TVA','right')}${th('TTC','right')}${th('Statut')}${thc('par','Créé par')}${thc('compte','Compte de vente')}<th class="fac-colmenu fv-colmenu"><button type="button" class="fac-colbtn" id="fv-cols-btn" aria-haspopup="true" aria-expanded="false" title="Colonnes optionnelles" aria-label="Colonnes optionnelles" onclick="basculerMenuColsFV(event)"><i class="ti ti-dots-vertical"></i></button></th></tr>`;
 }
 
 // Texte de la colonne « Origine » : devis, intervention SAV, facture d'origine (note de crédit) et N° de commande du client
@@ -17110,6 +17114,77 @@ function texteOrigineFV(f, parId){
   const dv = _fvCtx.devis[f.devis_id], iv = _fvCtx.interv[f.intervention_id];
   const orig = f.facture_origine_id ? parId.get(String(f.facture_origine_id)) : null;
   return [dv&&dv.numero, dv&&dv.objet, iv&&iv.ref, iv&&iv.nom_site, orig&&orig.numero, f.reference_client].join(' ');
+}
+
+// ── 08/12/2026 : COLONNES OPTIONNELLES des factures clients (menu ⋮ à droite de « Compte de vente », comme dans Odoo) ─────────
+// Affichage seulement : recherche, totaux, sommes de la sélection et exports Excel gardent toutes les colonnes. Choix mémorisé par
+// utilisateur sur cet appareil. Par défaut (Vera) : Origine, Type, TVA et Créé par masqués ; les autres visibles.
+// Masquer une colonne retire son filtre (jamais une liste filtrée par une colonne invisible).
+const COLS_OPT_FV = [
+  {k:'ech', lib:'Échéance', filtres:['echDe','echA'], def:true},
+  {k:'centre', lib:'Centre de coûts', filtres:['centre'], def:true},
+  {k:'origine', lib:'Origine', filtres:['origine'], def:false},
+  {k:'type', lib:'Type', filtres:['type'], def:false},
+  {k:'tva', lib:'TVA', filtres:[], def:false},
+  {k:'par', lib:'Créé par', filtres:['par'], def:false},
+  {k:'compte', lib:'Compte de vente', filtres:['compte'], def:true}
+];
+let _fvColsCache = null, _fvColsOuvert = false;
+const uidColsFV = () => String((typeof currentUser!=='undefined' && currentUser && currentUser.id) || '');
+function colsMasqueesFV(){
+  const uid = uidColsFV();
+  if(!_fvColsCache || _fvColsCache.uid!==uid){
+    let arr = null;
+    try{ const v = JSON.parse(localStorage.getItem('lyneo-fv-cols:'+uid) || 'null'); if(v && Array.isArray(v.masquees)) arr = v.masquees.filter(k=>COLS_OPT_FV.some(c=>c.k===k)); }catch(e){}
+    _fvColsCache = {uid, set:new Set(arr || COLS_OPT_FV.filter(c=>!c.def).map(c=>c.k))};
+  }
+  return _fvColsCache.set;
+}
+const colVisibleFV = k => !COLS_OPT_FV.some(c=>c.k===k) || !colsMasqueesFV().has(k);
+const nbColsFV = () => 7 + COLS_OPT_FV.filter(c=>colVisibleFV(c.k)).length;      // + colonne du menu ⋮
+function appliquerColsFV(){
+  let st = document.getElementById('fv-cols-style');
+  if(!st){ st = document.createElement('style'); st.id = 'fv-cols-style'; document.head.appendChild(st); }
+  st.textContent = COLS_OPT_FV.filter(c=>!colVisibleFV(c.k)).map(c=>`#fv-liste .fvc-${c.k}`).join(',') + (COLS_OPT_FV.some(c=>!colVisibleFV(c.k)) ? '{display:none}' : '');
+}
+function fermerMenuColsFV(){
+  const pop = el('fv-cols-pop'), btn = el('fv-cols-btn');
+  if(pop) pop.style.display = 'none'; if(btn) btn.setAttribute('aria-expanded','false');
+  _fvColsOuvert = false;
+}
+function basculerMenuColsFV(ev){
+  if(ev && ev.stopPropagation) ev.stopPropagation();
+  const pop = el('fv-cols-pop'), btn = el('fv-cols-btn'); if(!pop || !btn) return;
+  if(_fvColsOuvert){ fermerMenuColsFV(); return; }
+  pop.innerHTML = `<div class="fac-cols-titre">Colonnes optionnelles</div>`
+    + COLS_OPT_FV.map(c=>`<label class="fac-cols-opt"><input type="checkbox" data-fv-col="${c.k}"${colVisibleFV(c.k)?' checked':''} onchange="basculerColFV('${c.k}',this.checked)"/> ${escHtml(c.lib)}</label>`).join('')
+    + `<div class="fac-cols-note">Une colonne masquée reste prise en compte dans les recherches, les totaux et les exports Excel. Votre choix est mémorisé sur cet appareil.</div>`;
+  pop.style.display = 'block';
+  const r = btn.getBoundingClientRect(), w = pop.offsetWidth;
+  pop.style.top = Math.round(r.bottom+4)+'px';
+  pop.style.left = Math.max(8, Math.min(window.innerWidth-w-8, Math.round(r.right-w)))+'px';
+  btn.setAttribute('aria-expanded','true');
+  _fvColsOuvert = true;
+}
+function basculerColFV(k, visible){
+  const c = COLS_OPT_FV.find(x=>x.k===k); if(!c) return;
+  const masquees = colsMasqueesFV();
+  if(visible) masquees.delete(k); else masquees.add(k);
+  try{ localStorage.setItem('lyneo-fv-cols:'+uidColsFV(), JSON.stringify({masquees:[...masquees]})); }catch(e){}
+  if(!visible){
+    const F = _fvFiltres, pose = c.filtres.some(f=>F[f]!=='' && F[f]!=null);
+    c.filtres.forEach(f=>{ F[f] = ''; });
+    if(pose){ selExpVider('factures_vente'); showToast(`Filtre « ${c.lib} » retiré : la colonne est masquée`);
+      c.filtres.forEach(f=>{ const ids = {echDe:'fvc-ech-de', echA:'fvc-ech-a', centre:'fvf-centre', origine:'fvc-origine', type:'fvc-type', par:'fvc-par', compte:'fvc-compte'}; const x = el(ids[f]); if(x) x.value = ''; }); }
+  }
+  afficherFacturesVente();
+}
+if(!window._fvColsEv){
+  window._fvColsEv = true;
+  document.addEventListener('click', e=>{ if(_fvColsOuvert && !(e.target && e.target.closest && e.target.closest('#fv-cols-pop'))) fermerMenuColsFV(); });
+  document.addEventListener('keydown', e=>{ if(e.key==='Escape' && _fvColsOuvert){ fermerMenuColsFV(); const b = el('fv-cols-btn'); if(b) b.focus(); } });
+  window.addEventListener('resize', ()=>{ if(_fvColsOuvert) fermerMenuColsFV(); });
+  window.addEventListener('scroll', e=>{ if(!_fvColsOuvert) return; const t = e.target; if(t && t.closest && t.closest('#fv-liste,#fv-scroll-top,#fv-cols-pop')) return; fermerMenuColsFV(); }, true);
 }
 
 function facturesVenteFiltrees(){
@@ -17201,21 +17276,22 @@ function afficherFacturesVente(){
     const po = (f.reference_client && (!dv || f.reference_client!==dv.numero)) ? f.reference_client : '';
     const lienDevis = dv ? `<a href="#" class="text-blue" style="font-weight:600;white-space:nowrap" title="${escHtml(dv.objet||'')}" onclick="event.stopPropagation();openDevisDetail('${dv.id}');return false">${escHtml(dv.numero)}</a>` : '';
     const lienSav = iv ? `<a href="#" class="text-blue" style="${dv?'font-size:11.5px;':'font-weight:600;'}white-space:nowrap" onclick="event.stopPropagation();openInterventionDetail('${iv.id}');return false">${escHtml(iv.ref)}</a>${iv.nom_site?`<span style="${sub}"> — ${escHtml(iv.nom_site)}</span>`:''}` : '';
-    const montant = (v,k)=>`<td data-som="${k}" data-v="${num(v)}" style="text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;${annulee?'text-decoration:line-through;color:var(--gray-5)':(avoir?'color:var(--red)':'')}">${fmt(v)}</td>`;
+    const montant = (v,k)=>`<td${k==='tva'?' class="fvc-tva"':''} data-som="${k}" data-v="${num(v)}" style="text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;${annulee?'text-decoration:line-through;color:var(--gray-5)':(avoir?'color:var(--red)':'')}">${fmt(v)}</td>`;
     const lienOrig = avoir ? `<div style="${sub}">Sur ${orig?`<a href="#" class="text-blue" onclick="event.stopPropagation();openFactureVenteDetail('${orig.id}');return false">${escHtml(orig.numero)}</a>`:'—'}</div>` : '';
     return `<tr data-sel-id="${f.id}"${annulee?' data-som-off="1"':''} style="cursor:pointer" onclick="openFactureVenteDetail('${f.id}')">
       <td style="white-space:nowrap"><strong class="text-blue"${estRefProvisoire(f.numero)?' data-brouillon-fv="1" style="color:var(--gray-5);font-style:italic"':''}>${escHtml(f.numero)}</strong>${(()=>{ const e = annulee ? null : ecartASignalerFV(f); return e ? ` <i class="ti ti-alert-triangle" data-ecart-fv="1" title="HT + TVA = ${escHtml(fmt(e.attendu))} mais TTC = ${escHtml(fmt(f.total_ttc))} (écart ${escHtml(fmt(Math.abs(e.ecart)))})" style="color:var(--red)"></i>` : ''; })()}${po?`<div style="${sub}" title="Référence client">${escHtml(po)}</div>`:''}</td>
       <td style="white-space:nowrap">${fmtDate(f.date_creation)}</td>
-      <td style="white-space:nowrap;${jr?'color:var(--red);font-weight:600':''}">${f.date_echeance?fmtDate(f.date_echeance):'—'}${jr?`<div style="font-size:11.5px;font-weight:500">+${jr} j</div>`:''}</td>
+      <td class="fvc-ech" style="white-space:nowrap;${jr?'color:var(--red);font-weight:600':''}">${f.date_echeance?fmtDate(f.date_echeance):'—'}${jr?`<div style="font-size:11.5px;font-weight:500">+${jr} j</div>`:''}</td>
       <td>${escHtml(f.clients?.nom||'—')}</td>
-      <td>${c?`<strong>${escHtml(c.numero||'')}</strong><div style="${sub}">${escHtml(c.nom||'')}</div>`:'—'}</td>
-      <td>${(lienDevis||lienSav)?lienDevis+(lienDevis&&lienSav?'<div>'+lienSav+'</div>':lienSav):(avoir?'':'—')}${lienOrig}</td>
-      <td>${escHtml(TYPE_FV[f.type_facture]||f.type_facture||'—')}</td>
+      <td class="fvc-centre">${c?`<strong>${escHtml(c.numero||'')}</strong><div style="${sub}">${escHtml(c.nom||'')}</div>`:'—'}</td>
+      <td class="fvc-origine">${(lienDevis||lienSav)?lienDevis+(lienDevis&&lienSav?'<div>'+lienSav+'</div>':lienSav):(avoir?'':'—')}${lienOrig}</td>
+      <td class="fvc-type">${escHtml(TYPE_FV[f.type_facture]||f.type_facture||'—')}</td>
       ${montant(f.total_ht,'ht')}${montant(tvaDe(f),'tva')}
       <td data-som="ttc" data-v="${num(f.total_ttc)}" style="text-align:right;white-space:nowrap;font-weight:700;font-variant-numeric:tabular-nums;${annulee?'text-decoration:line-through;color:var(--gray-5)':(avoir?'color:var(--red)':'')}">${fmt(f.total_ttc)}</td>
       <td style="white-space:nowrap">${jr?`<span class="badge badge-litige">En retard</span>${relLibFV(f.id,sub)}${f.statut==='payee_partiel'?`<div style="${sub}">Part. payée${fvSousPartiel(f)}</div>`:''}`:bFV(f.statut, avoir)+(f.statut==='payee_partiel' && fvSousPartiel(f) ? `<div class="fv-part" style="${sub}">${fvSousPartiel(f).replace(/^ · /,'')}</div>` : '')}${av?`<div style="${sub}">${soldeFv(f,_fvAvoirs)<=0.005?'Crédité en totalité':'Avoir '+fmt(av.ttc)}</div>`:''}</td>
-      <td>${tracCell(f.cree_par)}</td>
-      ${cvCelluleListe(f)}
+      <td class="fvc-par">${tracCell(f.cree_par)}</td>
+      ${cvCelluleListe(f).replace(/^<td/, '<td class="fvc-compte"')}
+      <td class="fv-colmenu-vide"></td>
     </tr>`;
   };
 
@@ -17229,14 +17305,15 @@ function afficherFacturesVente(){
 
   const tbody = el('fv-tbody'), tfoot = el('fv-tfoot');
   if(!tbody || !tfoot) return;
-  tbody.innerHTML = items.length===0 ? `<tr><td colspan="13">${vide}</td></tr>` : items.map(ligne).join('');
+  tbody.innerHTML = items.length===0 ? `<tr><td colspan="${nbColsFV()}">${vide}</td></tr>` : items.map(ligne).join('');
   tfoot.innerHTML = items.length ? `<tr style="background:var(--gray-1);font-weight:700">
-      <td colspan="7" style="text-align:right">Total net — factures et avoirs émis <span style="font-weight:400;color:var(--gray-5)">(hors brouillons et annulées)</span></td>
+      <td colspan="${3 + ['ech','centre','origine','type'].filter(colVisibleFV).length}" style="text-align:right">Total net — factures et avoirs émis <span style="font-weight:400;color:var(--gray-5)">(hors brouillons et annulées)</span></td>
       <td style="text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums">${fmt(totHT)}</td>
-      <td style="text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums">${fmt(totTVA)}</td>
+      <td class="fvc-tva" style="text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums">${fmt(totTVA)}</td>
       <td style="text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums">${fmt(totTTC)}</td>
-      <td></td><td></td><td></td></tr>
-      ${nonComptees.length?`<tr><td colspan="13" style="${sub};text-align:right;padding:6px 12px">Non comptées dans les totaux : ${nonComptees.join(' · ')}</td></tr>`:''}` : '';
+      <td></td><td class="fvc-par"></td><td class="fvc-compte"></td><td class="fv-colmenu-vide"></td></tr>
+      ${nonComptees.length?`<tr><td colspan="${nbColsFV()}" style="${sub};text-align:right;padding:6px 12px">Non comptées dans les totaux : ${nonComptees.join(' · ')}</td></tr>`:''}` : '';
+  appliquerColsFV();
   syncDefilementFV();
 }
 
@@ -17270,7 +17347,7 @@ async function openNewFactureVenteLibre(opts){
         <div class="form-group"><label class="field-label">Chantier</label>
           <select id="fvl-chantier" onchange="filtrerChantiersParClient();syncAcompteLibre()">
             <option value="">— Aucun —</option>
-            ${chantiers.map(c=>`<option value="${c.id}" data-client="${c.client_id||''}">${escHtml(c.numero||'')} — ${escHtml(c.nom)}</option>`).join('')}
+            ${chantiers.map(c=>`<option value="${c.id}" data-client="${c.client_id||''}" data-sav="${estNumeroSav(c)?'1':''}">${escHtml(c.numero||'')} — ${escHtml(c.nom)}</option>`).join('')}
           </select>
         </div>
         <div class="form-group full" id="fvl-devis-wrap" style="display:none"></div>
@@ -17313,6 +17390,7 @@ async function openNewFactureVenteLibre(opts){
       </div>
       <div class="ajout-bas" data-ajout-bas="facture-client">${selectLigneTypeHTML('facture-client')}<button type="button" class="btn btn-secondary btn-sm" onclick="addVenteLigne()"><i class="ti ti-plus"></i> Ajouter ligne</button></div>
       <div class="totaux"><div class="totaux-box" id="vente-totaux"></div></div>
+      <div class="form-group full" id="fv-iv-wrap" style="display:none"></div>
       <div class="form-group full" style="margin-top:16px"><label class="field-label">Observations</label><textarea id="fv-obs"></textarea></div>
       <div class="form-actions">
         <button class="btn btn-secondary" onclick="closeModal()">Annuler</button>
@@ -17480,6 +17558,7 @@ function updateAcompteMontantLibre(){
 }
 
 function filtrerChantiersParClient(){
+  setTimeout(()=>fvIvMajLibre(), 0);               // 08/12 : liste des interventions (centre SAV)
   const clientId = el('fvl-client').value;
   const select = el('fvl-chantier');
   if(!select) return;
@@ -17601,7 +17680,7 @@ async function saveFactureVenteLibre(){
   // Devis d'origine : seulement si la facture reprend le devis (acompte, ou lignes du devis) — pas pour une facture libre
   const typeFac = el('fv-type').value;
   const devisLie = (chantierId && window._devisInfoForFv && (typeFac==='acompte' || _venteLignes.some(l=>l.ligne_devis_id))) ? window._devisInfoForFv.id : null;
-  const ivId = await interventionDuDevis(devisLie);     // devis d'une intervention SAV : la facture lui est rattachée
+  const ivId = fvIvChoisie() || await interventionDuDevis(devisLie);     // intervention choisie (centre SAV), sinon celle du devis
 
   const {data:fac, error} = await sb.from('factures_vente').insert({
     numero: num, client_id: clientId, chantier_id: chantierId, devis_id: devisLie, ...(ivId ? {intervention_id: ivId} : {}),
@@ -17890,6 +17969,7 @@ async function openGenerateFactureVente(chantierId, devisIdChoisi, typeInitial){
   if(!chantier.client_id){ showToast("Ce chantier n'a pas de client lié", 'error'); return; }
 
   _venteLigneMode = 'devis';
+  window._fvIvCtx = estNumeroSav(chantier) ? {chantierId:String(chantier.id), clientId:String(chantier.client_id)} : null;
   const {devisInfo, lignes, devisListe} = await chargerDonneesDevisPourFacture(chantierId, devisIdChoisi);
   _venteLignes = lignes;
   const devisId = devisInfo ? devisInfo.id : null;   // le devis réellement utilisé est lu au moment de créer (window._devisInfoForFv)
@@ -17967,6 +18047,7 @@ async function openGenerateFactureVente(chantierId, devisIdChoisi, typeInitial){
       <div class="ajout-bas" data-ajout-bas="facture-client">${selectLigneTypeHTML('facture-client')}<button type="button" class="btn btn-secondary btn-sm" onclick="addVenteLigne()"><i class="ti ti-plus"></i> Ajouter ligne</button></div>
       <div class="totaux"><div class="totaux-box" id="vente-totaux"></div></div>
       </div>
+      <div class="form-group full" id="fv-iv-wrap" style="display:none"></div>
       <div class="form-group full" style="margin-top:16px"><label class="field-label">Observations</label><textarea id="fv-obs"></textarea></div>
       <div class="form-actions">
         <button class="btn btn-secondary" onclick="closeModal()">Annuler</button>
@@ -17977,6 +18058,7 @@ async function openGenerateFactureVente(chantierId, devisIdChoisi, typeInitial){
   renderVenteLignes();
   majEcheanceAuto();
   if(typeIni!=='situation') toggleFvAcompteMode(); else majBlocAvancement();
+  fvIvApresOuverture();                                  // 08/12 : centre SAV → choix de l'intervention
 }
 
 // Conditions de paiement à appliquer : celles de la FICHE CLIENT (ex: « 30 jours »), à défaut celles du devis lié
@@ -18077,6 +18159,7 @@ function addVenteLigne(){ _venteLignes.push({description:'',reference_article:''
 function delVenteLigne(i){ _venteLignes.splice(i,1); renderVenteLignes(); }
 function updVenteLigne(i,f,v){ _venteLignes[i][f]=v; (_venteLigneMode==='libre'?renderVenteLignesLibre:renderVenteLignes)(); }
 
+function fvIvApresOuverture(){ if(window._fvIvCtx) fvIvRemplir(window._fvIvCtx, null); }
 async function saveFactureVente(chantierId, clientId, devisId){
   const typeFacture = el('fv-type').value;
   // le chantier peut avoir plusieurs devis : on prend celui qui est choisi dans le formulaire
@@ -18095,7 +18178,7 @@ async function saveFactureVente(chantierId, clientId, devisId){
   const choixNum = await numeroFactureVenteChoisi();
   if(choixNum.erreur){ showToast(choixNum.erreur, 'error'); const b=el('btn-save-fv'); if(b) b.disabled=false; return; }
   const num = choixNum.num;
-  const ivId = await interventionDuDevis(devisId);      // devis d'une intervention SAV : la facture lui est rattachée
+  const ivId = fvIvChoisie() || await interventionDuDevis(devisId);      // intervention choisie (centre SAV), sinon celle du devis
 
   const {data:fac, error} = await sb.from('factures_vente').insert({
     numero: num, client_id: clientId, chantier_id: chantierId, devis_id: devisId||null, ...(ivId ? {intervention_id: ivId} : {}),
@@ -18400,6 +18483,61 @@ async function saveAvoirVente(){
   openFactureVenteDetail(av.id);
 }
 
+// ── 08/12/2026 (Vera) : lieu imprimé sur la facture client ─────────────────────────────────────────────────────────────────
+// Une facture SAV doit dire OÙ a eu lieu l'intervention (quel Delhaize), pas le nom du centre SAV (« SAV 2 », centre de coûts interne).
+// Ordre : intervention de la facture → interventions des lignes facturées → intervention du devis → (centre SAV) adresse de livraison
+// du client ou rien → (chantier) adresse / nom du chantier, comme avant.
+const fvSiteLignes = iv => [iv && iv.nom_site, iv && iv.adresse_site].map(x=>String(x==null?'':x).replace(/\s+/g,' ').trim()).filter(Boolean);
+function lieuFactureDepuis(f, ivs){
+  const ch = f.chantiers_lyneo || {}, cl = f.clients || {};
+  const livr = String(cl.adresse_livraison||'').replace(/\s+/g,' ').trim();
+  const avecSite = (ivs||[]).filter(iv=>fvSiteLignes(iv).length);
+  if(avecSite.length === 1) return {libelle:"Lieu d'intervention", lignes:fvSiteLignes(avecSite[0])};
+  if(avecSite.length > 1) return {libelle:"Lieux d'intervention", lignes:[...new Set(avecSite.map(iv=>fvSiteLignes(iv).join(', ')))]};
+  if((ivs||[]).length || f.intervention_id || estNumeroSav(ch)) return {libelle:"Lieu d'intervention", lignes: livr ? [livr] : []};
+  const t = ch.site_intervention || ch.adresse || ch.nom || '';
+  return {libelle:'Chantier', lignes:String(t).split(' — ')};
+}
+async function lieuFactureVente(f){
+  let ids = f.intervention_id ? [String(f.intervention_id)] : [];
+  try{
+    if(!ids.length && f.id){
+      const r = await sb.from('lignes_facture_vente').select('ligne_intervention_id').eq('facture_vente_id', f.id);
+      const li = [...new Set(((r && r.data)||[]).map(x=>x.ligne_intervention_id).filter(Boolean).map(String))];
+      if(li.length){ const r2 = await sb.from('lignes_intervention').select('intervention_id').in('id', li); ids = [...new Set(((r2 && r2.data)||[]).map(x=>x.intervention_id).filter(Boolean).map(String))]; }
+    }
+    if(!ids.length && f.devis_id){ const iv = await interventionDuDevis(f.devis_id); if(iv) ids = [String(iv)]; }
+  }catch(e){}
+  let ivs = [];
+  if(ids.length){ try{ const r = await sb.from('interventions_sav').select('id,ref,nom_site,adresse_site').in('id', ids); ivs = (r && r.data) || []; }catch(e){} }
+  if(ids.length && !ivs.length) ivs = ids.map(id=>({id}));                 // intervention illisible : jamais le nom du centre SAV
+  return lieuFactureDepuis(f, ivs);
+}
+// Champ « Intervention » des formulaires de facture (centre SAV choisi) : la facture est rattachée à l'intervention et son lieu est imprimé
+function fvIvChoisie(){ const s = el('fv-iv'); return s && s.value ? s.value : null; }
+async function fvIvRemplir(ctx, choisie){
+  const w = el('fv-iv-wrap'); if(!w) return;
+  if(!ctx || !ctx.chantierId){ w.style.display = 'none'; w.innerHTML = ''; return; }
+  let liste = [];
+  try{
+    let q = sb.from('interventions_sav').select('id,ref,numero,nom_site,adresse_site,description,statut,client_id').eq('chantier_id', ctx.chantierId);
+    if(ctx.clientId) q = q.eq('client_id', ctx.clientId);
+    const r = await q; liste = ((r && r.data)||[]).filter(i=>i.statut!=='annulee' || String(i.id)===String(choisie||''));
+  }catch(e){}
+  liste.sort((a,b)=>(parseInt(b.numero)||0)-(parseInt(a.numero)||0) || String(b.ref||'').localeCompare(String(a.ref||'')));
+  const lib = i => [i.ref, fvSiteLignes(i)[0] || '(site non renseigné)', String(i.description||'').replace(/\s+/g,' ').trim().slice(0,50)].filter(Boolean).join(' — ') + (i.statut==='facturee' ? ' · facturée' : '');
+  w.style.display = '';
+  w.innerHTML = '<label class="field-label" for="fv-iv">Intervention facturée <span style="font-weight:400;text-transform:none">(son lieu — ex. le magasin Delhaize — est imprimé sur la facture à la place du centre SAV)</span></label>'
+    + '<select id="fv-iv" data-ordre="fixe"><option value="">— Aucune (lieu : adresse de livraison du client) —</option>'
+    + liste.map(i=>'<option value="'+escHtml(String(i.id))+'"'+(String(i.id)===String(choisie||'')?' selected':'')+'>'+escHtml(lib(i))+'</option>').join('') + '</select>'
+    + (liste.length ? '' : '<div style="font-size:12px;color:var(--gray-5);margin-top:4px">Aucune intervention de ce client dans ce centre.</div>');
+}
+function fvIvMajLibre(){
+  const sc = el('fvl-chantier'); if(!sc) return;
+  const o = sc.options[sc.selectedIndex];
+  fvIvRemplir(o && o.value && o.dataset.sav === '1' ? {chantierId:o.value, clientId:(el('fvl-client')||{}).value||''} : null, fvIvChoisie());
+}
+
 // Configuration du PDF d'une facture client / note de crédit (fonction pure : sert aussi aux exemples de la page Documents).
 // lieuIntervention : lieu déjà résolu ; origine : facture d'origine d'une note de crédit (ou null).
 function configPdfFactureVente(f, lignes, client, lieuIntervention, origine){
@@ -18408,10 +18546,11 @@ function configPdfFactureVente(f, lignes, client, lieuIntervention, origine){
   const DOC_TITRE_FV = {acompte:"FACTURE D'ACOMPTE", situation:'FACTURE DE SITUATION', solde:'FACTURE DE SOLDE', avoir:'NOTE DE CRÉDIT'};
   const devisNum = f.devis?.numero || '';
   const prov = estRefProvisoire(f.numero);                 // brouillon : proforma, sans numéro de facture
-  const lieuLibelle = f.intervention_id ? "Lieu d'intervention" : 'Chantier';
+  const lieuObj = (lieuIntervention && typeof lieuIntervention === 'object' && !Array.isArray(lieuIntervention)) ? lieuIntervention : null;   // 08/12 : {libelle, lignes}
+  const lieuLibelle = lieuObj ? lieuObj.libelle : (f.intervention_id ? "Lieu d'intervention" : 'Chantier');
   // Le lieu (site de l'intervention ou chantier) a sa propre case sous « Émetteur / Facturé à » (texte complet, à la ligne) ; lieuIntervention = texte
   // ou liste de lignes (nom du site, adresse). Bandeau : RÉFÉRENCE (n° de devis) · N° COMMANDE (référence du client) · MODALITÉ.
-  const lieuLignes = (Array.isArray(lieuIntervention) ? lieuIntervention : String(lieuIntervention||'').split(' — ')).map(x=>String(x==null?'':x).trim()).filter(x=>x && x!=='—');
+  const lieuLignes = (lieuObj ? (lieuObj.lignes||[]) : Array.isArray(lieuIntervention) ? lieuIntervention : String(lieuIntervention||'').split(' — ')).map(x=>String(x==null?'':x).trim()).filter(x=>x && x!=='—');
   // (si la référence saisie est déjà le n° du devis, elle n'est pas répétée dans N° COMMANDE)
   const refDevis = estAvoir ? (origine ? 'Facture '+origine.numero : '—') : (devisNum || '—');
   const refCmdClient = String(f.reference_client||'').trim();
@@ -18635,7 +18774,7 @@ function archiverPdfFactureVente(f, bytes){
 // Charge la facture et fabrique son PDF (utilisé par « PDF » et par l'envoi par e-mail). Renvoie {erreur} si la facture n'existe plus.
 async function pdfBytesFactureVente(facId, avantGeneration){
   await entrepriseChargee();
-  const {data:f} = await sb.from('factures_vente').select('*,clients(nom,email,adresse,adresse_livraison,code_postal,ville,conditions_paiement,numero_tva),chantiers_lyneo!chantier_id(nom,numero,adresse,site_intervention),devis(numero)').eq('id',facId).single();
+  const {data:f} = await sb.from('factures_vente').select('*,clients(nom,email,adresse,adresse_livraison,code_postal,ville,conditions_paiement,numero_tva),chantiers_lyneo!chantier_id(nom,numero,adresse,site_intervention,type_centre),devis(numero)').eq('id',facId).single();
   if(!f) return {erreur:'Facture introuvable'};
   const {data:lignes} = await sb.from('lignes_facture_vente').select('*').eq('facture_vente_id',facId).order('ordre');
   const client = f.clients||{};
@@ -18643,11 +18782,7 @@ async function pdfBytesFactureVente(facId, avantGeneration){
 
   // Facture SAV : le lieu d'intervention est le site de l'intervention (le chantier éventuel
   // n'est ici qu'un centre de coûts interne, il ne doit pas apparaître sur la facture du client).
-  let lieuIntervention = f.chantiers_lyneo?.site_intervention || f.chantiers_lyneo?.adresse || f.chantiers_lyneo?.nom || '—';
-  if(f.intervention_id){
-    const {data:iv} = await sb.from('interventions_sav').select('nom_site,adresse_site').eq('id',f.intervention_id).single();
-    lieuIntervention = iv ? [iv.nom_site, iv.adresse_site].filter(Boolean) : [];
-  }
+  const lieuIntervention = await lieuFactureVente(f);        // 08/12 : site de l'intervention ; un centre SAV n'est jamais imprimé
 
   // Note de crédit : on rappelle la facture d'origine (mention obligatoire) et son motif
   const estAvoir = f.type_facture==='avoir';
@@ -19566,6 +19701,7 @@ async function openEditFactureVente(facId){
         ${cvChampHtml('efv-compte', f.compte_vente, {full:true})}
         ${f.type_facture!=='avoir'?`<div class="form-group full"><label class="field-label">Devis facturé <span style="font-weight:400;text-transform:none">(permet de savoir quels devis sont facturés)</span></label>
           <select id="efv-devis" data-ordre="fixe"><option value="">— Aucun devis lié —</option>${devisClient.map(d=>`<option value="${d.id}"${f.devis_id===d.id?' selected':''}>${a(d.numero)} — ${a(d.objet||'')} — ${fmt(d.montant_ht)} HT (${a(STATUT_DV[d.statut]||d.statut)})</option>`).join('')}</select></div>`:''}
+        <div class="form-group full" id="fv-iv-wrap" style="display:none"></div>
         <div class="form-group full"><label class="field-label">Observations</label><textarea id="efv-obs">${a(f.observations)}</textarea></div>
       </div>
       ${clos?`<div class="alert alert-warning" id="efv-cloture" style="margin-top:12px"><i class="ti ti-lock"></i> <span>Période clôturée jusqu'au <strong>${fmtDate(_clotureVentes)}</strong> : le n°, les dates et la référence sont verrouillés. Le statut de paiement, le compte de vente, le devis lié et les observations restent modifiables.</span></div>`:''}
@@ -19592,6 +19728,12 @@ async function openEditFactureVente(facId){
   </div></div>`);
   if(f.type_facture!=='avoir') infoEcheance('efv');
   if(edLignes) renderVenteLignesLibre();
+  window._efvIvAvant = f.intervention_id || null;        // 08/12 : intervention (lieu imprimé) d'une facture d'un centre SAV
+  if(f.type_facture!=='avoir' && f.chantier_id){
+    try{ const rc = await sb.from('chantiers_lyneo').select('id,numero,type_centre').eq('id', f.chantier_id).single();
+      if(rc.data && (estNumeroSav(rc.data) || f.intervention_id)){ await fvIvRemplir({chantierId:String(f.chantier_id), clientId:String(f.client_id||'')}, f.intervention_id);
+        if(clos && el('fv-iv')) el('fv-iv').disabled = true; } }catch(e){}
+  }
 }
 // changement de client dans un brouillon : TVA par défaut du pays et échéance selon ses conditions
 function efvClientChange(){
@@ -19662,6 +19804,8 @@ async function saveEditFactureVente(facId){
     observations: el('efv-obs').value
   };
   if(el('efv-devis')) maj.devis_id = el('efv-devis').value || null;
+  const ivAvant = window._efvIvAvant || null, ivSel = el('fv-iv') ? (el('fv-iv').value || null) : undefined;
+  if(ivSel !== undefined && String(ivSel||'') !== String(ivAvant||'')) maj.intervention_id = ivSel;      // 08/12 : intervention (lieu imprimé)
   // 24/11/2026 : lignes et client d'un brouillon
   let lignesEfv = null, sgEfv = 1;
   if(el('vente-lignes-body') && Array.isArray(window._efvLignesIds)){
@@ -19711,6 +19855,9 @@ async function saveEditFactureVente(facId){
   }
   // les notes de crédit de cette facture suivent son devis
   if(el('efv-devis')){ try{ await sb.from('factures_vente').update({devis_id: maj.devis_id}).eq('facture_origine_id',facId); }catch(e){} }
+  if('intervention_id' in maj){                      // 08/12 : statut de facturation de l'ancienne et de la nouvelle intervention
+    for(const iv of [ivAvant, maj.intervention_id]) if(iv){ try{ signalerMajStatutIntervention(await synchroniserStatutFacturationIntervention(iv)); }catch(e){} }
+  }
   if(lignesEfv){ try{ const r = await sb.from('factures_vente').select('intervention_id').eq('id', facId).single(); if(r.data && r.data.intervention_id) signalerMajStatutIntervention(await synchroniserStatutFacturationIntervention(r.data.intervention_id)); }catch(e){} }
   lancerMajPointagesFacturation({factureId:facId});
   showToast(valide ? (avant.type_facture==='avoir'?'Note de crédit validée':'Facture validée')+' — numéro '+valide : 'Facture modifiée — '+numero);
