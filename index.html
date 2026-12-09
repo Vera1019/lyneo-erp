@@ -2,7 +2,7 @@
 <html lang="fr" spellcheck="true">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-09-2500e88"/>
+<meta name="lyneo-build" content="BUILD:2026-12-09-5d65cc2"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -3171,7 +3171,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-09-2500e88';
+const APP_BUILD = 'BUILD:2026-12-09-5d65cc2';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -3574,6 +3574,28 @@ function cgFeriesLux(y){
   return o;
 }
 const cgFeriesPlage = (y1, y2) => { let o = {}; for(let y=y1; y<=y2; y++) Object.assign(o, cgFeriesLux(y)); return o; };
+// ── 09/12/2026 (Vera) : JOUR FÉRIÉ TOMBANT UN SAMEDI OU UN DIMANCHE → heures de récupération, automatiquement ─────────────────
+// Réglage parametres_app 'conges_feries_weekend' = {depuis:'AAAA-MM-JJ', heures:{employe_id: h}} (aucun SQL) :
+//  · depuis : les fériés week-end AVANT cette date ne sont pas ajoutés (déjà compris dans les soldes saisis / la fiche de salaire) ;
+//  · heures : heures accordées par férié à un salarié (temps partiel : 32 h/sem. → 6,4 h ; 0 = aucun droit). Défaut : 8 h.
+// Le salarié doit être présent ce jour-là (embauche ≤ jour ≤ sortie). Les salariés « sans congés » (indépendants) ne sont jamais concernés.
+const CG_FW_DEPUIS_DEFAUT = '2026-12-01';
+function cgFeriesWeekend(y){
+  const f = cgFeriesLux(y);
+  return Object.keys(f).sort().filter(d=>{ const wd = new Date(d+'T12:00:00').getDay(); return wd === 0 || wd === 6; })
+    .map(d=>({d, nom:f[d], jour:new Date(d+'T12:00:00').getDay() === 6 ? 'samedi' : 'dimanche'}));
+}
+function cgFwHeuresEmp(e, cfg){
+  const h = cfg && cfg.heures ? cfg.heures[String(e && e.id)] : undefined;
+  return (h === undefined || h === null || h === '' || !isFinite(Number(h))) ? CG_HJ : Math.max(0, Number(h));
+}
+// Heures de récupération dues à e pour l'année y : {heures, jours:[{d, nom, jour, h}], hj}
+function cgFeriesWeekendEmp(e, y, cfg){
+  const depuis = (cfg && /^\d{4}-\d{2}-\d{2}$/.test(cfg.depuis||'')) ? cfg.depuis : CG_FW_DEPUIS_DEFAUT, hj = cgFwHeuresEmp(e, cfg);
+  const deb = e && e.date_embauche ? cgJ10(e.date_embauche) : null, fin = e && e.date_sortie ? cgJ10(e.date_sortie) : null;
+  const jours = cgFeriesWeekend(y).filter(x=>x.d >= depuis && (!deb || x.d >= deb) && (!fin || x.d <= fin)).map(x=>({...x, h:hj}));
+  return {heures: cgArr(hj * jours.length), jours, hj};
+}
 // Heures par jour d'un congé (anciens congés encodés en jours : 8 h, demi-journée = 4 h)
 const cgHJ = c => (c && c.heures_jour != null && c.heures_jour !== '') ? Number(c.heures_jour) : CG_HJ;
 // Jours comptés d'un congé : [{d, h}] — lundi→vendredi hors fériés
@@ -3657,10 +3679,12 @@ function cgSoldeEmp(e, conges, droits, y, feries, aujourdhui, prof){
     if(j.d.slice(0,4) !== String(y) || (recRep && j.d <= recRep.date)) return;
     recPris += j.h;
   }));
-  const recTotal = cgArr(recDroit + recReport);
-  if(recRep) recPris += recTotal - recRep.solde;
+  const fw = cgFeriesWeekendEmp(e, y, (typeof _cg !== 'undefined' && _cg) ? _cg.fw : null);
+  const recTotal = cgArr(recDroit + fw.heures + recReport);
+  const fwApres = recRep ? cgArr(fw.jours.filter(x=>x.d > recRep.date).reduce((t,x)=>t+x.h, 0)) : 0;
+  if(recRep) recPris += (recTotal - fwApres) - recRep.solde;
   recPris = cgArr(recPris);
-  const recup = {droit:recDroit, report:recReport, total:recTotal, reprise:recRep, pris:recPris, restant:cgArr(recTotal - recPris)};
+  const recup = {droit:recDroit, feries:fw, report:recReport, total:recTotal, reprise:recRep, pris:recPris, restant:cgArr(recTotal - recPris)};
   return {e, d, droit, auto, mois:pr.mois, report, reportAuto, total, reprise, pris, prevus, restant: cgArr(total - pris - prevus), autres, recup};
 }
 const cgSoldes = (emps, conges, droits, y, feries, aujourdhui) => (emps||[]).map(e=>cgSoldeEmp(e, conges, droits, y, feries, aujourdhui));
@@ -3695,6 +3719,9 @@ async function cgCharger(){
   // 02/12 : salariés sans droit aux congés (indépendants…) retirés des listes — parametres_app 'conges_exclus' = {ids:[…]}
   try{ const rx = await sb.from('parametres_app').select('valeur_json').eq('cle','conges_exclus'); const v = !rx.error && rx.data && rx.data[0] && rx.data[0].valeur_json;
        _cg.exclus = new Set(((v && Array.isArray(v.ids)) ? v.ids : []).map(String)); }catch(e){ _cg.exclus = new Set(); }
+  try{ const rf = await sb.from('parametres_app').select('valeur_json').eq('cle','conges_feries_weekend'); const v = !rf.error && rf.data && rf.data[0] && rf.data[0].valeur_json;
+       _cg.fw = (v && typeof v === 'object') ? {depuis:v.depuis||CG_FW_DEPUIS_DEFAUT, heures:(v.heures && typeof v.heures === 'object') ? v.heures : {}} : {depuis:CG_FW_DEPUIS_DEFAUT, heures:{}}; }
+  catch(e){ _cg.fw = {depuis:CG_FW_DEPUIS_DEFAUT, heures:{}}; }
   _cg.erreur = ''; _cg.sqlManque = false; _cg.sqlMaj = false;
   try{
     // depuis la 1re année (report automatique d'une année sur l'autre) jusqu'à janvier de l'année suivante
@@ -3889,7 +3916,9 @@ function cgHtmlSoldes(){
   const th = t => '<th style="padding:8px 10px;text-align:right;white-space:nowrap">'+t+'</th>';
   const lig = rows.map(r=>{
     const autres = Object.entries(r.autres).filter(([k])=>k!=='maladie' && k!=='recuperation').map(([k,v])=>CG_TYPES[k].court+' '+cgNb(v)+' h').join(' · ');
-    const rc = r.recup, rcTitre = 'Récupération '+y+' : droit '+cgNb(rc.droit)+' h'+(avecReport ? ' + report '+cgNb(rc.report)+' h' : '')+(rc.reprise ? ' — solde fiche de salaire '+cgNb(rc.reprise.solde)+' h au '+cgDateFr(rc.reprise.date) : '');
+    const rc = r.recup, rcTitre = 'Récupération '+y+' : droit saisi '+cgNb(rc.droit)+' h'
+      + (rc.feries.jours.length ? ' + fériés tombant un week-end '+cgNb(rc.feries.heures)+' h ('+rc.feries.jours.map(x=>cgDateFr(x.d).slice(0,5)+' '+x.nom).join(', ')+')' : '')
+      + (avecReport ? ' + report '+cgNb(rc.report)+' h' : '')+(rc.reprise ? ' — solde fiche de salaire '+cgNb(rc.reprise.solde)+' h au '+cgDateFr(rc.reprise.date) : '');
     return '<tr class="cg-solde" data-emp="'+escHtml(String(r.e.id))+'">'
       + '<td class="cg-fige" style="padding:7px 10px;font-weight:600;white-space:nowrap">'+escHtml(cgNomEmp(r.e))+'</td>'
       + '<td class="cg-droit" style="padding:7px 10px;text-align:right" title="'+(r.auto ? escHtml(CG_DROIT_DEFAUT+' j × '+CG_HJ+' h × '+r.mois+'/12 mois de présence') : 'Droit fixé à la main')+'">'+cgNb(r.droit)+(r.auto && r.mois<12 ? ' <span style="color:var(--gray-4);font-size:11px">(prorata '+r.mois+'/12)</span>' : '')+(r.auto ? '' : ' <i class="ti ti-pencil" style="font-size:11px;color:var(--gray-4)"></i>')+'</td>'
@@ -3899,7 +3928,8 @@ function cgHtmlSoldes(){
       + '<td style="padding:7px 10px;text-align:right">'+cgNb(r.pris)+'</td>'
       + '<td style="padding:7px 10px;text-align:right">'+cgNb(r.prevus)+'</td>'
       + '<td class="cg-restant" style="padding:7px 10px;text-align:right;font-weight:700;color:'+(r.restant<0?'var(--red)':'#065F46')+'">'+cgNb(r.restant)+' <span style="color:var(--gray-4);font-size:11px;font-weight:400">('+cgNb(r.restant/CG_HJ)+' j)</span></td>'
-      + '<td class="cg-rec-droit" style="padding:7px 10px;text-align:right;border-left:2px solid var(--gray-3);color:#0D9488" title="'+escHtml(rcTitre)+'">'+cgNb(rc.total)+'</td>'
+      + '<td class="cg-rec-droit" style="padding:7px 10px;text-align:right;border-left:2px solid var(--gray-3);color:#0D9488" title="'+escHtml(rcTitre)+'">'+cgNb(rc.total)
+      + (rc.feries.heures > 0 ? ' <span class="cg-rec-fw" style="color:var(--gray-4);font-size:11px" title="Fériés tombant un week-end">(dont '+cgNb(rc.feries.heures)+' férié'+(rc.feries.jours.length>1?'s':'')+')</span>' : '')+'</td>'
       + '<td class="cg-rec-pris" style="padding:7px 10px;text-align:right;color:#0D9488">'+cgNb(rc.pris)+'</td>'
       + '<td class="cg-rec-restant" style="padding:7px 10px;text-align:right;font-weight:700;color:'+(rc.restant<0?'var(--red)':'#0D9488')+'">'+cgNb(rc.restant)+'</td>'
       + '<td style="padding:7px 10px;text-align:right;color:#EA580C;border-left:2px solid var(--gray-3)">'+(r.autres.maladie ? cgNb(r.autres.maladie) : '')+'</td>'
@@ -3909,12 +3939,53 @@ function cgHtmlSoldes(){
   }).join('');
   const nbCol = 11 + (avecReport?1:0) + (avecReprise?1:0) + (g?1:0);
   return cgBarreFiltres('Soldes '+y)
+    + cgHtmlFeriesWeekend(y, g)
     + '<div class="card"><div class="table-wrap"><table id="cg-soldes" style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:var(--gray-1)">'
     + '<th class="cg-fige" style="padding:8px 10px;text-align:left;background:var(--gray-1)">Salarié</th>'+th('Droit '+y+' (h)')+(avecReport ? th('Report '+(y-1)+' (h)') : '')+th('Total (h)')+(avecReprise ? '<th style="padding:8px 10px;text-align:right;white-space:normal;max-width:90px;line-height:1.25" title="Solde de congés relevé sur la fiche de salaire, à la date indiquée">Fiche de salaire (h)</th>' : '')+th('Pris au '+cgDateFr(auj).slice(0,5))+th('Planifiés')+th('Restant au 31/12 (h)')+'<th style="padding:8px 10px;text-align:right;white-space:nowrap;border-left:2px solid var(--gray-3);color:#0D9488">Récup. droit (h)</th>'+th('Récup. prises')+th('Récup. restant')+'<th style="padding:8px 10px;text-align:right;white-space:nowrap;border-left:2px solid var(--gray-3)">Maladie (h)</th>'+'<th style="padding:8px 10px;text-align:left">Autres</th>'+(g?'<th></th>':'')
     + '</tr></thead><tbody>'+(lig || '<tr><td colspan="'+nbCol+'" style="padding:16px;color:var(--gray-5)">Aucun salarié.</td></tr>')+'</tbody></table></div></div>'
     + '<p style="font-size:12px;color:var(--gray-5);margin-top:6px">Droit par défaut : '+CG_DROIT_DEFAUT+' jours × '+CG_HJ+' h = '+(CG_DROIT_DEFAUT*CG_HJ)+' h par an, au prorata des mois de présence (embauche / sortie de la fiche employé). '
     + (avecReport ? 'Report '+(y-1)+' = restant au 31/12/'+(y-1)+' (modifiable avec ✏). ' : '')
     + 'Avec ✏ : saisissez le solde d\'heures de la fiche de salaire à une date (ex. 30/11) ; le restant = ce solde − les congés après cette date. Seul le « Congé payé » est déduit du restant. Heures à récupérer : droit saisi avec ✏ (+ report automatique dès '+(CG_ANNEE_DEBUT+1)+') − récupérations encodées (prises et prévues). Maladie et autres congés : pour information.</p>';
+}
+function cgHtmlFeriesWeekend(y, g){
+  const cfg = _cg.fw || {depuis:CG_FW_DEPUIS_DEFAUT, heures:{}}, l = cgFeriesWeekend(y), compte = l.filter(x=>x.d >= cfg.depuis);
+  const lib = x => cgDateFr(x.d).slice(0,5)+' '+escHtml(x.nom)+' ('+x.jour+')';
+  const partiels = Object.entries(cfg.heures||{}).filter(([id,h])=>Number(h) !== CG_HJ && _cg.emps.some(e=>String(e.id)===id))
+    .map(([id,h])=>escHtml(cgNomEmp(_cg.emps.find(e=>String(e.id)===id)))+' '+cgNb(h)+' h').join(', ');
+  return '<div class="alert alert-info" id="cg-fw" style="margin-bottom:10px;align-items:flex-start"><i class="ti ti-calendar-event"></i><div style="flex:1">'
+    + '<strong>Jours fériés tombant un week-end en '+y+' :</strong> '
+    + (l.length ? l.map(x=>x.d >= cfg.depuis ? '<span class="cg-fw-jour">'+lib(x)+'</span>' : '<span class="cg-fw-ancien" style="color:var(--gray-5);text-decoration:line-through" title="Avant le '+cgDateFr(cfg.depuis)+' : déjà compris dans les soldes saisis">'+lib(x)+'</span>').join(' · ') : 'aucun')
+    + (compte.length ? ' — <strong>+'+cgNb(CG_HJ)+' h de récupération</strong> par férié et par salarié présent ce jour-là, ajoutées automatiquement à « Récup. droit »' : '')
+    + '<div style="font-size:12px;color:var(--gray-6);margin-top:3px">Comptés à partir du '+cgDateFr(cfg.depuis)+' (les précédents sont déjà dans les soldes saisis).'
+    + (partiels ? ' Heures par férié différentes de '+cgNb(CG_HJ)+' h : '+partiels+'.' : '')
+    + ' Temps partiel ou pas de droit : ✏ du salarié.'
+    + (g ? ' <a href="#" id="cg-fw-modifier" onclick="cgOuvrirFeriesWeekend();return false">Changer la date de départ</a>' : '')+'</div></div></div>';
+}
+function cgOuvrirFeriesWeekend(){
+  const cfg = _cg.fw || {depuis:CG_FW_DEPUIS_DEFAUT, heures:{}};
+  showModal(`<div class="modal-overlay"><div class="modal" style="max-width:520px">
+    <div class="modal-header"><h3>Fériés tombant un week-end</h3><button class="modal-close" onclick="closeModal()"><i class="ti ti-x"></i></button></div>
+    <div class="modal-body">
+      <p style="font-size:13px;color:var(--gray-6);margin:0 0 10px">Chaque jour férié légal qui tombe un samedi ou un dimanche ajoute des heures de récupération à chaque salarié présent ce jour-là (8 h par défaut ; temps partiel : ✏ du salarié).</p>
+      <div class="form-group"><label class="field-label" for="cgfw-depuis">Compter les fériés à partir du</label><input id="cgfw-depuis" type="date" value="${escHtml(cfg.depuis)}"/>
+        <span style="font-size:12px;color:var(--gray-5)">Les fériés avant cette date sont supposés déjà compris dans les soldes saisis (fiche de salaire).</span></div>
+      <div class="form-actions"><button class="btn btn-secondary" onclick="closeModal()">Annuler</button><button class="btn btn-primary" id="cgfw-ok" onclick="cgEnregistrerFeriesWeekend({depuis:el('cgfw-depuis').value})"><i class="ti ti-device-floppy"></i> Enregistrer</button></div>
+    </div></div></div>`);
+}
+// Enregistre le réglage (fusion) : {depuis} et/ou {empId, heures} (heures null = revenir au défaut)
+async function cgEnregistrerFeriesWeekend(m){
+  if(!(_cg.acces||{}).gestion){ showToast('Réservé à qui gère les congés', 'error'); return false; }
+  const cfg = {depuis:(_cg.fw||{}).depuis || CG_FW_DEPUIS_DEFAUT, heures:Object.assign({}, (_cg.fw||{}).heures||{})};
+  if(m && m.depuis !== undefined){
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(String(m.depuis||''))){ showToast('Indiquez une date', 'error'); return false; }
+    cfg.depuis = m.depuis;
+  }
+  if(m && m.empId != null){ if(m.heures == null) delete cfg.heures[String(m.empId)]; else cfg.heures[String(m.empId)] = m.heures; }
+  const r = await sb.from('parametres_app').upsert({cle:'conges_feries_weekend', valeur_json:{depuis:cfg.depuis, heures:cfg.heures, maj_par:String((currentUser||{}).email||''), maj_le:new Date().toISOString()}}, {onConflict:'cle'}).select('cle');
+  if(r.error || !(r.data||[]).length){ showToast('Enregistrement impossible : '+escHtml((r.error && r.error.message) || 'droits insuffisants'), 'error'); return false; }
+  _cg.fw = cfg;
+  if(m && m.depuis !== undefined){ closeModal(); showToast('Fériés week-end comptés à partir du '+cgDateFr(cfg.depuis)); await cgCharger(); cgDessiner(); }
+  return true;
 }
 function cgHtmlListe(){
   const y = _cg.annee, a = y+'-01-01', z = y+'-12-31', q = _afNorm(_cg.q||''), fer = cgFeriesPlage(y-1, y+1);
@@ -4100,6 +4171,9 @@ function cgOuvrirDroit(empId){
         <span style="font-size:12px;color:var(--gray-5)">Laissez vide pour reprendre automatiquement le restant de ${y-1}.</span></div>` : ''}
       <div class="form-group"><label class="field-label" for="cgd-recup">Heures à récupérer — droit ${y} (heures)</label><input id="cgd-recup" type="text" inputmode="decimal" value="${d.recup_droit_heures!=null?escHtml(cgNb(d.recup_droit_heures)):''}" placeholder="ex. 16"/>
         <span style="font-size:12px;color:var(--gray-5)">Heures supplémentaires à récupérer (« Récup. » de la fiche de salaire)${y > CG_ANNEE_DEBUT ? ' ; le reste de '+(y-1)+' est ajouté automatiquement' : ''}.</span></div>
+      ${(()=>{ const fw = cgFeriesWeekendEmp(e, y, _cg.fw), h = (_cg.fw && _cg.fw.heures) ? _cg.fw.heures[String(empId)] : undefined;
+        return `<div class="form-group"><label class="field-label" for="cgd-fw">Heures par jour férié tombant un week-end</label><input id="cgd-fw" type="text" inputmode="decimal" value="${h!==undefined && h!==null ? escHtml(cgNb(h)) : ''}" placeholder="${cgNb(CG_HJ)} (journée complète)"/>
+        <span style="font-size:12px;color:var(--gray-5)">Ajoutées automatiquement aux heures à récupérer. Temps partiel : ex. 32 h/semaine → 6,4 ; 0 = pas de droit. Vide = ${cgNb(CG_HJ)} h.${fw.jours.length ? ' En '+y+' : '+fw.jours.map(x=>cgDateFr(x.d).slice(0,5)+' '+escHtml(x.nom)).join(', ')+' → '+cgNb(fw.heures)+' h.' : ''}</span></div>`; })()}
       <div style="border-top:1px solid var(--gray-3);margin:12px 0 10px;padding-top:10px;font-weight:600;font-size:13px"><i class="ti ti-file-invoice"></i> Solde de la fiche de salaire (facultatif)</div>
       <div class="form-grid">
         <div class="form-group"><label class="field-label" for="cgd-date">Solde à la date du</label><input id="cgd-date" type="date" min="${y}-01-01" max="${y}-12-31" value="${escHtml(dateRep)}"/></div>
@@ -4118,6 +4192,8 @@ async function cgEnregistrerDroit(empId){
   const solde = cgNum((el('cgd-solde')||{}).value), date = String((el('cgd-date')||{}).value||'').trim();
   const recup = cgNum((el('cgd-recup')||{}).value), soldeRec = cgNum((el('cgd-solde-rec')||{}).value);
   if(Number.isNaN(recup) || (recup!=null && (recup<0 || recup>1000))) return showToast('Heures à récupérer : un nombre d\'heures entre 0 et 1000', 'error');
+  const fwH = el('cgd-fw') ? cgNum(el('cgd-fw').value) : undefined;
+  if(Number.isNaN(fwH) || (fwH!=null && (fwH<0 || fwH>CG_HJ))) return showToast('Heures par jour férié : entre 0 et '+cgNb(CG_HJ)+' h', 'error');
   if(Number.isNaN(soldeRec) || (soldeRec!=null && (soldeRec<-500 || soldeRec>1000))) return showToast('Solde récup. : un nombre d\'heures entre -500 et 1000', 'error');
   if(Number.isNaN(droit) || (droit!=null && (droit<0 || droit>500))) return showToast('Droit annuel : un nombre d\'heures entre 0 et 500', 'error');
   if(Number.isNaN(report) || (report!=null && (report<-500 || report>500))) return showToast('Report : un nombre d\'heures entre -500 et 500', 'error');
@@ -4128,6 +4204,10 @@ async function cgEnregistrerDroit(empId){
                  recup_droit_heures:recup, recup_solde_reprise_heures:soldeRec, commentaire:String((el('cgd-com')||{}).value||'').trim()||null};
   const r = await sb.from('conges_droits').upsert(ligne, {onConflict:'employe_id,annee'}).select('id');
   if(r.error || !(r.data||[]).length){ const m = (r.error && r.error.message) || 'droits insuffisants'; showToast(/column|schema cache/i.test(m) ? 'Exécutez d\'abord la nouvelle version de « '+CG_SQL+' » dans Supabase' : 'Enregistrement impossible : '+escHtml(m), 'error'); return; }
+  const fwAvant = (_cg.fw && _cg.fw.heures) ? _cg.fw.heures[String(empId)] : undefined, fwAv = (fwAvant===undefined || fwAvant===null) ? null : Number(fwAvant);
+  if(fwH !== undefined && fwH !== fwAv){
+    if(!(await cgEnregistrerFeriesWeekend({empId, heures:fwH}))){ await cgCharger(); cgDessiner(); return; }   // message déjà affiché ; le reste est enregistré
+  }
   closeModal(); showToast('Congés '+y+' enregistrés — '+cgNomEmp(_cg.emps.find(x=>String(x.id)===String(empId))));
   await cgCharger(); cgDessiner();
 }
@@ -4142,8 +4222,8 @@ function cgExporter(){
       const h = cgArr(l.reduce((t,x)=>t+x.j.h,0)); l.forEach(x=>{ if(x.c.type==='conge') tot += x.j.h; }); return CG_TYPES[l[0].c.type].court + (h<CG_HJ ? cgNb(h) : ''); }), cgArr(tot)]); });
   plan.push([]); plan.push(['Légende : '+Object.values(CG_TYPES).map(t=>t.court+' = '+t.lib).join(' · ')+' · lettre seule = '+CG_HJ+' h ; lettre + nombre = heures de la journée (C4 = 4 h) · « · » = week-end / jour férié']);
   const avecReport = y > CG_ANNEE_DEBUT;
-  const sol = [['Salarié','Droit '+y+' (h)'].concat(avecReport ? ['Report '+(y-1)+' (h)'] : []).concat(['Total (h)','Solde fiche de salaire (h)','au','Pris (h)','Planifiés (h)','Restant au 31/12 (h)','Restant (jours de '+CG_HJ+' h)','Récup. droit (h)','Récup. prises (h)','Récup. restant (h)','Maladie (h)','Autres'])];
-  cgSoldes(emps, _cg.conges, _cg.droits, y, fer, cgIso(new Date())).forEach(r=>sol.push([cgNomEmp(r.e), r.droit].concat(avecReport ? [r.report] : []).concat([r.total, r.reprise ? r.reprise.solde : '', r.reprise ? cgDateFr(r.reprise.date) : '', r.pris, r.prevus, r.restant, cgArr(r.restant/CG_HJ), r.recup.total, r.recup.pris, r.recup.restant, r.autres.maladie||0,
+  const sol = [['Salarié','Droit '+y+' (h)'].concat(avecReport ? ['Report '+(y-1)+' (h)'] : []).concat(['Total (h)','Solde fiche de salaire (h)','au','Pris (h)','Planifiés (h)','Restant au 31/12 (h)','Restant (jours de '+CG_HJ+' h)','Récup. droit (h)','dont fériés week-end (h)','Récup. prises (h)','Récup. restant (h)','Maladie (h)','Autres'])];
+  cgSoldes(emps, _cg.conges, _cg.droits, y, fer, cgIso(new Date())).forEach(r=>sol.push([cgNomEmp(r.e), r.droit].concat(avecReport ? [r.report] : []).concat([r.total, r.reprise ? r.reprise.solde : '', r.reprise ? cgDateFr(r.reprise.date) : '', r.pris, r.prevus, r.restant, cgArr(r.restant/CG_HJ), r.recup.total, r.recup.feries.heures, r.recup.pris, r.recup.restant, r.autres.maladie||0,
     Object.entries(r.autres).filter(([k])=>k!=='maladie' && k!=='recuperation').map(([k,v])=>CG_TYPES[k].lib+' '+cgNb(v)+' h').join(', ')])));
   const lst = [['Salarié','Type','Du','Au','Heures par jour','Heures','Commentaire']];
   _cg.conges.filter(c=>cgJ10(c.date_fin)>=y+'-01-01' && cgJ10(c.date_debut)<=y+'-12-31').sort((a,b)=>cgJ10(a.date_debut).localeCompare(cgJ10(b.date_debut)))
