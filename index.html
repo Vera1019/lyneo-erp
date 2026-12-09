@@ -2,7 +2,7 @@
 <html lang="fr" spellcheck="true">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-09-5d65cc2"/>
+<meta name="lyneo-build" content="BUILD:2026-12-09-cb7be7f"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -3171,7 +3171,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-09-5d65cc2';
+const APP_BUILD = 'BUILD:2026-12-09-cb7be7f';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -4288,6 +4288,8 @@ function navigate(page, depuisAdresse){
   if(page==='factures_vente') _fvFiltres = filtresFVVides();
   if(page==='devis') _dvFiltres = dvFiltresVides();
   if(page==='chantiers'){ _chVue = 'actifs'; _chF = filtresChVides(); }   // on arrive toujours sur la liste principale (les archivés : onglet « Chantiers archivés »)
+  if(page==='factures' && typeof _facFiltresAlerte!=='undefined' && _facFiltresAlerte && !(_navPreset && _navPreset.page==='factures')){
+    _facFiltres = filtresFacVides(); _facPage = 1; _facFiltresAlerte = false; }    // 09/12 : revenir par le menu = toutes les factures
   if(typeof _navPreset!=='undefined' && _navPreset){ const p = _navPreset; _navPreset = null; if(p.page===page){ try{ p.appliquer(); }catch(e){} } }   // filtre demandé par une alerte du tableau de bord
   document.querySelectorAll('.nav-item').forEach(n=>n.classList.remove('active'));
   const nav = el('nav-'+page);
@@ -4564,7 +4566,7 @@ async function afficherNotifAnniversaire(){
 }
 
 // 09/12 (Vera) : une alerte du tableau de bord ouvre la liste filtrée sur ce qu'elle compte (« 24 factures fournisseur échues » → ces 24-là)
-let _dashAlertes = [], _navPreset = null;
+let _dashAlertes = [], _navPreset = null, _facFiltresAlerte = false;   // filtre posé par une alerte : ne survit pas au retour par le menu
 function ouvrirAlerteDashboard(k){
   const a = _dashAlertes[k]; if(!a) return;
   _navPreset = a.preset ? {page:a.page, appliquer:a.preset} : null;
@@ -4619,7 +4621,7 @@ async function renderDashboard(){
   // ── ALERTES
   const alertes = [];
   if(facturesEnRetard.length>0) alertes.push({type:'red',icon:'ti-alert-circle',msg:`${facturesEnRetard.length} facture(s) client en retard de paiement`,page:'factures_vente', preset:()=>{ _fvFiltres.statut = 'retard'; }});
-  if(facsFournRetard.length>0) alertes.push({type:'orange',icon:'ti-alert-triangle',msg:`${facsFournRetard.length} facture(s) fournisseur échue(s)`,page:'factures', preset:()=>{ _facFiltres = filtresFacVides(); _facFiltres.paie = 'echue'; _facPage = 1; if(_facSel) _facSel.clear(); }});
+  if(facsFournRetard.length>0) alertes.push({type:'orange',icon:'ti-alert-triangle',msg:`${facsFournRetard.length} facture(s) fournisseur échue(s)`,page:'factures', preset:()=>{ _facFiltres = filtresFacVides(); _facFiltres.paie = 'echue'; _facPage = 1; if(_facSel) _facSel.clear(); _facFiltresAlerte = true; }});
   if(blsAttente>0) alertes.push({type:'blue',icon:'ti-truck-delivery',msg:`${blsAttente} bon(s) de livraison en attente de réception complète`,page:'receptions'});
   if(termAEncaisser.length>0) alertes.push({type:'orange',icon:'ti-cash',msg:`${termAEncaisser.length} chantier(s) terminé(s) avec du solde à encaisser (${fmt(termAEncaisser.reduce((a,x)=>a+x.s.aEncaisser,0))})`,page:'chantiers', preset:()=>{ _chF.sit = 'encaisser'; }});
   if(termRetenue.length>0) alertes.push({type:'blue',icon:'ti-lock',msg:`${termRetenue.length} chantier(s) terminé(s) en attente d'une retenue de garantie (${fmt(termRetenue.reduce((a,x)=>a+x.s.retenue,0))})`,page:'chantiers', preset:()=>{ _chF.sit = 'retenue'; }});
@@ -12528,7 +12530,7 @@ function selectionnerToutesFiltreesFactures(){
 }
 function viderSelectionFactures(){ _facSel.clear(); afficherFactures(); }
 // Changer un filtre vide la sélection : l'action en masse ne touche jamais que ce qui est affiché
-function majFiltreFactures(k, v){ _facFiltres[k] = v; _facSel.clear(); _facPage = 1; afficherFactures(); }
+function majFiltreFactures(k, v){ _facFiltresAlerte = false; _facFiltres[k] = v; _facSel.clear(); _facPage = 1; afficherFactures(); }
 function reinitialiserFiltresFactures(){
   _facFiltres = filtresFacVides(); _facSel.clear(); _facPage = 1; _facTri = null;
   ['fac-recherche','facc-int','facc-num','facc-cmd','facc-four','facc-chantier','facc-paie','fac-type','fac-obs','facc-codes','facc-date-de','facc-date-a','facc-ech-de','facc-ech-a','facc-mont-min','facc-mont-max'].forEach(i=>{ const e=el(i); if(e) e.value=''; });
@@ -26009,6 +26011,170 @@ async function emailClientIntervention(interventionId){
   await sb.from('interventions_sav').update({notif_client:true}).eq('id',i.id);
   openInterventionDetail(i.id);
 }
+// ── DEMANDE DE PO (09/12/2026, Vera) ───────────────────────────────────────────────────────────────────────────────────
+// E-mail au client pour obtenir son bon de commande : récapitulatif PDF (toujours joint) + documents de l'intervention cochés
+// (la feuille de régie est cochée d'office). Même envoi que les factures : direct, brouillon Outlook, .eml, messagerie.
+// Trace : une remarque est ajoutée à l'intervention (« Demande de PO envoyée à … »).
+let _envDPO = null;
+const DPO_REGIE_RE = /r[ée]gi[es]|regie/i;
+function dpoSujet(i){ const site = savSiteLib(i); return 'Demande de bon de commande — intervention ' + (i.ref||'') + (site ? ' — ' + site : '') + ' — LYNEO'; }
+function dpoMessage(i, ht, devis){
+  const site = savSiteLib(i), obj = savObjet(i, devis).court, date = i.date_intervention ? fmtDate(i.date_intervention) : '';
+  return `Bonjour,\n\nNous avons réalisé l'intervention n° ${i.ref||''}${date ? ' du '+date : ''}${site ? ' ('+site+')' : ''}${obj ? ' : '+obj : ''}.\n\n`
+    + `Afin de pouvoir établir la facture, merci de nous transmettre votre bon de commande (PO)${ht != null ? " d'un montant de "+envfvSansEspaceInsecable(fmt(ht))+' HT' : ''}, en indiquant notre référence ${i.ref||''}.\n\n`
+    + `Vous trouverez ci-joint le récapitulatif de l'intervention ainsi que la feuille de régie.\n\n${signatureEmail()}`;
+}
+async function demandePOIntervention(interventionId){
+  const {data:i} = await sb.from('interventions_sav').select('*,clients(nom,email)').eq('id', interventionId).single();
+  if(!i){ showToast('Intervention introuvable', 'error'); return; }
+  const an = await sb.from('anexos_intervention').select('id,categorie,nome_ficheiro,url,tamanho,tipo,created_at').eq('intervention_id', interventionId).order('created_at', {ascending:true});
+  const docs = (an.data||[]).filter(d=>d.url && /^https?:\/\//i.test(d.url));
+  const regie = docs.filter(d=>d.categorie!=='photo' && DPO_REGIE_RE.test(d.nome_ficheiro||''));
+  const coche = d => regie.length ? regie.includes(d) : d.categorie!=='photo';      // aucune « régie » dans le nom : tous les documents (pas les photos)
+  const mon = _envDPO = {id:interventionId, i, pdf:null, ht:null, devis:null, erreur:null, docs:docs.map((d,k)=>({...d, k, coche:coche(d)})), extras:[], suiv:1, pret:null, lectureDocsKo:!!an.error};
+  mon.pret = pdfBytesInterventionSav(interventionId).then(x=>{
+      if(x.erreur) throw new Error(x.erreur);
+      mon.pdf = {bytes:x.bytes, nom:x.nom}; mon.ht = x.ht; mon.devis = x.devis;
+      if(_envDPO!==mon) return;
+      const e = el('envdpo-pj'); if(e) e.innerHTML = '<i class="ti ti-paperclip"></i> <strong>'+escHtml(x.nom)+'</strong> — '+envfvTaille(x.bytes.length)+' — joint automatiquement';
+      const c = el('envdpo-corps'); if(c && !c.dataset.modifie) c.value = dpoMessage(i, x.ht, x.devis);
+      dpoRendre();
+    }).catch(err=>{ mon.erreur = err; const e = el('envdpo-pj'); if(_envDPO===mon && e) e.innerHTML = '<span style="color:var(--red)"><i class="ti ti-alert-circle"></i> Le récapitulatif PDF n\'a pas pu être généré : '+escHtml(err.message||err)+'</span>'; });
+  const dest = [i.email, i.clients && i.clients.email].map(x=>String(x||'').trim()).find(x=>EMAIL_RE.test(x)) || '';
+  let c = el('envoi-dpo-container');
+  if(!c){ c = document.createElement('div'); c.id = 'envoi-dpo-container'; document.body.appendChild(c); }
+  const bouton = (id, cls, icone, titre, aide, clic) => `<div style="margin-bottom:10px"><button type="button" class="btn ${cls}" id="${id}" onclick="${clic}" style="width:100%;justify-content:center"><i class="ti ${icone}"></i> ${titre}</button><div style="font-size:12px;color:var(--gray-5);margin-top:3px">${aide}</div></div>`;
+  c.innerHTML = `<div class="modal-overlay" style="z-index:300" onclick="if(event.target===this)fermerEnvoiDPO()"><div class="modal" style="max-width:680px">
+    <div class="modal-header"><h3><i class="ti ti-file-certificate"></i> Demande de PO — ${escHtml(i.ref||'')}</h3><button class="modal-close" onclick="fermerEnvoiDPO()"><i class="ti ti-x"></i></button></div>
+    <div class="modal-body">
+      <div class="form-group"><label class="field-label" for="envdpo-a">À (client${i.clients&&i.clients.nom ? ' — '+escHtml(i.clients.nom) : ''})</label>
+        <input id="envdpo-a" type="text" value="${escHtml(dest)}" placeholder="achats@client.lu" autocomplete="off"/>
+        ${dest ? '' : '<div id="envdpo-sans-adresse" style="font-size:12px;color:var(--orange);margin-top:4px"><i class="ti ti-alert-triangle"></i> Aucune adresse e-mail sur l\'intervention ni sur la fiche du client : saisissez-la ici.</div>'}</div>
+      <div class="form-group"><label class="field-label" for="envdpo-cc">Cc (facultatif — plusieurs adresses séparées par « ; » ou une virgule)</label><input id="envdpo-cc" type="text" value="" autocomplete="off"/></div>
+      <div class="form-group"><label class="field-label" for="envdpo-sujet">Objet</label><input id="envdpo-sujet" value="${escHtml(dpoSujet(i))}" autocomplete="off"/></div>
+      <div class="form-group"><label class="field-label" for="envdpo-corps">Message</label><textarea id="envdpo-corps" rows="9" oninput="this.dataset.modifie='1'">${escHtml(dpoMessage(i, null, null))}</textarea></div>
+      <div id="envdpo-pj" style="font-size:13px;background:var(--gray-1);border:1px solid var(--gray-3);border-radius:var(--radius-sm);padding:8px 12px;margin-bottom:10px"><i class="ti ti-loader"></i> Préparation du récapitulatif PDF…</div>
+      <div style="margin-bottom:6px"><strong style="font-size:13px">Documents de l'intervention à joindre</strong></div>
+      <div id="envdpo-docs"></div>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:6px 0 12px">
+        <label class="btn btn-secondary btn-sm" for="envdpo-fichiers" style="cursor:pointer"><i class="ti ti-paperclip"></i> Ajouter des fichiers…</label>
+        <input id="envdpo-fichiers" type="file" multiple onchange="dpoAjouter(this)" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0"/>
+        <span id="envdpo-total" style="font-size:12px;color:var(--gray-5)"></span>
+      </div>
+      ${bouton('envdpo-envoyer','btn-primary','ti-send','Envoyer maintenant (récapitulatif + documents)',envoiAide(),'dpoEnvoyer()')}
+      ${htmlEnvoiStatut('envdpo')}
+      ${bouton('envdpo-brouillon','btn-secondary','ti-mail-opened','Créer le brouillon Outlook (récapitulatif + documents)',brouillonAide(),'dpoBrouillon()')}
+      ${htmlBrouillonStatut('envdpo')}
+      ${bouton('envdpo-eml','btn-secondary','ti-mail-forward','E-mail prêt à envoyer (.eml)',"Télécharge un fichier <strong>.eml</strong> : double-cliquez dessus et Outlook l'ouvre avec le destinataire, l'objet, le texte et les pièces jointes.",'dpoEml()')}
+      <details style="margin:0 0 10px"><summary style="cursor:pointer;font-size:12.5px;color:var(--gray-6);margin-bottom:8px">Autres options — les pièces ne sont pas jointes automatiquement</summary>
+      ${bouton('envdpo-mailto','btn-ghost','ti-external-link','Ouvrir ma messagerie (sans pièces jointes)',"Le récapitulatif est téléchargé et le message ouvert ; glissez le PDF et la feuille de régie dedans.",'dpoMailto()')}
+      </details>
+      <div class="form-actions" style="margin-top:4px"><button class="btn btn-secondary" onclick="fermerEnvoiDPO()">Fermer</button></div>
+    </div></div></div>`;
+  dpoRendre();
+  const a = el('envdpo-a'); if(a && !dest) a.focus();
+}
+function fermerEnvoiDPO(){ const c = el('envoi-dpo-container'); if(c) c.innerHTML = ''; _envDPO = null; }
+const dpoTotal = () => _envDPO ? (_envDPO.pdf ? _envDPO.pdf.bytes.length : 0) + _envDPO.docs.filter(d=>d.coche).reduce((t,d)=>t+(Number(d.tamanho)||0), 0) + _envDPO.extras.reduce((t,x)=>t+x.file.size, 0) : 0;
+function dpoRendre(){
+  const mon = _envDPO; if(!mon) return;
+  const l = el('envdpo-docs');
+  if(l) l.innerHTML = (mon.lectureDocsKo ? '<div style="font-size:12px;color:var(--red);margin-bottom:6px"><i class="ti ti-alert-circle"></i> Documents de l\'intervention illisibles : ajoutez la feuille de régie avec « Ajouter des fichiers ».</div>' : '')
+    + (mon.docs.length ? mon.docs.map(d=>`<label class="envdpo-doc" data-k="${d.k}" style="display:flex;gap:8px;align-items:center;font-size:13px;margin:3px 0;cursor:pointer"><input type="checkbox" style="width:auto;margin:0"${d.coche?' checked':''} onchange="dpoCocher(${d.k}, this.checked)"/> <i class="ti ${d.categorie==='photo'?'ti-photo':'ti-file'}"></i> <span>${escHtml(d.nome_ficheiro||'document')}</span>${d.tamanho ? ' <small style="color:var(--gray-5)">'+envfvTaille(Number(d.tamanho)||0)+'</small>' : ''}</label>`).join('') : '')
+    + (!mon.docs.some(d=>d.coche && d.categorie!=='photo') && !mon.extras.length ? '<div id="envdpo-sans-regie" style="font-size:12px;color:var(--orange);margin:4px 0"><i class="ti ti-alert-triangle"></i> Aucune feuille de régie jointe : ajoutez-la dans les documents de l\'intervention ou ici avec « Ajouter des fichiers ».</div>' : '')
+    + mon.extras.map(x=>`<div class="envdpo-extra" data-x="${x.id}" style="display:flex;gap:8px;align-items:center;font-size:13px;margin:3px 0"><i class="ti ti-paperclip"></i> <span>${escHtml(x.file.name)}</span> <small style="color:var(--gray-5)">${envfvTaille(x.file.size)}</small><button type="button" class="btn btn-ghost btn-sm" onclick="dpoRetirer(${x.id})" title="Retirer"><i class="ti ti-x"></i></button></div>`).join('');
+  const t = el('envdpo-total'); if(t) t.textContent = 'Pièces jointes : '+envfvTaille(dpoTotal())+' sur '+envfvTaille(ENV_FV_MAX_TOTAL)+' maximum';
+}
+function dpoCocher(k, v){ const mon = _envDPO; if(!mon) return; const d = mon.docs.find(x=>x.k===k); if(d) d.coche = !!v; dpoRendre(); }
+function dpoAjouter(input){
+  const mon = _envDPO; if(!mon) return;
+  const fichiers = Array.from((input && input.files) || []); if(input) input.value = '';
+  const refus = [];
+  fichiers.forEach(file=>{
+    if(mon.extras.length >= ENV_FV_MAX_FICHIERS){ refus.push(file.name+' (maximum '+ENV_FV_MAX_FICHIERS+' fichiers)'); return; }
+    if(!file.size){ refus.push(file.name+' (fichier vide)'); return; }
+    if(dpoTotal() + file.size > ENV_FV_MAX_TOTAL){ refus.push(file.name+' (dépasserait '+envfvTaille(ENV_FV_MAX_TOTAL)+' au total)'); return; }
+    mon.extras.push({id:mon.suiv++, file});
+  });
+  if(refus.length) showToast('Non ajouté : '+refus.join(' ; '), 'error');
+  dpoRendre();
+}
+function dpoRetirer(id){ const mon = _envDPO; if(!mon) return; mon.extras = mon.extras.filter(x=>x.id!==id); dpoRendre(); }
+function dpoLire(exigerAdresse){
+  const a = adressesEmail((el('envdpo-a')||{}).value), cc = adressesEmail((el('envdpo-cc')||{}).value);
+  if(exigerAdresse && !a.length){ showToast("Saisissez l'adresse e-mail du client", 'error'); const x = el('envdpo-a'); if(x) x.focus(); return null; }
+  const m1 = a.find(x=>!EMAIL_RE.test(x)); if(m1){ showToast('Adresse e-mail invalide : '+m1, 'error'); return null; }
+  const m2 = cc.find(x=>!EMAIL_RE.test(x)); if(m2){ showToast('Adresse e-mail invalide (Cc) : '+m2, 'error'); return null; }
+  return {a, cc, sujet:((el('envdpo-sujet')||{}).value||'').replace(/[\r\n]+/g,' ').trim() || dpoSujet(_envDPO.i), corps:(el('envdpo-corps')||{}).value||''};
+}
+// Récapitulatif + documents cochés (téléchargés depuis le stockage) + fichiers ajoutés ; null (+ message) si quelque chose manque
+async function dpoPieces(){
+  const mon = _envDPO; if(!mon) return null;
+  await mon.pret.catch(()=>{});
+  if(mon.erreur || !mon.pdf){ showToast('Récapitulatif PDF : '+((mon.erreur&&mon.erreur.message)||'erreur inconnue'), 'error'); return null; }
+  if(dpoTotal() > ENV_FV_MAX_TOTAL){ showToast('Les pièces jointes dépassent '+envfvTaille(ENV_FV_MAX_TOTAL)+' : décochez ou retirez un fichier', 'error'); return null; }
+  const pieces = [{nom:mon.pdf.nom, type:'application/pdf', octets:mon.pdf.bytes}];
+  for(const d of mon.docs.filter(x=>x.coche)){
+    try{
+      const r = await fetch(d.url); if(!r.ok) throw new Error('HTTP '+r.status);
+      const o = new Uint8Array(await r.arrayBuffer()); if(!o.length) throw new Error('fichier vide');
+      pieces.push({nom:d.nome_ficheiro||'document', type:d.tipo||r.headers.get('content-type')||'application/octet-stream', octets:o});
+    }catch(e){ showToast('Le document « '+(d.nome_ficheiro||'')+' » n\'a pas pu être lu ('+((e&&e.message)||e)+') : rien n\'a été envoyé — décochez-le ou réessayez', 'error'); return null; }
+  }
+  for(const x of mon.extras) pieces.push({nom:x.file.name, type:x.file.type, octets:new Uint8Array(await x.file.arrayBuffer())});
+  if(pieces.reduce((t,p)=>t+p.octets.length, 0) > ENV_FV_MAX_TOTAL){ showToast('Les pièces jointes dépassent '+envfvTaille(ENV_FV_MAX_TOTAL)+' : décochez ou retirez un fichier', 'error'); return null; }
+  mon.dernieres = pieces.map(p=>p.nom);
+  return pieces;
+}
+// Trace dans les remarques de l'intervention (jamais bloquant)
+async function dpoTracer(texte){
+  const mon = _envDPO; if(!mon) return;
+  try{ await sb.from('remarques_intervention').insert({intervention_id:mon.id, texte, cree_par:(currentUser||{}).id}); }catch(e){}
+}
+const dpoPiecesLib = () => { const n = ((_envDPO && _envDPO.dernieres) || []).length; return n ? ' — '+n+' pièce'+(n>1?'s':'')+' jointe'+(n>1?'s':'')+' : '+_envDPO.dernieres.join(', ') : ''; };
+async function dpoEnvoyer(){
+  const d = dpoLire(true); if(!d) return;
+  if(!envoiConfirme('envdpo', d.a)) return;
+  const b = el('envdpo-envoyer'); if(b) b.disabled = true;
+  try{
+    const r = await envoiDirectOutlook({destinataires:d.a, cc:d.cc, sujet:d.sujet, corps:d.corps, pieces:dpoPieces});
+    if(!r) return;
+    afficherEnvoiStatut('envdpo', r, d.a); showToast(msgEnvoi(r, d.a));
+    await dpoTracer('Demande de PO envoyée à '+d.a.join(', ')+dpoPiecesLib());
+  }catch(e){ envoiEchec('envdpo', e); }
+  finally{ const b2 = el('envdpo-envoyer'); if(b2) b2.disabled = false; }
+}
+async function dpoBrouillon(){
+  const d = dpoLire(true); if(!d) return;
+  const b = el('envdpo-brouillon'); if(b) b.disabled = true;
+  try{
+    const r = await brouillonOutlook({destinataires:d.a, cc:d.cc, sujet:d.sujet, corps:d.corps, pieces:dpoPieces});
+    if(!r) return;
+    afficherBrouillonStatut('envdpo', r); showToast(msgBrouillon(r)); ouvrirBrouillonWeb(r);
+    await dpoTracer('Demande de PO préparée (brouillon Outlook) pour '+d.a.join(', ')+dpoPiecesLib());
+  }catch(e){ showToast('Erreur : '+((e&&e.message)||e), 'error'); }
+  finally{ const b2 = el('envdpo-brouillon'); if(b2) b2.disabled = false; }
+}
+async function dpoEml(){
+  const d = dpoLire(true); if(!d) return;
+  const b = el('envdpo-eml'); if(b) b.disabled = true;
+  try{
+    const pieces = await dpoPieces(); if(!pieces) return;
+    const nomEml = 'Demande-PO-' + String(_envDPO.i.ref||'intervention').replace(/[^A-Za-z0-9._-]+/g,'_') + '.eml';
+    await baixarBytes(construireEmlPJ({destinataires:d.a, cc:d.cc, sujet:d.sujet, corps:d.corps, pieces}), nomEml, 'message/rfc822');
+    showToast('E-mail créé : ouvrez le fichier « '+nomEml+' » (double-clic) — '+pieces.length+' pièce'+(pieces.length>1?'s':'')+' jointe'+(pieces.length>1?'s':'')+', il ne reste qu\'à envoyer');
+    await dpoTracer('Demande de PO préparée (fichier .eml) pour '+d.a.join(', ')+dpoPiecesLib());
+  }catch(e){ showToast('Erreur : '+((e&&e.message)||e), 'error'); }
+  finally{ const b2 = el('envdpo-eml'); if(b2) b2.disabled = false; }
+}
+async function dpoMailto(){
+  const d = dpoLire(true); if(!d) return;
+  const mon = _envDPO; await mon.pret.catch(()=>{});
+  if(mon.erreur || !mon.pdf){ showToast('Récapitulatif PDF : '+((mon.erreur&&mon.erreur.message)||'erreur inconnue'), 'error'); return; }
+  await baixarPdfBytes(mon.pdf.bytes, mon.pdf.nom);
+  setTimeout(()=>{ ouvrirLienMailto(`mailto:${d.a.join(',')}?${d.cc.length ? 'cc='+encodeURIComponent(d.cc.join(','))+'&' : ''}subject=${encodeURIComponent(d.sujet)}&body=${encodeURIComponent(d.corps)}`);
+    showToast('Joignez le récapitulatif téléchargé « '+mon.pdf.nom+' » et la feuille de régie au message (glissez-les dedans)'); }, 300);
+}
 // Lien Google Maps vers l'adresse du site (s'ouvre d'un clic sur le téléphone) ; vide sans adresse
 function lienMapsIntervention(i){
   const a = String((i && i.adresse_site) || '').trim();
@@ -26187,6 +26353,7 @@ async function openInterventionDetail(interventionId){
         ${typeof dfBtnHtml==='function' ? dfBtnHtml('intervention', i.id, !['terminee','facturee_partiel','facturee'].includes(i.statut), 'btn-secondary') : ''}
         <button class="btn btn-ghost" onclick="closeModal();editInterventionById('${i.id}')"><i class="ti ti-edit"></i> Modifier</button>
         <button class="btn btn-secondary" id="int-btn-pdf-client" onclick="downloadPDF_InterventionSav('${i.id}')" title="PDF pour le client : lignes, totaux et total (sans coûts ni remarques internes)"><i class="ti ti-file-type-pdf"></i> PDF client</button>
+        <button class="btn btn-secondary" id="int-btn-demande-po" onclick="demandePOIntervention('${i.id}')" title="E-mail au client pour demander son bon de commande (PO) : récapitulatif PDF + feuille de régie joints"><i class="ti ti-file-certificate"></i> Demande de PO</button>
         <button class="btn btn-secondary" onclick="emailClientIntervention('${i.id}')"><i class="ti ti-mail"></i> Email client</button>
         <button class="btn btn-secondary" onclick="emailTechnicienIntervention('${i.id}')"><i class="ti ti-mail"></i> Email technicien</button>
         <button class="btn btn-danger" onclick="deleteIntervention('${i.id}')"><i class="ti ti-trash"></i> Supprimer</button>
@@ -26213,7 +26380,7 @@ async function openInterventionDetail(interventionId){
       </div>
       <div style="margin:10px 0 20px">
         ${documents.map(d=>`<div style="display:flex;align-items:center;justify-content:space-between;padding:8px 12px;border:1px solid var(--gray-3);border-radius:var(--radius);margin-bottom:6px;background:#fff">
-          <span style="font-size:13px"><i class="ti ti-file"></i> ${d.nome_ficheiro}</span>
+          <span style="font-size:13px"><i class="ti ti-file"></i> ${escHtml(d.nome_ficheiro||'')}</span>
           <div style="display:flex;gap:6px">
             <a href="${d.url}" target="_blank" class="btn btn-secondary btn-sm"><i class="ti ti-eye"></i></a>
             <button class="btn btn-danger btn-sm" onclick="deleteAnexoIntervention('${d.id}','${interventionId}')"><i class="ti ti-trash"></i></button>
@@ -29980,7 +30147,11 @@ function configPdfInterventionSav(i, lignes, client, devis){
       {label:'Devis', value:(devis && devis.numero) || '—'},
       {label:'Technicien', value:(i.employes_rh ? nomPers(i.employes_rh) : (i.technicien_nom || '')) || '—'}
     ],
-    boxesBas: lieu.length ? [{label:"Lieu d'intervention", lines:lieu}] : null,
+    boxesBas: (()=>{ const b = [];                      // 09/12 (Vera) : l'objet de l'intervention à côté du lieu
+      if(lieu.length) b.push({label:"Lieu d'intervention", lines:lieu});
+      const ob = savObjet(i, devis).complet.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).slice(0, 5);
+      if(ob.length) b.push({label:'Objet', lines:ob});
+      return b.length ? b : null; })(),
     sectionTitle: 'Détail des prestations & fournitures',
     table: {
       columns: (avecRef ? [{header:'Réf. article', width:80, align:'left'}] : []).concat([
@@ -30007,7 +30178,7 @@ async function pdfBytesInterventionSav(interventionId){
   const dcPdf = i.devis_id ? await devisEstDeChantier(i.devis_id) : {ok:true, oui:false};
   if(!dcPdf.ok) return {erreur:'Devis illisible : ' + (dcPdf.erreur||'')};
   if(i.devis_id && !dcPdf.oui){
-    const dv = await sb.from('devis').select('id,numero').eq('id', i.devis_id).single(); devis = dv.data || null;
+    const dv = await sb.from('devis').select('id,numero,objet').eq('id', i.devis_id).single(); devis = dv.data || null;
     const r = await sb.from('lignes_devis').select('*').eq('devis_id', i.devis_id).eq('bloc', 'principal').eq('type', 'ligne').order('ordre');
     if(r.error) return {erreur:'Lignes du devis illisibles : ' + r.error.message};
     lignes = r.data || [];
@@ -30018,7 +30189,7 @@ async function pdfBytesInterventionSav(interventionId){
   }
   if(!lignes.length) return {erreur:"Aucune ligne à imprimer : ajoutez d'abord les lignes (déplacement, main d'œuvre, matériel…) à l'intervention"};
   const bytes = await LyneoPDF.generate(window.PDFLib, LYNEO_LOGO_B64, configPdfInterventionSav(i, lignes, i.clients || {}, devis));
-  return {i, bytes, nom:'Recapitulatif-' + String(i.ref || 'intervention').replace(/[^A-Za-z0-9._-]+/g, '_') + '.pdf'};
+  return {i, devis, ht:totauxFacture(lignes).ht, bytes, nom:'Recapitulatif-' + String(i.ref || 'intervention').replace(/[^A-Za-z0-9._-]+/g, '_') + '.pdf'};
 }
 let _svPdfEnCours = false;
 async function downloadPDF_InterventionSav(interventionId){
