@@ -2,7 +2,7 @@
 <html lang="fr" spellcheck="true">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-09-cb7be7f"/>
+<meta name="lyneo-build" content="BUILD:2026-12-09-cb2e941"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -3171,7 +3171,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-09-cb7be7f';
+const APP_BUILD = 'BUILD:2026-12-09-cb2e941';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -10107,7 +10107,7 @@ let _msJeton = null, _msConnexion = null;
 const msExpediteur = () => { const m = String((window.LyneoPDF && LyneoPDF.ENTREPRISE && LyneoPDF.ENTREPRISE.mail) || '').trim(); return EMAIL_RE.test(m) ? m : ''; };
 // ── SIGNATURE DES E-MAILS (20/11/2026) ── « Cordialement, / Prénom Nom / LYNEO … — adresse / Tél. · e-mail ». Source : la personne connectée
 // et Administration → Documents (LyneoPDF.ENTREPRISE). Collègues (pointages, technicien) : e-mail de la personne au lieu de facturation@.
-function signatureEmail(sansCordialement, collegue){
+function signatureEmail(sansCordialement, collegue, sansNom){
   const E = (window.LyneoPDF && LyneoPDF.ENTREPRISE) || {};
   const t = x => String(x == null ? '' : x).trim();
   const nom = (typeof currentUser !== 'undefined' && currentUser) ? [currentUser.prenom, currentUser.nom].map(t).filter(Boolean).join(' ') : '';
@@ -10115,7 +10115,7 @@ function signatureEmail(sansCordialement, collegue){
   const societe = [t(E.nom_doc || E.nom) || 'LYNEO', adresse].filter(Boolean).join(' — ');
   const mail = collegue ? t(typeof currentUser !== 'undefined' && currentUser && currentUser.email) : (msExpediteur() || t(E.mail));
   const contact = [t(E.tel) ? 'Tél. ' + t(E.tel) : '', mail].filter(Boolean).join(' · ');
-  return [sansCordialement ? '' : 'Cordialement,', nom, societe, contact].filter(Boolean).join('\n');
+  return [sansCordialement ? '' : 'Cordialement,', sansNom ? '' : nom, societe, contact].filter(Boolean).join('\n');
 }
 // Coordonnées bancaires dans les e-mails (Administration → Documents) ; vide si l'IBAN manque
 function ibanEmail(){
@@ -24942,7 +24942,25 @@ async function ajouterLigneType(editeur, sel){
 
 // ── INTERVENTIONS (SAV) ───────────────────────────────────────
 let _interventionsSAV = [];
-let _savFacturation = {ok:false, parId:{}};   // état de facturation de chaque intervention de la liste
+let _savFacturation = {ok:false, parId:{}};
+// 09/12 (Vera — SAV26032 « Attribuée » alors que sa facture existe) : à chaque ouverture de la liste, les interventions dont les
+// factures disent « Facturée » / « Partiellement facturée » y passent d'elles-mêmes (jamais l'inverse : une baisse reste un geste
+// volontaire — « Recalculer » ou « Mettre à jour les statuts »). Factures illisibles : rien ne change. Écriture refusée : rien ne change
+// en base, la liste reste correcte au prochain passage de quelqu'un qui a le droit.
+async function savMonterStatutsFactures(){
+  if(!_savFacturation || !_savFacturation.ok) return 0;
+  const aFaire = (_interventionsSAV||[]).map(i=>({i, cible:statutCibleFacturation(i.statut, _savFacturation.parId[i.id], false)}))
+    .filter(x=>x.cible && STATUTS_SAV_AUTO.includes(x.cible) && STATUTS_SAV_AUTO.indexOf(x.cible) > STATUTS_SAV_AUTO.indexOf(x.i.statut));
+  let ok = 0;
+  for(let k = 0; k < aFaire.length; k += 10){
+    await Promise.all(aFaire.slice(k, k+10).map(async x=>{
+      try{ const w = await appliquerStatutIntervention(x.i.id, x.cible);
+           if(w.ok){ x.i.statut = x.cible; ok++; try{ lancerMajPointagesIntervention(x.i.id); }catch(e){} } }catch(e){}
+    }));
+  }
+  if(ok) showToast(ok+' intervention'+(ok>1?'s':'')+' passée'+(ok>1?'s':'')+' en « Facturée » d\'après '+(ok>1?'leurs':'sa')+' facture'+(ok>1?'s':''));
+  return ok;
+}   // état de facturation de chaque intervention de la liste
 let _savPaiement = {};                         // état de paiement de chaque intervention de la liste (voir etatPaiement)
 let _sav_venteLignes = [];
 let _savCentreFiltre = '';        // '' = tous · id d'un centre SAV · '__aucun' = interventions sans centre SAV
@@ -25279,7 +25297,7 @@ async function etqSupprimer(id){
 function savFiltrees(){
   const C = _savCtx; if(!C) return [];
   const F = _savF, q = _afNorm(F.search), [de, a] = _afBornes(F.de, F.a);
-  return C.base.filter(i=>{
+  return ((q && C.tous) ? C.tous : C.base).filter(i=>{        // 09/12 : une recherche porte sur tous les onglets
     if(F.client && String(i.client_id||'')!==F.client) return false;
     if(F.site && _afNorm(savSiteLib(i))!==F.site) return false;
     if(F.tech && !savTechIds(i).includes(F.tech)) return false;
@@ -25303,7 +25321,8 @@ function afficherSAV(){
         ? '<tr><td colspan="'+C.nbCols+'"><div class="empty"><div class="empty-icon"><i class="ti ti-filter-off"></i></div><p>Aucune intervention ne correspond aux filtres</p><button class="btn btn-secondary" onclick="reinitialiserFiltresSAV()">Réinitialiser les filtres</button></div></td></tr>'
         : '<tr><td colspan="'+C.nbCols+'"><div class="empty"><div class="empty-icon"><i class="ti ti-tool"></i></div><p>Aucune intervention</p><button class="btn btn-primary" onclick="openInterventionModal()"><i class="ti ti-plus"></i> Nouvelle intervention</button></div></td></tr>')
     : items.map(C.ligne).join('');
-  const c = el('sav-compte'); if(c) c.textContent = items.length + ' intervention' + (items.length>1?'s':'') + (filtre ? ' sur ' + C.base.length : '');
+  const tousOng = !!(_savF.search && C.tous && C.onglet!=='toutes');
+  const c = el('sav-compte'); if(c) c.textContent = items.length + ' intervention' + (items.length>1?'s':'') + (filtre ? ' sur ' + (tousOng ? C.tous : C.base).length : '') + (tousOng ? ' — recherche dans tous les onglets' : '');
   const b = el('sav-f-reset'); if(b) b.style.display = filtre ? '' : 'none';
 }
 function majFiltreSAV(k, v){
@@ -25337,6 +25356,7 @@ async function renderInterventionsSAV(search='', filterStatut='encours'){
   // Facturation de chaque intervention (dérivée des factures clients). Illisible ⇒ colonne « — » : jamais un faux « Non facturée ».
   _savFacturation = await lireEtatsFacturationInterventions(_interventionsSAV, {paiement:true});
   _savPaiement = paiementsInterventions(_interventionsSAV, _savFacturation);
+  await savMonterStatutsFactures();                     // 09/12 : une intervention facturée passe à « Facturée » sans clic
   await etqCharger();                                   // 07/12 : étiquettes (script SQL absent ⇒ colonne « — » avec l'explication)
   _savEtqCtx = _etq.ok ? await etqContexteUtilisateur() : null;
 
@@ -25377,6 +25397,7 @@ async function renderInterventionsSAV(search='', filterStatut='encours'){
   else if(filterStatut==='astreinte') items = items.filter(i=>i.astreinte);
   else if(filterStatut==='encours') items = items.filter(i=>i.statut!=='facturee');
   else if(filterStatut!=='toutes') items = items.filter(i=>i.statut===filterStatut);
+  const itemsTous = _savCentreFiltre==='__aucun' ? _interventionsSAV.filter(i=>!aUnCentre(i)) : _savCentreFiltre ? _interventionsSAV.filter(i=>i.chantier_id===_savCentreFiltre) : _interventionsSAV;
 
   const carteCentre = (c)=>{
     const s = stat[c.id] || {total:0, afacturer:0};
@@ -25413,7 +25434,7 @@ async function renderInterventionsSAV(search='', filterStatut='encours'){
   const nouvelleIntArg = centreFiltre ? `{client_id:'${centreFiltre.client_id||''}',chantier_id:'${centreFiltre.id}'}` : '';
 
   const montantHT = i => savMontantHT(i, devisMap);
-  _savCtx = {base: items, devisMap, centresMap, centresLib, montreClient, nbCols: nbColsSav, onglet: filterStatut,
+  _savCtx = {base: items, tous: itemsTous, devisMap, centresMap, centresLib, montreClient, nbCols: nbColsSav, onglet: filterStatut,
     ligne: i=>`<tr data-sel-id="${i.id}" style="cursor:pointer" onclick="openInterventionDetail('${i.id}')">
               <td style="white-space:nowrap"><strong class="text-blue">${escHtml(i.ref)}</strong>${i.astreinte?' <span class="sav-astreinte" title="Intervention en astreinte" style="color:#b45309">⚡</span>':''}</td>
               ${savCelluleDate(i)}
@@ -26022,7 +26043,7 @@ function dpoMessage(i, ht, devis){
   const site = savSiteLib(i), obj = savObjet(i, devis).court, date = i.date_intervention ? fmtDate(i.date_intervention) : '';
   return `Bonjour,\n\nNous avons réalisé l'intervention n° ${i.ref||''}${date ? ' du '+date : ''}${site ? ' ('+site+')' : ''}${obj ? ' : '+obj : ''}.\n\n`
     + `Afin de pouvoir établir la facture, merci de nous transmettre votre bon de commande (PO)${ht != null ? " d'un montant de "+envfvSansEspaceInsecable(fmt(ht))+' HT' : ''}, en indiquant notre référence ${i.ref||''}.\n\n`
-    + `Vous trouverez ci-joint le récapitulatif de l'intervention ainsi que la feuille de régie.\n\n${signatureEmail()}`;
+    + `Vous trouverez ci-joint le récapitulatif de l'intervention ainsi que la feuille de régie.\n\n${signatureEmail(false, false, true)}`;
 }
 async function demandePOIntervention(interventionId){
   const {data:i} = await sb.from('interventions_sav').select('*,clients(nom,email)').eq('id', interventionId).single();
@@ -26308,6 +26329,13 @@ async function openInterventionDetail(interventionId){
   }
   const etatFact = (lignesIntIllisibles || !dcFiche.ok) ? {etat:'inconnu'}
     : etatFacturationIntervention(suiteChantier ? {...i, devis_id:null} : i, suiteChantier ? null : devisLie, facturesLiees, lignesInt ? totauxFacture(lignesInt).ht : 0);
+  {  // 09/12 : la facture fait le statut, même sans passer par la liste (jamais de baisse ici)
+    const cibleAuto = statutCibleFacturation(i.statut, etatFact, false);
+    if(cibleAuto && STATUTS_SAV_AUTO.indexOf(cibleAuto) > STATUTS_SAV_AUTO.indexOf(i.statut)){
+      try{ const w = await appliquerStatutIntervention(i.id, cibleAuto); if(w.ok){ i.statut = cibleAuto; try{ lancerMajPointagesIntervention(i.id); }catch(e){} } }catch(e){}
+    }
+  }
+  const dejaFacturee = ['total','sur'].includes(etatFact.etat);
   const photos = (anexos||[]).filter(a=>a.categorie==='photo');
   const documents = (anexos||[]).filter(a=>a.categorie!=='photo');
   const achatsInterv = await chargerAchatsInterventions([i.id]);
@@ -26350,7 +26378,7 @@ async function openInterventionDetail(interventionId){
 
       <div class="form-actions" style="margin-bottom:20px">
         <button class="btn ${i.statut==='facturee'?'btn-secondary':'btn-primary'}" id="int-btn-facturer" onclick="closeModal();openFactureSAVModal('${i.id}')" title="Créer la facture client de cette intervention"><i class="ti ti-receipt"></i> Facturer</button>
-        ${typeof dfBtnHtml==='function' ? dfBtnHtml('intervention', i.id, !['terminee','facturee_partiel','facturee'].includes(i.statut), 'btn-secondary') : ''}
+        ${typeof dfBtnHtml==='function' ? dfBtnHtml('intervention', i.id, !['terminee','facturee_partiel','facturee'].includes(i.statut) && !dejaFacturee, 'btn-secondary') : ''}
         <button class="btn btn-ghost" onclick="closeModal();editInterventionById('${i.id}')"><i class="ti ti-edit"></i> Modifier</button>
         <button class="btn btn-secondary" id="int-btn-pdf-client" onclick="downloadPDF_InterventionSav('${i.id}')" title="PDF pour le client : lignes, totaux et total (sans coûts ni remarques internes)"><i class="ti ti-file-type-pdf"></i> PDF client</button>
         <button class="btn btn-secondary" id="int-btn-demande-po" onclick="demandePOIntervention('${i.id}')" title="E-mail au client pour demander son bon de commande (PO) : récapitulatif PDF + feuille de régie joints"><i class="ti ti-file-certificate"></i> Demande de PO</button>
@@ -28762,10 +28790,24 @@ async function dfDroitDemander(){
   if(_df.d.sqlManque){ showToast(escHtml(DF_MSG_SQL), 'error', 9000); return false; }
   return true;
 }
+async function dfInterventionDejaFacturee(id){
+  try{
+    const r = await sb.from('interventions_sav').select('id,ref,statut,devis_id,chantier_id').eq('id', id).maybeSingle();
+    const iv = r && r.data; if(!iv) return false;
+    const lu = await lireEtatsFacturationInterventions([iv]);
+    const e = lu.ok ? lu.parId[iv.id] : null;
+    if(iv.statut === 'facturee' || (e && ['total','sur'].includes(e.etat))){
+      showToast('Intervention ' + (iv.ref||'') + ' déjà facturée : pas de nouvelle demande de facturation (une facture complémentaire se fait directement, ou un avoir pour corriger)', 'error');
+      return true;
+    }
+  }catch(e){}
+  return false;
+}
 async function dfOuvrirDemande(type, id){
   if(!DF_COL[type]){ return; }
   if(!(await dfDroitDemander())) return;
   if(type === 'chantier') return dfChoisirOrigine(id);
+  if(type === 'intervention' && await dfInterventionDejaFacturee(id)) return;
   if(type === 'devis'){
     const o = await dfLireOrigine('devis', id);
     if(!o){ showToast("Origine introuvable : rouvrez la fiche", 'error'); return; }
