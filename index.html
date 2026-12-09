@@ -2,7 +2,7 @@
 <html lang="fr" spellcheck="true">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-09-b4e6a03"/>
+<meta name="lyneo-build" content="BUILD:2026-12-09-2500e88"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -2449,10 +2449,40 @@ function etatFacturationGlobal(montantRef, facs){
 }
 // Factures d'une intervention : celles qui lui sont liées, plus celles de SON devis créées sans lien direct (depuis le devis ou le chantier)
 // — jamais une facture déjà liée à une AUTRE intervention.
+// ── SAV « SUITE DE CHANTIER » (09/12/2026, Vera — SAV26047 liée à DV-2026-001) ──────────────────────────────────────────────
+// Une intervention liée au devis d'un CHANTIER (devis rattaché à un chantier, ou devis d'origine d'un chantier) ne l'exécute pas :
+// elle s'y RÉFÈRE (petites reprises / levées de réserves après le projet). Montant = ses propres lignes ; seules comptent les factures
+// faites depuis l'intervention ; les factures du chantier ne lui sont jamais attribuées (même celles qui portent son n° par erreur),
+// et elle ne prend jamais la facturation du devis à son compte.
+async function lireDevisDeChantier(devisIds){
+  const ids = [...new Set((devisIds||[]).filter(x=>x!=null && x!=='').map(String))];
+  if(!ids.length) return {ok:true, ids:new Set()};
+  const [dv, ch2a] = await Promise.all([lireParLots('devis', 'id,chantier_id', 'id', ids), lireParLots('chantiers_lyneo', 'id,type_centre,devis_id', 'devis_id', ids)]);
+  if(!dv.ok) return {ok:false, ids:new Set(), erreur:dv.erreur};
+  const ch2 = ch2a.ok ? ch2a : (/devis_id/i.test(ch2a.erreur||'') ? {ok:true, rows:[]} : ch2a);    // ancienne base sans chantiers_lyneo.devis_id
+  if(!ch2.ok) return {ok:false, ids:new Set(), erreur:ch2.erreur};
+  const chIds = [...new Set(dv.rows.map(d=>d.chantier_id).filter(Boolean).map(String))];
+  const ch1 = chIds.length ? await lireParLots('chantiers_lyneo', 'id,type_centre', 'id', chIds) : {ok:true, rows:[]};
+  if(!ch1.ok) return {ok:false, ids:new Set(), erreur:ch1.erreur};
+  const estChantier = c => (c.type_centre||'chantier')==='chantier';
+  const chOk = new Set(ch1.rows.filter(estChantier).map(c=>String(c.id))), set = new Set();
+  dv.rows.forEach(d=>{ if(d.chantier_id && chOk.has(String(d.chantier_id))) set.add(String(d.id)); });
+  ch2.rows.forEach(c=>{ if(estChantier(c) && c.devis_id && ids.includes(String(c.devis_id))) set.add(String(c.devis_id)); });
+  return {ok:true, ids:set};
+}
+async function devisEstDeChantier(devisId){
+  if(!devisId) return {ok:true, oui:false};
+  const r = await lireDevisDeChantier([devisId]);
+  return {ok:r.ok, oui:r.ok && r.ids.has(String(devisId)), erreur:r.erreur};
+}
+// L'intervention « vue par la facturation » : sans devis si son devis est celui d'un chantier (devis_reference garde la trace)
+function ivFacturation(i, idsDevisChantier){
+  return (i && i.devis_id && idsDevisChantier && idsDevisChantier.has(String(i.devis_id))) ? {...i, devis_id:null, devis_reference:i.devis_id} : i;
+}
 function facturesDeIntervention(i, facsTous){
-  const vus = new Set(), id = String(i.id), dv = i.devis_id ? String(i.devis_id) : '';
+  const vus = new Set(), id = String(i.id), dv = i.devis_id ? String(i.devis_id) : '', ref = i.devis_reference ? String(i.devis_reference) : '';
   return (facsTous||[]).filter(f=>{
-    const lie = f.intervention_id ? String(f.intervention_id)===id : (!!dv && String(f.devis_id||'')===dv);
+    const lie = f.intervention_id ? (String(f.intervention_id)===id && !(ref && String(f.devis_id||'')===ref)) : (!!dv && String(f.devis_id||'')===dv);
     if(!lie || vus.has(String(f.id))) return false;
     vus.add(String(f.id)); return true;
   });
@@ -2545,7 +2575,7 @@ function cellStatutSAV(i, e){
 function paiementsInterventions(ivs, lu, auj){
   const parId = {};
   (ivs||[]).forEach(i=>{
-    parId[i.id] = (lu && lu.ok && lu.avoirs && lu.avoirs.ok) ? etatPaiement(facturesDeIntervention(i, lu.rows), lu.avoirs.rows, auj||today()) : {etat:'inconnu'};
+    parId[i.id] = (lu && lu.ok && lu.avoirs && lu.avoirs.ok) ? etatPaiement(facturesDeIntervention((lu.eff && lu.eff[i.id]) || i, lu.rows), lu.avoirs.rows, auj||today()) : {etat:'inconnu'};
   });
   return parId;
 }
@@ -2640,11 +2670,13 @@ async function lireFacturationInterventions(ivs, devisMap, opts){
 }
 // Devis illisibles : seules les interventions AVEC devis passent à « inconnu » (nbInconnus) ; les autres restent calculées.
 async function lireEtatsFacturationInterventions(ivs, opts){
-  const liste = ivs||[];
-  const dv = await lireParLots('devis', 'id,montant_ht', 'id', liste.map(i=>i.devis_id).filter(Boolean));
+  const dc = await lireDevisDeChantier((ivs||[]).map(i=>i.devis_id));          // devis de chantier : simple référence (09/12)
+  const liste = (ivs||[]).map(i=>ivFacturation(i, dc.ids));
+  // Devis (ou leurs chantiers) illisibles : les interventions AVEC devis passent à « inconnu » (jamais un faux état), les autres restent calculées
+  const dv = dc.ok ? await lireParLots('devis', 'id,montant_ht', 'id', liste.map(i=>i.devis_id).filter(Boolean)) : {ok:false, rows:[]};
   const devisMap = {}; if(dv.ok) dv.rows.forEach(d=>{ devisMap[String(d.id)] = d; });
   const r = await lireFacturationInterventions(liste, devisMap, opts);
-  if(r.ok) r.nbInconnus = liste.filter(i=>(r.parId[i.id]||{}).etat==='inconnu').length;
+  if(r.ok){ r.nbInconnus = liste.filter(i=>(r.parId[i.id]||{}).etat==='inconnu').length; r.eff = {}; liste.forEach(i=>{ r.eff[i.id] = i; }); r.devisChantier = dc.ids; }
   return r;
 }
 // Chantiers : référence = devis ACCEPTÉS du chantier (ceux qui lui sont rattachés + son devis d'origine) ; factures = celles du chantier.
@@ -2713,6 +2745,8 @@ const SQL_SAV_STATUT_PARTIEL = 'migration-sav-statut-partiel.sql';
 async function interventionDuDevis(devisId){
   if(!devisId) return null;
   try{
+    const dc = await devisEstDeChantier(devisId);
+    if(!dc.ok || dc.oui) return null;          // devis d'un chantier : la facture est celle du chantier, pas de l'intervention (09/12)
     const {data, error} = await sb.from('interventions_sav').select('id').eq('devis_id', devisId).limit(1);
     if(error) return null;
     return (data && data[0]) ? data[0].id : null;
@@ -3137,7 +3171,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-09-b4e6a03';
+const APP_BUILD = 'BUILD:2026-12-09-2500e88';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -4174,6 +4208,7 @@ function navigate(page, depuisAdresse){
   if(page==='factures_vente') _fvFiltres = filtresFVVides();
   if(page==='devis') _dvFiltres = dvFiltresVides();
   if(page==='chantiers'){ _chVue = 'actifs'; _chF = filtresChVides(); }   // on arrive toujours sur la liste principale (les archivés : onglet « Chantiers archivés »)
+  if(typeof _navPreset!=='undefined' && _navPreset){ const p = _navPreset; _navPreset = null; if(p.page===page){ try{ p.appliquer(); }catch(e){} } }   // filtre demandé par une alerte du tableau de bord
   document.querySelectorAll('.nav-item').forEach(n=>n.classList.remove('active'));
   const nav = el('nav-'+page);
   if(nav) nav.classList.add('active');
@@ -4448,6 +4483,13 @@ async function afficherNotifAnniversaire(){
   document.addEventListener('keydown', _annivEsc);
 }
 
+// 09/12 (Vera) : une alerte du tableau de bord ouvre la liste filtrée sur ce qu'elle compte (« 24 factures fournisseur échues » → ces 24-là)
+let _dashAlertes = [], _navPreset = null;
+function ouvrirAlerteDashboard(k){
+  const a = _dashAlertes[k]; if(!a) return;
+  _navPreset = a.preset ? {page:a.page, appliquer:a.preset} : null;
+  navigate(a.page);
+}
 async function renderDashboard(){
   try{ neigeDemarrer(); }catch(e){}            // 08/12 : neige des fêtes (1er déc. – 6 janv.)
   el('page-content').innerHTML = '<div style="color:var(--gray-5);padding:60px;text-align:center"><div class="empty-icon" style="margin:0 auto 16px"><i class="ti ti-loader" style="font-size:36px;color:var(--gray-4)"></i></div><p>Chargement...</p></div>';
@@ -4496,13 +4538,14 @@ async function renderDashboard(){
 
   // ── ALERTES
   const alertes = [];
-  if(facturesEnRetard.length>0) alertes.push({type:'red',icon:'ti-alert-circle',msg:`${facturesEnRetard.length} facture(s) client en retard de paiement`,page:'factures_vente'});
-  if(facsFournRetard.length>0) alertes.push({type:'orange',icon:'ti-alert-triangle',msg:`${facsFournRetard.length} facture(s) fournisseur échue(s)`,page:'factures'});
+  if(facturesEnRetard.length>0) alertes.push({type:'red',icon:'ti-alert-circle',msg:`${facturesEnRetard.length} facture(s) client en retard de paiement`,page:'factures_vente', preset:()=>{ _fvFiltres.statut = 'retard'; }});
+  if(facsFournRetard.length>0) alertes.push({type:'orange',icon:'ti-alert-triangle',msg:`${facsFournRetard.length} facture(s) fournisseur échue(s)`,page:'factures', preset:()=>{ _facFiltres = filtresFacVides(); _facFiltres.paie = 'echue'; _facPage = 1; if(_facSel) _facSel.clear(); }});
   if(blsAttente>0) alertes.push({type:'blue',icon:'ti-truck-delivery',msg:`${blsAttente} bon(s) de livraison en attente de réception complète`,page:'receptions'});
-  if(termAEncaisser.length>0) alertes.push({type:'orange',icon:'ti-cash',msg:`${termAEncaisser.length} chantier(s) terminé(s) avec du solde à encaisser (${fmt(termAEncaisser.reduce((a,x)=>a+x.s.aEncaisser,0))})`,page:'chantiers'});
-  if(termRetenue.length>0) alertes.push({type:'blue',icon:'ti-lock',msg:`${termRetenue.length} chantier(s) terminé(s) en attente d'une retenue de garantie (${fmt(termRetenue.reduce((a,x)=>a+x.s.retenue,0))})`,page:'chantiers'});
+  if(termAEncaisser.length>0) alertes.push({type:'orange',icon:'ti-cash',msg:`${termAEncaisser.length} chantier(s) terminé(s) avec du solde à encaisser (${fmt(termAEncaisser.reduce((a,x)=>a+x.s.aEncaisser,0))})`,page:'chantiers', preset:()=>{ _chF.sit = 'encaisser'; }});
+  if(termRetenue.length>0) alertes.push({type:'blue',icon:'ti-lock',msg:`${termRetenue.length} chantier(s) terminé(s) en attente d'une retenue de garantie (${fmt(termRetenue.reduce((a,x)=>a+x.s.retenue,0))})`,page:'chantiers', preset:()=>{ _chF.sit = 'retenue'; }});
   (await frmAlertesDashboard()).forEach(a=>alertes.push(a));          // formations expirées / à renouveler (administrateurs + « Accès aux salaires » seulement)
 
+  _dashAlertes = alertes;
   el('page-content').innerHTML = `
     <div class="dashboard-welcome">
       <h1 class="${periodeFetes()?'pn-titre':''}"><span>${greeting}, ${currentUser.prenom} 👋</span>${pereNoelHtml()}</h1>
@@ -4514,7 +4557,7 @@ async function renderDashboard(){
     <div style="margin-bottom:24px;display:flex;flex-direction:column;gap:8px">
       ${alertes.map(a=>`
         <div class="alert alert-${a.type==='red'?'error':a.type==='orange'?'warning':a.type==='blue'?'info':'info'}"
-          style="cursor:pointer" onclick="navigate('${a.page}')">
+          style="cursor:pointer" data-alerte-page="${escHtml(a.page)}" onclick="ouvrirAlerteDashboard(${alertes.indexOf(a)})">
           <i class="ti ${a.icon}"></i>
           <span>${a.msg}</span>
           <i class="ti ti-chevron-right" style="margin-left:auto;font-size:14px"></i>
@@ -5063,7 +5106,14 @@ let _chSituations = {};       // id chantier terminé → situation financière 
 function chChangerVue(v){ _chVue = (v==='archives') ? 'archives' : 'actifs'; renderChantiers(_chantiersSearchAtual); }
 // ── FILTRES DE LA LISTE DES CHANTIERS (02/11/2026) : même principe que les listes d'Achats ──
 // Filtres combinables (ET) appliqués dans le navigateur ; seule la table est réécrite (le curseur reste dans le champ de recherche).
-const filtresChVides = () => ({search:'', client:'', resp:'', statut:'', fact:'', de:'', a:''});
+const filtresChVides = () => ({search:'', client:'', resp:'', statut:'', fact:'', de:'', a:'', sit:''});
+const CH_SIT_LIB = [['encaisser','Terminés — solde à encaisser'], ['retenue','Terminés — retenue de garantie en attente']];
+function chSituationOk(r, sit){
+  if(!sit) return true;
+  const s = _chSituations ? _chSituations[r.id] : null;
+  if(!s) return false;
+  return sit==='encaisser' ? (parseFloat(s.aEncaisser)||0) > 0.005 : sit==='retenue' ? (parseFloat(s.retenue)||0) > 0 : true;
+}
 let _chF = filtresChVides(), _chBase = [], _chArch = [];
 const CH_SANS = '__sans__';
 const CH_FACT_LIB = [['non','Non facturé'], ['partiel','Partiellement facturé'], ['total','Facturé'], ['sur','Sur-facturé']];
@@ -5077,6 +5127,7 @@ function chFiltrees(){
     if(F.resp){ const n = String(nomChef(r,_chEmpNoms)||'').trim(); if(F.resp===CH_SANS ? n!=='' : n!==F.resp) return false; }
     if(F.statut && r.statut!==F.statut) return false;
     if(F.fact && _chFacturation && chFactEtat(r)!==F.fact) return false;
+    if(!chSituationOk(r, F.sit)) return false;
     if(!_afPeriode(r.date_debut, de, a)) return false;
     return chCorrespond(r, q);
   });
@@ -5098,11 +5149,13 @@ function barreFiltresCh(){
   if(!ok(lResps, F.resp)) F.resp = '';
   if(_chVue==='archives' || !ok(lStatuts, F.statut)) F.statut = '';
   if(!_chFacturation) F.fact = '';
+  if(_chVue==='archives' || !_chSituations) F.sit = '';
   return `<div class="af-barre" id="ch-filtres">
     ${afChamp('Client', `<select id="ch-f-client" onchange="majFiltreCh('client',this.value)">${afOptions(lClients, F.client, 'Tous')}</select>`)}
     ${afChamp('Responsable', `<select id="ch-f-resp" onchange="majFiltreCh('resp',this.value)">${afOptions(lResps, F.resp, 'Tous')}</select>`)}
     ${_chVue==='archives' ? '' : afChamp('Statut', `<select id="ch-f-statut" onchange="majFiltreCh('statut',this.value)">${afOptions(lStatuts, F.statut, 'Tous les statuts')}</select>`)}
     ${_chFacturation ? afChamp('Facturation', `<select id="ch-f-fact" onchange="majFiltreCh('fact',this.value)">${afOptions(CH_FACT_LIB, F.fact, 'Toutes')}</select>`) : ''}
+    ${(_chVue!=='archives' && _chSituations) ? afChamp('Encaissement', `<select id="ch-f-sit" onchange="majFiltreCh('sit',this.value)">${afOptions(CH_SIT_LIB, F.sit, 'Tous')}</select>`) : ''}
     ${afChamp('Début du', `<input type="date" id="ch-f-de" class="af-date" value="${escHtml(F.de)}" onchange="majFiltreCh('de',this.value)"/>`)}
     ${afChamp('au', `<input type="date" id="ch-f-a" class="af-date" value="${escHtml(F.a)}" onchange="majFiltreCh('a',this.value)"/>`)}
     <button class="btn btn-ghost btn-sm" id="ch-f-reset" onclick="reinitialiserFiltresCh()" style="display:none"><i class="ti ti-x"></i> Réinitialiser les filtres</button>
@@ -5131,7 +5184,7 @@ function afficherChantiers(){
 function majFiltreCh(k, v){ _chF[k] = v; if(k==='search') _chantiersSearchAtual = v; selExpVider('chantiers'); afficherChantiers(); }
 function reinitialiserFiltresCh(){
   _chF = filtresChVides(); _chantiersSearchAtual = '';
-  afRemettreChamps(['ch-f-search','ch-f-client','ch-f-resp','ch-f-statut','ch-f-fact','ch-f-de','ch-f-a']);
+  afRemettreChamps(['ch-f-search','ch-f-client','ch-f-resp','ch-f-statut','ch-f-fact','ch-f-sit','ch-f-de','ch-f-a']);
   selExpVider('chantiers'); afficherChantiers();
 }
 function ligneChantier(r){
@@ -5498,10 +5551,14 @@ async function openChantierDetail(chantierId, tab){
     try{
       const dIds = [...new Set(intervCentre.map(i=>i.devis_id).filter(Boolean))];
       (await selectInChunks(sb,'devis','id,numero,montant_ht,statut','id',dIds)).forEach(d=>{ intervDevis[d.id] = d; });
+      const dcCentre = await lireDevisDeChantier(dIds);
+      if(dcCentre.ok) dcCentre.ids.forEach(id=>{ if(intervDevis[id]) intervDevis[id] = {...intervDevis[id], deChantier:true}; });
     }catch(e){}
     try{
-      const fvs = await selectInChunks(sb,'factures_vente','id,intervention_id,total_ht,statut','intervention_id',intervCentre.map(i=>i.id));
-      fvs.filter(f=>f.statut!=='annulee').forEach(f=>{ intervFact[f.intervention_id] = (intervFact[f.intervention_id]||0) + (parseFloat(f.total_ht)||0); });
+      const fvs = await selectInChunks(sb,'factures_vente','id,intervention_id,devis_id,total_ht,statut','intervention_id',intervCentre.map(i=>i.id));
+      const ivParId = new Map(intervCentre.map(i=>[String(i.id), i]));
+      fvs.filter(f=>f.statut!=='annulee').filter(f=>{ const iv = ivParId.get(String(f.intervention_id)), d = iv && intervDevis[iv.devis_id];
+        return !(d && d.deChantier && String(f.devis_id||'')===String(iv.devis_id)); }).forEach(f=>{ intervFact[f.intervention_id] = (intervFact[f.intervention_id]||0) + (parseFloat(f.total_ht)||0); });
     }catch(e){}
   }
   if(intervCentre.length || codesCentre.length){
@@ -5827,7 +5884,7 @@ async function openChantierDetail(chantierId, tab){
 
   // ── ONGLET INTERVENTIONS (centres de coûts SAV) ──
   const thI = (txt, align) => `<th style="padding:9px 12px;text-align:${align||'left'};font-size:11px;font-weight:700;color:var(--gray-5);text-transform:uppercase;border-bottom:1px solid var(--gray-3)">${txt}</th>`;
-  const totDevisInt = intervCentre.reduce((a,i)=>a+(parseFloat(intervDevis[i.devis_id]?.montant_ht)||0),0);
+  const totDevisInt = intervCentre.reduce((a,i)=>a+(intervDevis[i.devis_id]?.deChantier ? 0 : (parseFloat(intervDevis[i.devis_id]?.montant_ht)||0)),0);
   const totFactInt = intervCentre.reduce((a,i)=>a+(intervFact[i.id]||0),0);
   const totHeuresInt = intervCentre.reduce((a,i)=>a+(intervHeures[i.ref]||0),0);
   const totHeuresTout = totHeuresInt + heuresCentre;
@@ -15456,6 +15513,9 @@ async function openFacturerClient(clientId){
     }
   }catch(e){ devisClient = []; connu = false; }
   try{ const r3 = await sb.from('interventions_sav').select('*').eq('client_id',client.id).order('created_at',{ascending:false}); interventions = r3.data||[]; }catch(e){}
+  let dcCli = {ok:true, ids:new Set()}; try{ dcCli = await lireDevisDeChantier(interventions.map(i=>i.devis_id)); }catch(e){}
+  if(!dcCli.ok) dcCli = {ok:true, ids:new Set()};
+  interventions = interventions.map(i=>ivFacturation(i, dcCli.ids));        // suite de chantier : facturée seule (09/12)
   const ivDuDevis = {}; interventions.forEach(i=>{ if(i.devis_id && !ivDuDevis[i.devis_id]) ivDuDevis[i.devis_id] = i; });
   const aFacturer = connu ? devisClient.map(d=>({d, e:etatFacturationDevis(d, facsParDevis[d.id])})).filter(x=>x.e.aFacturer) : [];
   const devisListes = new Set(aFacturer.map(x=>String(x.d.id)));
@@ -24645,14 +24705,20 @@ function intLignesTypes(){
 // Case « Astreinte » cochée : une ligne Astreinte est ajoutée si elle n'y est pas encore (jamais retirée toute seule)
 function intAstreinteCoche(coche){
   if(!coche || !_intLignesCtx.actif) return;
-  const devis = el('int-devis'); if(devis && devis.value) return;
+  if(intDevisAExecuter()) return;
   if(_intLignes.some(l=>l.categorie==='Astreinte')) return;
   _intLignes.push(intLigneNouvelle('Astreinte')); intRendreLignes();
 }
 // Avec un devis lié, ses lignes servent à la facturation : l'éditeur est masqué (et les lignes propres ne sont pas touchées)
+// Devis lié QUI SE FACTURE par l'intervention (un devis de chantier n'est qu'une référence : les lignes restent saisissables)
+function intDevisAExecuter(){
+  const sel = el('int-devis'); if(!sel || !sel.value) return false;
+  const o = sel.options[sel.selectedIndex];
+  return !(o && o.dataset.chantier==='1');
+}
 function majBlocLignesIntervention(){
   const ed = el('int-lignes-editeur'), note = el('int-lignes-devis-note'); if(!ed) return;
-  const devis = !!(el('int-devis') && el('int-devis').value);
+  const devis = intDevisAExecuter();
   ed.style.display = devis ? 'none' : '';
   if(note) note.style.display = devis ? '' : 'none';
 }
@@ -24821,7 +24887,7 @@ function savCelluleDate(i){
 const SAV_LIB_FACT = {non:'Non facturée', partiel:'Partiellement facturée', total:'Facturée', sur:'Sur-facturée'};
 function savExpFact(r, c, quoi){
   const lu = c && c.fact, e = lu && lu.ok ? lu.parId[r.id] : null;
-  if(quoi==='numeros') return lu && lu.ok ? facturesDeIntervention(r, lu.rows).filter(f=>f.statut!=='annulee').map(f=>(f.type_facture==='avoir'?'Avoir ':'')+(f.numero||'brouillon')).join(', ') : '';
+  if(quoi==='numeros') return lu && lu.ok ? facturesDeIntervention((lu.eff && lu.eff[r.id]) || r, lu.rows).filter(f=>f.statut!=='annulee').map(f=>(f.type_facture==='avoir'?'Avoir ':'')+(f.numero||'brouillon')).join(', ') : '';
   if(!e || e.etat==='inconnu') return quoi==='etat' ? (e ? 'Inconnu (devis illisible)' : '') : '';
   if(quoi==='montant') return arrondi2(e.montant||0);
   if(quoi==='couvert') return arrondi2(e.couvert||0);
@@ -25367,13 +25433,16 @@ async function openInterventionModal(r=null){
   _intTechsListe = employesList; await intTechsDispo();
   const devisList = devisData||[];
   const centresList = centresData||[];
+  let dcForm = {ok:true, ids:new Set()}; try{ dcForm = await lireDevisDeChantier(devisList.map(d=>d.id)); }catch(e){}
+  if(!dcForm.ok) dcForm = {ok:true, ids:new Set()};
   // Un devis déjà lié à une autre intervention n'est plus proposé (une intervention par devis)
   const devisPrisMap = {};
   (devisPris||[]).forEach(x=>{ if(!isEdit || x.id!==r.id) devisPrisMap[x.devis_id] = x.ref; });
   const devisOpts = devisList.map(d=>{
     const prisPar = devisPrisMap[d.id];
     const label = `${d.numero} — ${(d.objet||'').slice(0,45)} — ${fmt(d.montant_ht)} HT (${STATUT_DV[d.statut]||d.statut})${prisPar?' — déjà lié à '+prisPar:''}`;
-    return `<option value="${d.id}" data-client="${d.client_id||''}" data-objet="${escHtml(d.objet||'')}" data-statut="${d.statut||''}" ${prisPar?'disabled':''} ${r?.devis_id===d.id?'selected':''}>${escHtml(label)}</option>`;
+    const ch = dcForm.ids.has(String(d.id));
+    return `<option value="${d.id}" data-client="${d.client_id||''}" data-objet="${escHtml(d.objet||'')}" data-statut="${d.statut||''}"${ch?' data-chantier="1"':''} ${prisPar?'disabled':''} ${r?.devis_id===d.id?'selected':''}>${escHtml(label + (ch?' — devis de chantier (référence)':''))}</option>`;
   }).join('');
   const centresOpts = centresList.map(c=>`<option value="${c.id}" data-client="${c.client_id||''}" ${r?.chantier_id===c.id?'selected':''}>${escHtml(c.numero||'')} — ${escHtml(c.nom)}</option>`).join('');
 
@@ -25760,7 +25829,7 @@ async function saveIntervention(id){
   if(dateIntervention.erreur){ showToast(dateIntervention.erreur, 'error'); const b=el('btn-save-int'); if(b) b.disabled=false; return; }
   // Lignes de l'intervention : validées AVANT d'écrire quoi que ce soit (rien n'est enregistré à moitié). Avec un devis lié, les lignes propres ne sont pas touchées.
   let lignesOk = null, lignesErreur = '';
-  if(_intLignesCtx.actif && !(el('int-devis') && el('int-devis').value)){
+  if(_intLignesCtx.actif && !intDevisAExecuter()){
     const n = lignesIntNettoyer(_intLignes);
     if(n.erreur){ showToast(n.erreur, 'error'); const b=el('btn-save-int'); if(b) b.disabled=false; return; }
     lignesOk = n.lignes;
@@ -25949,8 +26018,10 @@ async function openInterventionDetail(interventionId){
     sb.from('factures_vente').select('*').eq('intervention_id',interventionId).order('created_at',{ascending:false})
   ]);
   // + les factures du devis de l'intervention créées sans lien direct (depuis le devis ou le chantier) : sans doublon, sans celles d'une AUTRE intervention
-  const facturesLiees = (facturesDirectes||[]).slice();
-  if(i.devis_id){
+  const dcFiche = i.devis_id ? await devisEstDeChantier(i.devis_id) : {ok:true, oui:false};
+  const suiteChantier = !!dcFiche.oui;         // devis d'un chantier : simple référence (09/12)
+  const facturesLiees = (facturesDirectes||[]).filter(f=>!(suiteChantier && String(f.devis_id||'')===String(i.devis_id)));
+  if(i.devis_id && dcFiche.ok && !suiteChantier){
     try{
       const rf = await sb.from('factures_vente').select('*').eq('devis_id',i.devis_id).order('created_at',{ascending:false});
       const deja = new Set(facturesLiees.map(f=>String(f.id)));
@@ -25984,12 +26055,13 @@ async function openInterventionDetail(interventionId){
   }catch(e){ /* système de pointages indisponible */ }
   // Lignes propres (sans devis lié) : référence du % facturé ; illisibles ⇒ « — » (jamais un faux état)
   let lignesInt = null, restantsInt = null, lignesIntIllisibles = false;
-  if(!i.devis_id){
+  if(!i.devis_id || suiteChantier){
     const li = await lireLignesIntervention(i.id);
     if(!li.ok) lignesIntIllisibles = true;
     else if(!li.absente){ lignesInt = li.rows; if(li.rows.length) restantsInt = await chargerLignesInterventionRestantes(i.id, li.rows); }
   }
-  const etatFact = lignesIntIllisibles ? {etat:'inconnu'} : etatFacturationIntervention(i, devisLie, facturesLiees, lignesInt ? totauxFacture(lignesInt).ht : 0);
+  const etatFact = (lignesIntIllisibles || !dcFiche.ok) ? {etat:'inconnu'}
+    : etatFacturationIntervention(suiteChantier ? {...i, devis_id:null} : i, suiteChantier ? null : devisLie, facturesLiees, lignesInt ? totauxFacture(lignesInt).ht : 0);
   const photos = (anexos||[]).filter(a=>a.categorie==='photo');
   const documents = (anexos||[]).filter(a=>a.categorie!=='photo');
   const achatsInterv = await chargerAchatsInterventions([i.id]);
@@ -26021,7 +26093,7 @@ async function openInterventionDetail(interventionId){
         <div class="info-item"><label>Date prévue</label><span>${i.date_intervention?new Date(i.date_intervention).toLocaleString('fr-FR'):'—'}</span></div>
         <div class="info-item"><label>${techsAutres.length ? 'Techniciens' : 'Technicien'}</label><span>${technicienLabel}</span></div>
         <div class="info-item"><label>Notifications</label><span>${i.notif_client?'✓ Client notifié':'○ Client non notifié'} · ${i.notif_technicien?'✓ Technicien notifié':'○ Technicien non notifié'}</span></div>
-        <div class="info-item"><label>Devis</label><span>${devisLie?`<a href="#" onclick="closeModal();openDevisDetail('${devisLie.id}');return false" style="color:var(--blue);font-weight:600">${devisLie.numero}</a> — ${fmt(devisLie.montant_ht)} HT ${bDV(devisLie.statut)}`:'—'}</span></div>
+        <div class="info-item"><label>Devis</label><span>${devisLie?`<a href="#" onclick="closeModal();openDevisDetail('${devisLie.id}');return false" style="color:var(--blue);font-weight:600">${devisLie.numero}</a> — ${fmt(devisLie.montant_ht)} HT ${bDV(devisLie.statut)}${suiteChantier?'<div class="int-suite-chantier" style="font-size:12px;color:var(--gray-6);margin-top:2px">Devis du chantier : simple référence — l\'intervention se facture sur ses propres lignes</div>':''}`:'—'}</span></div>
         <div class="info-item"><label>Centre de coûts</label><span>${centreSav?(centreSav.numero||'')+' — '+centreSav.nom:'—'}</span></div>
         <div class="info-item"><label>Heures pointées</label><span>${heuresPointees!==null?heuresPointees.toFixed(1)+' h':'—'}${heuresPointees!==null && heuresNonValidees>0 ? ' <small style="color:var(--gray-5)" id="interv-h-nonvalidees">(+ '+fmtHeures(heuresNonValidees)+' h non validées)</small>' : ''}</span></div>
       </div>
@@ -26090,7 +26162,7 @@ async function openInterventionDetail(interventionId){
       </div>
       <div class="form-actions">
         <button class="btn btn-secondary" onclick="closeModal()">Fermer</button>
-        <button class="btn btn-primary" onclick="closeModal();openFactureSAVModal('${interventionId}')"><i class="ti ti-plus"></i> ${devisLie?'Facturer depuis le devis '+devisLie.numero:'Créer une facture pour cette intervention'}</button>
+        <button class="btn btn-primary" onclick="closeModal();openFactureSAVModal('${interventionId}')"><i class="ti ti-plus"></i> ${devisLie && !suiteChantier?'Facturer depuis le devis '+devisLie.numero:'Créer une facture pour cette intervention'}</button>
       </div>
     </div>
   </div></div>`);
@@ -26111,7 +26183,9 @@ async function openFactureSAVModal(interventionId){
   window._savFacCtx = {devisId:null, devisNumero:'', chantierId:i.chantier_id||null};
   let echeanceDefaut = '';
   let devisInfoSav = null;
-  if(i.devis_id){
+  const dcFac = i.devis_id ? await devisEstDeChantier(i.devis_id) : {ok:true, oui:false};
+  if(!dcFac.ok){ showToast("Devis de l'intervention illisible : "+(dcFac.erreur||'')+" — réessayez dans un instant", 'error'); return; }
+  if(i.devis_id && !dcFac.oui){        // devis d'un chantier : on ne facture PAS le devis, mais les lignes de l'intervention (09/12)
     // Facturation à partir du devis : on reprend ses lignes avec les quantités qui restent à facturer
     const {devisInfo, lignes} = await chargerLignesDevisRestantes(i.devis_id);
     if(devisInfo){
@@ -28490,7 +28564,8 @@ async function dfChoisirOrigine(chantierId){
     }
   }catch(e){ c = c || null; }
   if(!c){ showToast("Chantier introuvable : rouvrez la fiche", 'error'); return; }
-  const ivDuDevis = d => ivs.find(i=>String(i.devis_id||'')===String(d.id));
+  const estProjet = (c.type_centre||'chantier')==='chantier';          // devis d'un chantier : jamais « par l'intervention » (09/12)
+  const ivDuDevis = d => estProjet ? null : ivs.find(i=>String(i.devis_id||'')===String(d.id));
   const dejaDemande = (type, id) => (_df && _df.d.lignes || []).some(l=>l.origine_type===type && String(l[DF_COL[type]])===String(id) && l.statut==='demandee');
   const badgeDemande = (type, id) => dejaDemande(type, id) ? ' <span class="badge" style="background:#DBEAFE;color:#1D4ED8;font-size:11px">demande en cours</span>' : '';
   const ligne = (titre, sous, bouton, attr) => `<div class="df-choix-ligne" ${attr} style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border:1px solid var(--gray-3);border-radius:8px;margin-bottom:6px"><div style="min-width:0"><div style="font-weight:600;font-size:13.5px">${titre}</div><div style="font-size:12px;color:#6B7280">${sous}</div></div><div style="flex:none">${bouton}</div></div>`;
@@ -28508,7 +28583,7 @@ async function dfChoisirOrigine(chantierId){
     const reste = e && e.etat === 'partiel' ? ' · reste ' + fmt(e.reste) + ' HT' : e && e.etat === 'non' ? ' · rien de facturé' : '';
     return ligne(titre + badgeDemande('devis', d.id), montant + reste, `<button class="btn btn-primary btn-sm" onclick="closeModal();dfOuvrirFormulaire('devis','${id}')"><i class="ti ti-receipt-2"></i> Demander</button>`, `data-df-choix="devis" data-id="${id}"`);
   });
-  const ivsSeules = ivs.filter(i=>!i.devis_id || !vivants.some(d=>String(d.id)===String(i.devis_id))).filter(i=>i.statut!=='facturee');
+  const ivsSeules = ivs.filter(i=>estProjet || !i.devis_id || !vivants.some(d=>String(d.id)===String(i.devis_id))).filter(i=>i.statut!=='facturee');
   const lignesIv = ivsSeules.map(i=>ligne(escHtml(i.ref||'') + (i.nom_site ? ' — ' + escHtml(i.nom_site) : '') + badgeDemande('intervention', i.id), 'Intervention SAV · ' + escHtml(STATUT_SAV[i.statut] || i.statut || ''), `<button class="btn btn-primary btn-sm" onclick="closeModal();dfOuvrirFormulaire('intervention','${escHtml(String(i.id))}')"><i class="ti ti-receipt-2"></i> Demander</button>`, `data-df-choix="intervention" data-id="${escHtml(String(i.id))}"`));
   const rien = !lignesDevis.length && !lignesIv.length;
   const cid = escHtml(String(c.id)), clid = escHtml(String(c.client_id||''));
@@ -29849,7 +29924,9 @@ async function pdfBytesInterventionSav(interventionId){
   const {data:i} = await sb.from('interventions_sav').select('*,clients(nom,email,adresse,code_postal,ville,numero_tva),employes_rh(nom,prenom,email)').eq('id', interventionId).single();
   if(!i) return {erreur:'Intervention introuvable'};
   let devis = null, lignes = [];
-  if(i.devis_id){
+  const dcPdf = i.devis_id ? await devisEstDeChantier(i.devis_id) : {ok:true, oui:false};
+  if(!dcPdf.ok) return {erreur:'Devis illisible : ' + (dcPdf.erreur||'')};
+  if(i.devis_id && !dcPdf.oui){
     const dv = await sb.from('devis').select('id,numero').eq('id', i.devis_id).single(); devis = dv.data || null;
     const r = await sb.from('lignes_devis').select('*').eq('devis_id', i.devis_id).eq('bloc', 'principal').eq('type', 'ligne').order('ordre');
     if(r.error) return {erreur:'Lignes du devis illisibles : ' + r.error.message};
