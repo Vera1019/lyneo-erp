@@ -2,7 +2,7 @@
 <html lang="fr" spellcheck="true">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-09-cb2e941"/>
+<meta name="lyneo-build" content="BUILD:2026-12-09-b797f14"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -3171,7 +3171,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-09-cb2e941';
+const APP_BUILD = 'BUILD:2026-12-09-b797f14';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -3590,10 +3590,14 @@ function cgFwHeuresEmp(e, cfg){
   return (h === undefined || h === null || h === '' || !isFinite(Number(h))) ? CG_HJ : Math.max(0, Number(h));
 }
 // Heures de récupération dues à e pour l'année y : {heures, jours:[{d, nom, jour, h}], hj}
-function cgFeriesWeekendEmp(e, y, cfg){
+// 09/12 15:57 (Vera) : acquises MOIS PAR MOIS — seuls les fériés jusqu'à la fin du mois en cours comptent (pas toute l'année d'avance,
+// contrairement au droit annuel des congés payés). aujourdhui = 'AAAA-MM-JJ' (défaut : aujourd'hui).
+const cgFinMois = iso => { const d = new Date(String(iso).slice(0,7)+'-01T12:00:00'); return cgIso(new Date(d.getFullYear(), d.getMonth()+1, 0, 12)); };
+function cgFeriesWeekendEmp(e, y, cfg, aujourdhui){
   const depuis = (cfg && /^\d{4}-\d{2}-\d{2}$/.test(cfg.depuis||'')) ? cfg.depuis : CG_FW_DEPUIS_DEFAUT, hj = cgFwHeuresEmp(e, cfg);
   const deb = e && e.date_embauche ? cgJ10(e.date_embauche) : null, fin = e && e.date_sortie ? cgJ10(e.date_sortie) : null;
-  const jours = cgFeriesWeekend(y).filter(x=>x.d >= depuis && (!deb || x.d >= deb) && (!fin || x.d <= fin)).map(x=>({...x, h:hj}));
+  const limite = cgFinMois(aujourdhui || cgIso(new Date()));
+  const jours = cgFeriesWeekend(y).filter(x=>x.d >= depuis && x.d <= limite && (!deb || x.d >= deb) && (!fin || x.d <= fin)).map(x=>({...x, h:hj}));
   return {heures: cgArr(hj * jours.length), jours, hj};
 }
 // Heures par jour d'un congé (anciens congés encodés en jours : 8 h, demi-journée = 4 h)
@@ -3679,7 +3683,7 @@ function cgSoldeEmp(e, conges, droits, y, feries, aujourdhui, prof){
     if(j.d.slice(0,4) !== String(y) || (recRep && j.d <= recRep.date)) return;
     recPris += j.h;
   }));
-  const fw = cgFeriesWeekendEmp(e, y, (typeof _cg !== 'undefined' && _cg) ? _cg.fw : null);
+  const fw = cgFeriesWeekendEmp(e, y, (typeof _cg !== 'undefined' && _cg) ? _cg.fw : null, aujourdhui);
   const recTotal = cgArr(recDroit + fw.heures + recReport);
   const fwApres = recRep ? cgArr(fw.jours.filter(x=>x.d > recRep.date).reduce((t,x)=>t+x.h, 0)) : 0;
   if(recRep) recPris += (recTotal - fwApres) - recRep.solde;
@@ -3948,14 +3952,14 @@ function cgHtmlSoldes(){
     + 'Avec ✏ : saisissez le solde d\'heures de la fiche de salaire à une date (ex. 30/11) ; le restant = ce solde − les congés après cette date. Seul le « Congé payé » est déduit du restant. Heures à récupérer : droit saisi avec ✏ (+ report automatique dès '+(CG_ANNEE_DEBUT+1)+') − récupérations encodées (prises et prévues). Maladie et autres congés : pour information.</p>';
 }
 function cgHtmlFeriesWeekend(y, g){
-  const cfg = _cg.fw || {depuis:CG_FW_DEPUIS_DEFAUT, heures:{}}, l = cgFeriesWeekend(y), compte = l.filter(x=>x.d >= cfg.depuis);
+  const cfg = _cg.fw || {depuis:CG_FW_DEPUIS_DEFAUT, heures:{}}, l = cgFeriesWeekend(y), compte = l.filter(x=>x.d >= cfg.depuis), limite = cgFinMois(cgIso(new Date()));
   const lib = x => cgDateFr(x.d).slice(0,5)+' '+escHtml(x.nom)+' ('+x.jour+')';
   const partiels = Object.entries(cfg.heures||{}).filter(([id,h])=>Number(h) !== CG_HJ && _cg.emps.some(e=>String(e.id)===id))
     .map(([id,h])=>escHtml(cgNomEmp(_cg.emps.find(e=>String(e.id)===id)))+' '+cgNb(h)+' h').join(', ');
   return '<div class="alert alert-info" id="cg-fw" style="margin-bottom:10px;align-items:flex-start"><i class="ti ti-calendar-event"></i><div style="flex:1">'
     + '<strong>Jours fériés tombant un week-end en '+y+' :</strong> '
-    + (l.length ? l.map(x=>x.d >= cfg.depuis ? '<span class="cg-fw-jour">'+lib(x)+'</span>' : '<span class="cg-fw-ancien" style="color:var(--gray-5);text-decoration:line-through" title="Avant le '+cgDateFr(cfg.depuis)+' : déjà compris dans les soldes saisis">'+lib(x)+'</span>').join(' · ') : 'aucun')
-    + (compte.length ? ' — <strong>+'+cgNb(CG_HJ)+' h de récupération</strong> par férié et par salarié présent ce jour-là, ajoutées automatiquement à « Récup. droit »' : '')
+    + (l.length ? l.map(x=>x.d >= cfg.depuis ? (x.d > limite ? '<span class="cg-fw-avenir" style="color:var(--gray-5)" title="Pas encore acquis : compté à partir du mois de ce férié">'+lib(x)+' — à venir</span>' : '<span class="cg-fw-jour">'+lib(x)+'</span>') : '<span class="cg-fw-ancien" style="color:var(--gray-5);text-decoration:line-through" title="Avant le '+cgDateFr(cfg.depuis)+' : déjà compris dans les soldes saisis">'+lib(x)+'</span>').join(' · ') : 'aucun')
+    + (compte.length ? ' — <strong>+'+cgNb(CG_HJ)+' h de récupération</strong> par férié et par salarié présent ce jour-là, ajoutées à « Récup. droit » <strong>au fil des mois</strong> (un férié compte à partir de son mois, pas avant)' : '')
     + '<div style="font-size:12px;color:var(--gray-6);margin-top:3px">Comptés à partir du '+cgDateFr(cfg.depuis)+' (les précédents sont déjà dans les soldes saisis).'
     + (partiels ? ' Heures par férié différentes de '+cgNb(CG_HJ)+' h : '+partiels+'.' : '')
     + ' Temps partiel ou pas de droit : ✏ du salarié.'
@@ -4171,7 +4175,7 @@ function cgOuvrirDroit(empId){
         <span style="font-size:12px;color:var(--gray-5)">Laissez vide pour reprendre automatiquement le restant de ${y-1}.</span></div>` : ''}
       <div class="form-group"><label class="field-label" for="cgd-recup">Heures à récupérer — droit ${y} (heures)</label><input id="cgd-recup" type="text" inputmode="decimal" value="${d.recup_droit_heures!=null?escHtml(cgNb(d.recup_droit_heures)):''}" placeholder="ex. 16"/>
         <span style="font-size:12px;color:var(--gray-5)">Heures supplémentaires à récupérer (« Récup. » de la fiche de salaire)${y > CG_ANNEE_DEBUT ? ' ; le reste de '+(y-1)+' est ajouté automatiquement' : ''}.</span></div>
-      ${(()=>{ const fw = cgFeriesWeekendEmp(e, y, _cg.fw), h = (_cg.fw && _cg.fw.heures) ? _cg.fw.heures[String(empId)] : undefined;
+      ${(()=>{ const fw = cgFeriesWeekendEmp(e, y, _cg.fw, cgIso(new Date())), h = (_cg.fw && _cg.fw.heures) ? _cg.fw.heures[String(empId)] : undefined;
         return `<div class="form-group"><label class="field-label" for="cgd-fw">Heures par jour férié tombant un week-end</label><input id="cgd-fw" type="text" inputmode="decimal" value="${h!==undefined && h!==null ? escHtml(cgNb(h)) : ''}" placeholder="${cgNb(CG_HJ)} (journée complète)"/>
         <span style="font-size:12px;color:var(--gray-5)">Ajoutées automatiquement aux heures à récupérer. Temps partiel : ex. 32 h/semaine → 6,4 ; 0 = pas de droit. Vide = ${cgNb(CG_HJ)} h.${fw.jours.length ? ' En '+y+' : '+fw.jours.map(x=>cgDateFr(x.d).slice(0,5)+' '+escHtml(x.nom)).join(', ')+' → '+cgNb(fw.heures)+' h.' : ''}</span></div>`; })()}
       <div style="border-top:1px solid var(--gray-3);margin:12px 0 10px;padding-top:10px;font-weight:600;font-size:13px"><i class="ti ti-file-invoice"></i> Solde de la fiche de salaire (facultatif)</div>
@@ -8187,6 +8191,7 @@ async function openFourDetail(fourId){
         <div class="info-item"><label>N° TVA</label><span>${escHtml(four.numero_tva||'—')}</span></div>
         <div class="info-item"><label>Conditions de paiement</label><span>${escHtml(four.conditions_paiement||'—')}</span></div>
       </div>
+      ${String(four.notes||'').trim() ? `<div id="four-notes" style="margin:-8px 0 18px;padding:10px 12px;background:var(--gray-1);border-radius:var(--radius);font-size:13px;white-space:pre-wrap"><strong style="font-size:12px;color:var(--gray-5);text-transform:uppercase">Notes</strong><div style="margin-top:4px">${escHtml(four.notes)}</div></div>` : ''}
       ${four.employe_id ? '' : tiaZone('fournisseur', four.id)}
       <strong style="font-size:13px">Factures liées (${facs.length})</strong>
       <div style="overflow-x:auto;margin-top:8px">
@@ -8240,6 +8245,7 @@ async function openFourDetail(fourId){
 // selectId : liste « Fournisseur » d'un formulaire ouvert (facture, commande…) → la fiche s'ouvre PAR-DESSUS, sans fermer le formulaire,
 // et le fournisseur créé (ou modifié) est sélectionné à l'enregistrement (comme « Créer et modifier » d'Odoo).
 function openFourModal(r=null, selectId=null){
+  setTimeout(()=>fourNotesDisponible().then(ok=>{ const w = el('f-notes-sql'); if(w) w.style.display = ok ? 'none' : ''; }), 0);   // script SQL absent : prévenu dès l'ouverture
   const isEdit = !!r;
   const fermer = selectId ? 'fermerFourRapide()' : 'closeModal()';
   const html = `<div class="modal-overlay"><div class="modal">
@@ -8266,6 +8272,8 @@ function openFourModal(r=null, selectId=null){
             <option value="0" ${r?.actif===false?'selected':''}>Non</option>
           </select>
         </div>
+        <div class="form-group full"><label class="field-label" for="f-notes">Notes</label><textarea id="f-notes" placeholder="Informations complémentaires...">${escHtml(r?.notes||'')}</textarea>
+          <div id="f-notes-sql" style="display:none;font-size:12px;color:var(--orange);margin-top:4px"><i class="ti ti-database-exclamation"></i> Pour enregistrer les notes, exécutez d'abord <strong>${FOUR_NOTES_SQL}</strong> dans Supabase (les autres champs s'enregistrent normalement).</div></div>
       </div>
       ${(r?.employe_id || !currentUser || currentUser.role !== 'admin') ? '' : '<div class="form-group full" style="margin-top:10px"><label class="field-label">Bons de commande : centres internes autorisés pour ce fournisseur</label><div style="font-size:11.5px;color:var(--gray-5);margin-bottom:4px">En plus des chantiers P… / CF…, centres SAV et STOCK. Ex. Brandbox → SALAIRES (EPI, vêtements).</div><div id="f-po-centres"><span style="font-size:12px;color:var(--gray-5)">Chargement…</span></div></div>'}
       ${r?.employe_id ? '' : tiaZone('fournisseur', r?.id)}
@@ -8314,6 +8322,20 @@ function majSelectFournisseur(selectId, f){
   sel.dispatchEvent(new Event('change'));
 }
 
+// 09/12 (Vera) : « Notes » des fournisseurs, comme pour les clients — colonne fournisseurs.notes (migration-fournisseurs-notes.sql).
+// Sans le script : le reste du fournisseur s'enregistre, les notes saisies sont signalées comme non enregistrées (jamais perdues en silence).
+const FOUR_NOTES_SQL = 'migration-fournisseurs-notes.sql';
+let _fourNotesOk = null;
+async function fourNotesDisponible(){
+  if(_fourNotesOk !== null) return _fourNotesOk;
+  try{
+    const r = await sb.from('fournisseurs').select('id,notes').limit(1);
+    if(!r.error) _fourNotesOk = true;
+    else if(/notes|column|schema cache/i.test(r.error.message||'')) _fourNotesOk = false;
+    else return true;                     // autre erreur (réseau) : on n'affirme rien, on tente l'enregistrement
+  }catch(e){ return true; }
+  return _fourNotesOk;
+}
 function saveFour(id, selectId=null){ return gardeEnvoi('fournisseur', ()=>saveFourCore(id, selectId)); }
 // Nom d'un client / fournisseur : MAJUSCULES (accents compris), un seul espace entre les mots
 const nomTiersMaj = t => String(t == null ? '' : t).replace(/\s+/g, ' ').trim().toLocaleUpperCase('fr-FR');
@@ -8330,6 +8352,9 @@ async function saveFourCore(id, selectId=null){
     return;
   }
   const data = {nom,email:el('f-email').value,telephone:el('f-tel').value,numero_tva:el('f-tva').value,adresse:el('f-adresse').value,code_postal:el('f-cp').value,ville:el('f-ville').value,pays:el('f-pays').value,conditions_paiement:el('f-cond').value,actif:el('f-actif').value==='1'};
+  const notesSaisies = el('f-notes') ? el('f-notes').value.trim() : null, notesOk = notesSaisies === null ? false : await fourNotesDisponible();
+  if(notesOk) data.notes = notesSaisies || null;
+  const avertirNotes = () => { if(notesSaisies && !notesOk) showToast('Fournisseur enregistré, mais PAS ses notes : exécutez « '+FOUR_NOTES_SQL+' » dans Supabase', 'error'); };
   if(selectId){
     const r = id ? await sb.from('fournisseurs').update(data).eq('id',id).select().single() : await sb.from('fournisseurs').insert(data).select().single();
     if(r.error){ showToast('Erreur: '+r.error.message, 'error'); return; }
@@ -8339,7 +8364,7 @@ async function saveFourCore(id, selectId=null){
     fermerFourRapide();
     if(el('po-four') && el('po-chantier')) await poMajCentresFour();
     majSelectFournisseur(selectId, {...data, id:(r.data&&r.data.id)||id});
-    showToast(id?'Fournisseur mis à jour':'Fournisseur "'+nom+'" créé et sélectionné');
+    showToast(id?'Fournisseur mis à jour':'Fournisseur "'+nom+'" créé et sélectionné'); avertirNotes();
     return;
   }
   const {data:savedF, error} = id ? await sb.from('fournisseurs').update(data).eq('id',id) : await sb.from('fournisseurs').insert(data).select('id').single();
@@ -8347,7 +8372,7 @@ async function saveFourCore(id, selectId=null){
   window._condFournCache = {};
   if(!id) await tiaEnvoyerEnAttente('fournisseur', savedF && savedF.id);
   await fourFCEnregistrer(id || (savedF && savedF.id));
-  showToast(id?'Fournisseur mis à jour':'Fournisseur créé');
+  showToast(id?'Fournisseur mis à jour':'Fournisseur créé'); avertirNotes();
   closeModal(); renderFournisseurs();
 }
 
@@ -23119,6 +23144,7 @@ function definitionsExport(){
         ...coordonnees,
         colX('cond','Conditions de paiement','txt',r=>r.conditions_paiement,{g:'Facturation'}),
         colX('actif','Actif','txt',r=>ouiNon(r.actif!==false),{g:'Statut'}),
+        colX('notes','Notes','txt',r=>r.notes,{g:'Statut',d:false}),
         colX('cree','Créé le','date',r=>r.created_at,{g:'Statut',d:false})
       ],
       syntheses:[
