@@ -2,7 +2,7 @@
 <html lang="fr" spellcheck="true">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-08-a873e58"/>
+<meta name="lyneo-build" content="BUILD:2026-12-09-b4e6a03"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -2603,7 +2603,7 @@ async function lireParLots(table, cols, col, ids, taille){
   }
   return {ok:true, rows};
 }
-const COLS_FV_FACT = 'id,chantier_id,intervention_id,devis_id,statut,type_facture,total_ht,total_ttc,date_echeance,remet_quantites';
+const COLS_FV_FACT = 'id,numero,chantier_id,intervention_id,devis_id,statut,type_facture,total_ht,total_ttc,date_echeance,remet_quantites';   // numero : export des interventions (09/12)
 async function lireFacturesVenteFact(col, ids){
   let cols = COLS_FV_FACT, r = await lireParLots('factures_vente', cols, col, ids);
   for(const c of ['remet_quantites','date_echeance']){       // colonne absente d'une ancienne base : on relit sans elle (pas de « — » partout)
@@ -3137,7 +3137,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-08-a873e58';
+const APP_BUILD = 'BUILD:2026-12-09-b4e6a03';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -23188,7 +23188,12 @@ function definitionsExport(){
     interventions_sav:{ titre:'Interventions SAV', pivotDefaut:{ligne:'tech'}, fichier:'Interventions_SAV', feuille:'Interventions SAV',
       charger: async()=>{
         const [lignes, clients, chantiers, emps, devis, etqs] = await Promise.all([lireTableComplete('interventions_sav'), lireOptionnelle('clients'), lireOptionnelle('chantiers_lyneo'), lireOptionnelle('employes_rh'), lireOptionnelle('devis'), lireOptionnelle('etiquettes')]);
-        return {lignes, ctx:{clients:parIdExport(clients), chantiers:parIdExport(chantiers), emps:parIdExport(emps), devis:parIdExport(devis), etq:parIdExport(etqs)}};
+        // 09/12 (Vera) : montants et facturation, calculés EXACTEMENT comme la colonne « Montant HT » et « Paiement » de la liste.
+        // Lecture impossible : on n'exporte pas de faux zéros → l'export s'arrête avec un message clair.
+        const fact = await lireEtatsFacturationInterventions(lignes, {paiement:true});
+        if(!fact.ok) throw new Error('montants et facturation illisibles (' + (fact.erreur || 'factures clients') + ') — réessayez');
+        return {lignes, ctx:{clients:parIdExport(clients), chantiers:parIdExport(chantiers), emps:parIdExport(emps), devis:parIdExport(devis), etq:parIdExport(etqs),
+          fact, paie:paiementsInterventions(lignes, fact)}};
       },
       colonnes:[
         colX('ref','Réf.','txt',r=>r.ref,{g:'Identification'}),
@@ -23196,7 +23201,8 @@ function definitionsExport(){
         colX('annee','Année','int',r=>anneeIso(r.date_intervention),{g:'Identification'}), colX('mois','Mois (AAAA-MM)','txt',r=>moisIso(r.date_intervention),{g:'Identification'}),
         colX('client','Client','txt',(r,c)=>nomLieu(c.clients,r.client_id),{g:'Identification'}),
         colX('site','Site','txt',r=>r.nom_site,{g:'Identification'}), colX('adresse','Adresse du site','txt',r=>r.adresse_site,{g:'Identification',d:false}),
-        colX('desc','Description','txt',r=>r.description,{g:'Identification'}),
+        colX('objet','Objet','txt',(r,c)=>savObjet(r, c.devis[r.devis_id]).complet,{g:'Identification'}),
+        colX('desc','Description','txt',r=>r.description,{g:'Identification',d:false}),
         colX('tech','Technicien','txt',(r,c)=>[(r.technicien_id && c.emps[r.technicien_id]) ? nomPers(c.emps[r.technicien_id]) : (r.technicien_nom||'')].concat(intTechsIds(r).map(x=>c.emps[x] ? nomPers(c.emps[x]) : '')).filter(Boolean).join(', '),{g:'Suivi'}),
         colX('statut','Statut','txt',r=>STATUT_SAV[r.statut]||r.statut,{g:'Suivi'}),
         colX('astreinte','Astreinte','txt',r=>ouiNon(r.astreinte===true),{g:'Suivi'}),
@@ -23204,6 +23210,15 @@ function definitionsExport(){
         colX('centre','Centre de coûts','txt',(r,c)=>{ const ch=c.chantiers[r.chantier_id]; return ch ? [ch.numero,ch.nom].filter(Boolean).join(' — ') : ''; },{g:'Rattachement'}),
         colX('devis','Devis','txt',(r,c)=>(c.devis[r.devis_id]||{}).numero||'',{g:'Rattachement'}),
         colX('etq','Étiquettes','txt',(r,c)=>etqDe(r).map(id=>((c.etq||{})[id]||{}).libelle).filter(Boolean).join(', '),{g:'Suivi'}),
+        colX('ht','Montant HT','eur',(r,c)=>savExpFact(r,c,'montant'),{g:'Montants & facturation',tot:true}),
+        colX('fact_ht','Facturé HT','eur',(r,c)=>savExpFact(r,c,'couvert'),{g:'Montants & facturation',tot:true}),
+        colX('reste_ht','Reste à facturer HT','eur',(r,c)=>savExpFact(r,c,'reste'),{g:'Montants & facturation',tot:true}),
+        colX('pct_fact','% facturé','pct',(r,c)=>savExpFact(r,c,'pct'),{g:'Montants & facturation'}),
+        colX('etat_fact','Facturation','txt',(r,c)=>savExpFact(r,c,'etat'),{g:'Montants & facturation'}),
+        colX('factures','N° des factures','txt',(r,c)=>savExpFact(r,c,'numeros'),{g:'Montants & facturation'}),
+        colX('paiement','Paiement','txt',(r,c)=>{ const p = (c.paie||{})[r.id]; return !p || p.etat==='inconnu' ? '' : (LIB_PAIEMENT[p.etat] || 'Aucune facture'); },{g:'Montants & facturation'}),
+        colX('a_encaisser','À encaisser TTC','eur',(r,c)=>{ const p = (c.paie||{})[r.id]; return p && p.etat!=='inconnu' ? arrondi2(p.aEncaisser||0) : ''; },{g:'Montants & facturation',tot:true}),
+        colX('cree_par','Créé par','txt',r=>tracNomAuteur(r.cree_par)||'',{g:'Divers'}),
         colX('cree','Créé le','date',r=>r.created_at,{g:'Divers',d:false})
       ],
       syntheses:[
@@ -24802,6 +24817,19 @@ function savCelluleDate(i){
   return '<td>—</td>';
 }
 // Objet d'une intervention dans la liste : 1re ligne non vide de la description, sinon l'objet du devis lié ; {court, complet}
+// Export Excel des interventions : montants / facturation d'une ligne (mêmes règles que la liste). '' = inconnu (devis illisible).
+const SAV_LIB_FACT = {non:'Non facturée', partiel:'Partiellement facturée', total:'Facturée', sur:'Sur-facturée'};
+function savExpFact(r, c, quoi){
+  const lu = c && c.fact, e = lu && lu.ok ? lu.parId[r.id] : null;
+  if(quoi==='numeros') return lu && lu.ok ? facturesDeIntervention(r, lu.rows).filter(f=>f.statut!=='annulee').map(f=>(f.type_facture==='avoir'?'Avoir ':'')+(f.numero||'brouillon')).join(', ') : '';
+  if(!e || e.etat==='inconnu') return quoi==='etat' ? (e ? 'Inconnu (devis illisible)' : '') : '';
+  if(quoi==='montant') return arrondi2(e.montant||0);
+  if(quoi==='couvert') return arrondi2(e.couvert||0);
+  if(quoi==='reste') return e.montant>0 ? arrondi2(Math.max(0, e.reste)) : 0;
+  if(quoi==='pct') return e.montant>0 ? Math.round(e.couvert/e.montant*1000)/1000 : '';
+  if(quoi==='etat') return SAV_LIB_FACT[e.etat] || e.etat;
+  return '';
+}
 function savObjet(i, dv){
   const desc = String((i && i.description) || '').trim();
   const src = desc || String((dv && (dv.objet_court || dv.objet)) || '').trim();
