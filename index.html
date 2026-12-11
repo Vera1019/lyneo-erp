@@ -2,7 +2,7 @@
 <html lang="fr" spellcheck="true">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-09-b797f14"/>
+<meta name="lyneo-build" content="BUILD:2026-12-11-1ebb077"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -3171,7 +3171,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-09-b797f14';
+const APP_BUILD = 'BUILD:2026-12-11-1ebb077';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -7288,7 +7288,15 @@ const estCodeHI = c => String(c==null?'':c).trim().toUpperCase()===HI_CODE;
 // Centre « Formation » (17/11/2026) : la formation est du temps de travail, pas une absence. Code permanent comme HI : toujours proposé, jamais masqué.
 const FO_CODE = 'FORMATION', FO_NOM = 'Formation';
 const estCodeFO = c => String(c==null?'':c).trim().toUpperCase()===FO_CODE;
-const estCodePermanent = c => estCodeHI(c) || estCodeFO(c);
+// Centre « Visite médicale » (11/12/2026) : la visite de la médecine du travail est du temps de travail, pas une absence. Code permanent comme FORMATION.
+const VM_CODE = 'VISITEMEDICALE', VM_NOM = 'Visite médicale';
+const estCodeVM = c => String(c==null?'':c).trim().toUpperCase()===VM_CODE;
+const estCodePermanent = c => estCodeHI(c) || estCodeFO(c) || estCodeVM(c);
+// Centres « hors chantier » gérés comme FORMATION (création / liaison des deux côtés par « Synchroniser les pointages »)
+const CENTRES_TRAVAIL = {
+  fo: {code: FO_CODE, nom: FO_NOM, est: c=>estCodeFO(c), erpNom: 'Frais de Formation, Cotisation Formation Continue', lib: 'Formation', pourquoi: 'la formation est du temps de travail, pas une absence'},
+  vm: {code: VM_CODE, nom: VM_NOM, est: c=>estCodeVM(c), erpNom: 'Visite médicale (médecine du travail)', lib: 'Visite médicale', pourquoi: 'la visite de la médecine du travail est du temps de travail, pas une absence'}
+};
 // Un chantier n'est plus proposé quand il est en pause / terminé / archivé (jamais à cause de la facturation) ;
 // une intervention SAV, quand elle est terminée / facturée OU qu'elle a une facture émise. Un doute (données illisibles) ne ferme jamais un code.
 const MOTIF_STATUT = {pause:'en pause', termine:'terminé', archive:'archivé'};
@@ -7739,44 +7747,47 @@ async function planSynchroPointages(opts){
   const hiErp = chs.find(c=>_txt(c.numero).trim().toUpperCase()===HI_CODE || codesPointagesDe(c).some(estCodeHI)) || null;
   const foPt = pt.rows.find(p=>estCodeFO(p.code)) || null;
   const foErp = chs.find(c=>estCodeFO(c.numero) || codesPointagesDe(c).some(estCodeFO)) || null;
-  return {pt, chs, aOuvrir, aFermer, dejaOuverts, dejaFermes, sansLien, absents, hiPt, hiErp, foPt, foErp, alignement, ivsSansCentre, financeErreur: fin.ok ? null : (fin.erreur||'erreur')};
+  const vmPt = pt.rows.find(p=>estCodeVM(p.code)) || null;
+  const vmErp = chs.find(c=>estCodeVM(c.numero) || codesPointagesDe(c).some(estCodeVM)) || null;
+  return {pt, chs, aOuvrir, aFermer, dejaOuverts, dejaFermes, sansLien, absents, hiPt, hiErp, foPt, foErp, vmPt, vmErp, alignement, ivsSansCentre, financeErreur: fin.ok ? null : (fin.erreur||'erreur')};
 }
 // Crée / relie le centre « Formation » des deux côtés, comme HI (sans doublon : relecture avant chaque création). Le centre FORMATION de l'ERP
 // (créé par la carte « Centres de frais ») n'a pas de code de pointages : on le relie ; un code masqué dans les pointages est proposé de nouveau.
-async function assurerCentreFormation(plan){
+async function assurerCentreFormation(plan, k){
+  k = k || 'fo'; const d = CENTRES_TRAVAIL[k], cPt = plan[k+'Pt'], cErp = plan[k+'Erp'];
   const r = {pt:'deja', erp:'deja', erreurs:[]};
-  if(!plan.foPt){
+  if(!cPt){
     try{
-      const {data:ex,error:e0} = await sbPT.from('chantiers').select('id,code').ilike('code', FO_CODE);
+      const {data:ex,error:e0} = await sbPT.from('chantiers').select('id,code').ilike('code', d.code);
       if(e0) throw e0;
-      if(!(ex||[]).some(x=>estCodeFO(x.code))){
-        const {error} = await sbPT.from('chantiers').insert({code:FO_CODE, nom:FO_NOM});
+      if(!(ex||[]).some(x=>d.est(x.code))){
+        const {error} = await sbPT.from('chantiers').insert({code:d.code, nom:d.nom});
         if(error) throw error;
         r.pt = 'cree';
       }
-    }catch(e){ r.pt = 'erreur'; r.erreurs.push('Pointages (Formation) : '+((e&&e.message)||e)); }
-  } else if(plan.pt.colonne && plan.foPt.actif===false){
-    const w = await ecrireActifPointages(plan.foPt, true);
-    if(w==='ok') r.pt = 'rouvert'; else { r.pt = 'erreur'; r.erreurs.push('Pointages (Formation) : '+(w==='droits' ? 'droits insuffisants dans la base des pointages' : w)); }
+    }catch(e){ r.pt = 'erreur'; r.erreurs.push('Pointages ('+d.lib+') : '+((e&&e.message)||e)); }
+  } else if(plan.pt.colonne && cPt.actif===false){
+    const w = await ecrireActifPointages(cPt, true);
+    if(w==='ok') r.pt = 'rouvert'; else { r.pt = 'erreur'; r.erreurs.push('Pointages ('+d.lib+') : '+(w==='droits' ? 'droits insuffisants dans la base des pointages' : w)); }
   }
-  if(!plan.foErp){
+  if(!cErp){
     try{
       const {data:ex,error:e0} = await sb.from('chantiers_lyneo').select('id,numero,code_pointages');
       if(e0) throw e0;
-      const dejaLa = (ex||[]).some(c=>estCodeFO(c.numero) || codesPointagesDe(c).some(estCodeFO));
+      const dejaLa = (ex||[]).some(c=>d.est(c.numero) || codesPointagesDe(c).some(d.est));
       if(!dejaLa){
-        const {error} = await sb.from('chantiers_lyneo').insert({numero:FO_CODE, nom:'Frais de Formation, Cotisation Formation Continue', client:'INTERNE - LYNEO', statut:'actif', type_centre:'interne', code_pointages:FO_CODE});
+        const {error} = await sb.from('chantiers_lyneo').insert({numero:d.code, nom:d.erpNom, client:'INTERNE - LYNEO', statut:'actif', type_centre:'interne', code_pointages:d.code});
         if(error) throw error;
         r.erp = 'cree';
       }
-    }catch(e){ r.erp = 'erreur'; r.erreurs.push('ERP (Formation) : '+((e&&e.message)||e)); }
-  } else if(!codesPointagesDe(plan.foErp).length && estCodeFO(plan.foErp.numero)){
+    }catch(e){ r.erp = 'erreur'; r.erreurs.push('ERP ('+d.lib+') : '+((e&&e.message)||e)); }
+  } else if(!codesPointagesDe(cErp).length && d.est(cErp.numero)){
     try{
-      const {data,error} = await sb.from('chantiers_lyneo').update({code_pointages:FO_CODE}).eq('id',plan.foErp.id).select('id');
+      const {data,error} = await sb.from('chantiers_lyneo').update({code_pointages:d.code}).eq('id',cErp.id).select('id');
       if(error) throw error;
       if(!data || !data.length) throw new Error('modification refusée (droits insuffisants)');
       r.erp = 'lie';
-    }catch(e){ r.erp = 'erreur'; r.erreurs.push('ERP (Formation) : '+((e&&e.message)||e)); }
+    }catch(e){ r.erp = 'erreur'; r.erreurs.push('ERP ('+d.lib+') : '+((e&&e.message)||e)); }
   }
   return r;
 }
@@ -7840,11 +7851,13 @@ async function appliquerSynchroPointages(){
     }
     res.hi = await assurerCentreHI(plan);
     res.erreurs.push(...res.hi.erreurs);
-    res.fo = await assurerCentreFormation(plan);
+    res.fo = await assurerCentreFormation(plan, 'fo');
     res.erreurs.push(...res.fo.erreurs);
+    res.vm = await assurerCentreFormation(plan, 'vm');
+    res.erreurs.push(...res.vm.erreurs);
     const apres = await planSynchroPointages();
     el('sync-pt-corps').innerHTML = htmlResultatSynchroPointages(res) + htmlPlanSynchroPointages(apres, true);
-    if(((res.hi && res.hi.erp!=='deja' && res.hi.erp!=='erreur') || (res.fo && res.fo.erp!=='deja' && res.fo.erp!=='erreur') || res.align.fait) && currentPage==='chantiers') renderChantiers('');
+    if(((res.hi && res.hi.erp!=='deja' && res.hi.erp!=='erreur') || (res.fo && res.fo.erp!=='deja' && res.fo.erp!=='erreur') || (res.vm && res.vm.erp!=='deja' && res.vm.erp!=='erreur') || res.align.fait) && currentPage==='chantiers') renderChantiers('');
   }catch(e){
     el('sync-pt-corps').innerHTML = `<div class="alert alert-error" id="sync-pt-erreur"><i class="ti ti-alert-circle"></i><span>Synchronisation impossible : ${escHtml((e&&e.message)||String(e))}</span></div>`;
   }finally{ _syncPtEnCours = false; }
@@ -7866,12 +7879,12 @@ function htmlResultatSynchroPointages(res){
     if(res.hi.erp==='cree') l.push(`Centre de coûts « ${HI_NOM} » (${HI_CODE}) créé dans l'ERP`);
     if(res.hi.erp==='lie') l.push(`Centre « ${HI_CODE} » de l'ERP relié au code ${HI_CODE} des pointages`);
   }
-  if(res.fo){
-    if(res.fo.pt==='cree') l.push(`Centre « ${FO_NOM} » (code ${FO_CODE}) créé dans les pointages`);
-    if(res.fo.pt==='rouvert') l.push(`Centre « ${FO_NOM} » de nouveau proposé dans les pointages`);
-    if(res.fo.erp==='cree') l.push(`Centre de coûts « ${FO_CODE} » créé dans l'ERP`);
-    if(res.fo.erp==='lie') l.push(`Centre « ${FO_CODE} » de l'ERP relié au code ${FO_CODE} des pointages`);
-  }
+  ['fo','vm'].forEach(k=>{ const r = res[k], d = CENTRES_TRAVAIL[k]; if(!r) return;
+    if(r.pt==='cree') l.push(`Centre « ${d.nom} » (code ${d.code}) créé dans les pointages`);
+    if(r.pt==='rouvert') l.push(`Centre « ${d.nom} » de nouveau proposé dans les pointages`);
+    if(r.erp==='cree') l.push(`Centre de coûts « ${d.code} » créé dans l'ERP`);
+    if(r.erp==='lie') l.push(`Centre « ${d.code} » de l'ERP relié au code ${d.code} des pointages`);
+  });
   let h = '';
   if(l.length) h += `<div class="alert alert-success" id="sync-pt-resultat" style="margin-bottom:12px"><i class="ti ti-check"></i><span>${l.join('<br>')}</span></div>`;
   else if(!res.erreurs.length) h += `<div class="alert alert-info" id="sync-pt-resultat" style="margin-bottom:12px"><i class="ti ti-info-circle"></i><span>Rien à changer : les pointages sont déjà à jour.</span></div>`;
@@ -7901,10 +7914,16 @@ function htmlPlanSynchroPointages(plan, apresApplication){
   if(plan.absents.length) h += `<div id="sync-pt-absents" style="margin-bottom:12px"><div style="font-size:12px;font-weight:700;color:var(--orange);margin-bottom:4px"><i class="ti ti-alert-circle"></i> Codes de l'ERP introuvables dans les pointages (${plan.absents.length})</div><ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.6">${plan.absents.map(a=>`<li><strong>${escHtml(a.code)}</strong> <span style="color:var(--gray-5)">— ${escHtml(a.source)}</span></li>`).join('')}</ul></div>`;
   const hiTxt = (plan.hiPt ? '<span style="color:var(--green)">✓ pointages</span>' : '<span style="color:var(--orange)">à créer dans les pointages</span>') + ' · ' + (plan.hiErp ? '<span style="color:var(--green)">✓ ERP</span>' : '<span style="color:var(--orange)">à créer dans l\'ERP (centre interne, code HI)</span>');
   h += `<div id="sync-pt-hi" style="font-size:13px;margin-bottom:6px"><strong>Centre « ${HI_NOM} »</strong> (code ${HI_CODE}, toujours proposé aux salariés) : ${hiTxt}</div>`;
-  const foLie = !!plan.foErp && codesPointagesDe(plan.foErp).some(estCodeFO), foOk = !!plan.foPt && plan.foPt.actif!==false && foLie;
-  const foTxt = (plan.foPt ? (plan.foPt.actif===false ? '<span style="color:var(--orange)">masqué dans les pointages : à proposer de nouveau</span>' : '<span style="color:var(--green)">✓ pointages</span>') : '<span style="color:var(--orange)">à créer dans les pointages</span>')
-    + ' · ' + (foLie ? '<span style="color:var(--green)">✓ ERP</span>' : plan.foErp ? '<span style="color:var(--orange)">à relier dans l\'ERP (code FORMATION)</span>' : '<span style="color:var(--orange)">à créer dans l\'ERP (centre interne, code FORMATION)</span>');
-  h += `<div id="sync-pt-fo" style="font-size:13px;margin-bottom:6px"><strong>Centre « ${FO_NOM} »</strong> (code ${FO_CODE}, toujours proposé : la formation est du temps de travail, pas une absence) : ${foTxt}</div>`;
+  const okTravail = {};
+  ['fo','vm'].forEach(k=>{
+    const d = CENTRES_TRAVAIL[k], cPt = plan[k+'Pt'], cErp = plan[k+'Erp'];
+    const lie = !!cErp && codesPointagesDe(cErp).some(d.est);
+    okTravail[k] = !!cPt && cPt.actif!==false && lie;
+    const txt = (cPt ? (cPt.actif===false ? '<span style="color:var(--orange)">masqué dans les pointages : à proposer de nouveau</span>' : '<span style="color:var(--green)">✓ pointages</span>') : '<span style="color:var(--orange)">à créer dans les pointages</span>')
+      + ' · ' + (lie ? '<span style="color:var(--green)">✓ ERP</span>' : cErp ? `<span style="color:var(--orange)">à relier dans l'ERP (code ${d.code})</span>` : `<span style="color:var(--orange)">à créer dans l'ERP (centre interne, code ${d.code})</span>`);
+    h += `<div id="sync-pt-${k}" style="font-size:13px;margin-bottom:6px"><strong>Centre « ${d.nom} »</strong> (code ${d.code}, toujours proposé : ${d.pourquoi}) : ${txt}</div>`;
+  });
+  const foOk = okTravail.fo && okTravail.vm;
   const rienAligner = !al.maj.length && !al.creer.length && !al.creerErp.length;
   const rien = !plan.aFermer.length && !plan.aOuvrir.length && rienAligner && plan.hiPt && plan.hiErp && foOk;
   if(!apresApplication){
@@ -29268,7 +29287,7 @@ const CF_TYPES = {chantier:'Chantier', sav:'Centre SAV', interne:'Interne'};
 const cfNumero = c => String((c && c.numero) || '').trim();
 const cfTypeInterne = c => !!c && c.type_centre === 'interne';                       // marqué « interne » dans la base
 const cfEstFrais = c => cfTypeInterne(c) && /^F\d{5}$/i.test(cfNumero(c));           // centre de frais : F + 5 chiffres
-const cfEstPointe = c => !!c && estCodePermanent(cfNumero(c));                            // HI et FORMATION : pointés par les salariés
+const cfEstPointe = c => !!c && estCodePermanent(cfNumero(c));                            // HI, FORMATION et VISITEMEDICALE : pointés par les salariés
 const cfEstHI = c => !!c && cfNumero(c).toUpperCase() === HI_CODE;                    // « Heures improductives » : le seul centre interne que les salariés pointent
 // Centre interne au sens large : type « interne », ou STOCK / FG / Frais généraux / HI même si le type n'a pas été renseigné (règle des pointages)
 const cfEstInterne = c => !!c && !estCentreSav(c) && (c.type_centre === 'interne' || estCentreInterneNonPointable(c) || cfNumero(c).toUpperCase() === HI_CODE);
