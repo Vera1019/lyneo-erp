@@ -2,7 +2,7 @@
 <html lang="fr" spellcheck="true">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-11-1ebb077"/>
+<meta name="lyneo-build" content="BUILD:2026-12-11-8ab6609"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -3171,7 +3171,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-11-1ebb077';
+const APP_BUILD = 'BUILD:2026-12-11-8ab6609';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -9625,6 +9625,78 @@ function pdfAnalyserLuxfleet(pages){
   if(isFinite(tot.ht) && isFinite(tot.tva)) res.totaux = {ht:tot.ht, tva:tot.tva, ttc:isFinite(tot.ttc) ? tot.ttc : arr2(tot.ht + tot.tva)};
   return res;
 }
+// MARCO ZENNER (11/12/2026) — « Angebot » (offre) en allemand ; même mise en page pour « Auftragsbestätigung » (confirmation) et « Rechnung » (facture).
+// Le logo et le pied de page sont des images : on reconnaît Zenner par l'adresse e-mail du contact (…@zenner.lu) et les titres de colonnes.
+// Ligne d'article : Pos. « 01.001 » | Menge « 36,00 » | ME « m / St » | Art.-Nr. Zenner « 1033971 » | Bezeichnung | E-Preis « 6,74 » « /pro » PE « 1 / 100 » | G-Preis
+// Lignes « Übertrag » (report d'une page à l'autre), « Gruppenebene » / « Summe Gruppenebene » ignorées ; les textes libres du fournisseur
+// (ex. « pas de chevilles metalliques en 8x60 au programme », « marchandise de stock ») sont montrés en avertissement, jamais perdus.
+const PDF_ZENNER_PE = {1:'EIN', 100:'HDT', 1000:'TSD'};
+function pdfAnalyserZenner(pages){
+  const res = {fournisseur:'Marco Zenner', libDoc:'Offre', lignes:[], erreurs:[], avert:[], doc:'', date:'', ref:'', totaux:null};
+  let cur = null, fin = false, tot = {}, nTva = 0, remarque = [], valid = '';
+  const num = t => /^-?[\d.]+(,\d+)?$/.test(String(t||'').trim());
+  const fermer = () => { if(cur){ res.lignes.push(cur); cur = null; } };
+  const finRemarque = () => { if(remarque.length){ res.avert.push('Remarque du fournisseur : « ' + remarque.join(' ').replace(/\s+/g,' ').trim() + ' »'); remarque = []; } };
+  // type du document = TITRE (ligne seule « Angebot », « Auftragsbestätigung », « Rechnung »…) — pas un mot cité dans les conditions
+  const titre = (pages.flat().map(pdfTexteLigne).find(t=>/^(Angebot|Auftragsbest(ä|ae)tigung|Rechnung|Gutschrift|Lieferschein)$/i.test(t.trim())) || 'Angebot').trim();
+  if(/^Gutschrift$/i.test(titre)){ res.erreurs.push('Ce PDF est une note de crédit (Gutschrift) : encodez-la comme note de crédit'); return res; }
+  if(/^Lieferschein$/i.test(titre)){ res.erreurs.push('Ce PDF est un bon de livraison (Lieferschein) sans prix : importez l\'offre, la confirmation ou la facture'); return res; }
+  res.libDoc = /^Angebot$/i.test(titre) ? 'Offre' : /^Rechnung$/i.test(titre) ? 'Facture' : 'Confirmation';
+  pages.forEach((lignes, ip)=>{
+    if(fin) return;
+    lignes.forEach(l=>{
+      const t = pdfTexteLigne(l);
+      const mn = /^Nr\.?\s*:?\s*([A-Z]?\d[\w\-\/]*)/i.exec(t); if(mn && !res.doc) res.doc = mn[1];
+      const k = l.it.findIndex(i=>/^Datum:?$/i.test(i.s)); if(k >= 0 && l.it[k+1] && !res.date && /^\d{1,2}\.\d{1,2}\.\d{2,4}$/.test(l.it[k+1].s)) res.date = l.it[k+1].s;
+      const kc = l.it.findIndex(i=>/^Kommission:?$/i.test(i.s)); if(kc >= 0 && !res.ref){ const v = pdfJoindre(l.it.slice(kc+1).filter(i=>i.x < 400)).trim(); if(v && !/^(Offre|Angebot)$/i.test(v)) res.ref = v; }
+      const kv = l.it.findIndex(i=>/^Angebotsg(ü|ue)ltigkeit:?$/i.test(i.s)); if(kv >= 0 && l.it[kv+1] && !valid) valid = l.it[kv+1].s;
+    });
+    const k0 = lignes.findIndex(l=>l.it.some(i=>/^Pos\.?$/.test(i.s)) && l.it.some(i=>/^Art\.-Nr\.?$/.test(i.s)) && l.it.some(i=>/^Bezeichnung$/.test(i.s)) && l.it.some(i=>/^G-Preis/.test(i.s)));
+    if(k0 < 0) return;
+    const h = lignes[k0].it, xs = re => (h.find(i=>re.test(i.s)) || {}).x;
+    const xMenge = xs(/^Menge$/) || 111, xArt = xs(/^Art\.-Nr\.?$/) || 173, xDesc = xs(/^Bezeichnung$/) || 213, xEP = xs(/^E-Preis/) || 415;
+    for(let k = k0 + 1; k < lignes.length && !fin; k++){
+      const it = lignes[k].it, txt = pdfTexteLigne(lignes[k]), t0 = it[0], der = it[it.length-1];
+      if(/^(Übertrag|Uebertrag)\s*:/i.test(txt) || /^Summe Gruppenebene/i.test(txt)){ fermer(); finRemarque(); continue; }
+      if(/^Nettosumme\s*:/i.test(txt)){ fermer(); finRemarque(); tot.ht = pdfMontant(der.s); continue; }
+      if(/^Mehrwertsteuer\s*:/i.test(txt)){ fermer(); nTva++; tot.tva = pdfMontant(der.s); const m = /Mehrwertsteuer\s*:\s*([\d,]+)\s*%/i.exec(txt); if(m) tot.taux = pdfMontant(m[1]); continue; }
+      if(/^Endbetrag\s*:/i.test(txt)){ fermer(); tot.ttc = pdfMontant(der.s); fin = true; continue; }
+      if(/^(Zahlbar|Bei Zahlung|AUSZUG UNSERER)/i.test(txt)){ fermer(); finRemarque(); fin = true; continue; }
+      if(t0.x < xMenge - 20 && /^\d{2}(\.\d{2,3})+$/.test(t0.s)){
+        fermer(); finRemarque();
+        const q = it.find(i=>i.x >= xMenge - 12 && i.x < xMenge + 30 && num(i.s)), ua = it.find(i=>i.x >= xMenge + 30 && i.x < xArt - 5), art = it.find(i=>i.x >= xArt - 5 && i.x < xDesc - 5);
+        const desc = pdfJoindre(it.filter(i=>i.x >= xDesc - 5 && i.x < xEP - 10)).replace(/\s+/g,' ').trim(), droite = it.filter(i=>i.x >= xEP - 10);
+        const lib = `Position ${t0.s} (${desc.slice(0,40)})`;
+        if(!q || !art || !desc){ res.erreurs.push(`${lib} : quantité, n° d'article ou désignation illisible`); continue; }
+        // droite : E-Preis | « /pro » | PE | G-Preis  (« /pro » peut être collé à PE selon le PDF)
+        const d = droite.map(i=>i.s).join(' ').replace(/\/\s*pro\s*/i, '/pro ').split(/\s+/).filter(Boolean);
+        if(d.length !== 4 || !num(d[0]) || d[1] !== '/pro' || !/^\d+$/.test(d[2]) || !num(d[3])){ res.erreurs.push(`${lib} : colonnes de prix illisibles (${droite.map(i=>i.s).join(' ')})`); continue; }
+        const pm = PDF_ZENNER_PE[+d[2]];
+        if(!pm){ res.erreurs.push(`${lib} : unité de prix « /pro ${d[2]} » inconnue (1, 100, 1000)`); continue; }
+        const p = pdfMontant(d[0]);
+        cur = {pos:t0.s, code:art.s, desc, suite:[], han:'', q:pdfMontant(q.s), ua: ua ? ua.s : 'u', prix:p, pm, eff:p, total:pdfMontant(d[3]), tva:NaN};
+        continue;
+      }
+      if(cur && t0.x >= xDesc - 5 && !it.some(i=>i.x >= xEP - 10)){ cur.suite.push(txt); continue; }     // suite de la désignation
+      if(t0.x >= xArt - 5 && t0.x < xDesc - 5 && !it.some(i=>i.x >= xEP - 10)){ fermer(); remarque.push(txt); continue; }   // texte libre du fournisseur
+      if(t0.x < xMenge - 20 && /^\d{2}$/.test(t0.s)){ fermer(); finRemarque(); continue; }                 // « 01 Gruppenebene 1 »
+    }
+    finRemarque();
+  });
+  fermer(); finRemarque();
+  if(!res.lignes.length && !res.erreurs.length) res.erreurs.push("Aucune ligne d'article trouvée dans ce PDF Zenner.");
+  if(nTva > 1){ res.erreurs.push('Plusieurs taux de TVA sur ce PDF : utilisez « Importer Excel »'); return res; }
+  if(isFinite(tot.ht) && isFinite(tot.tva)) res.totaux = {ht:tot.ht, tva:tot.tva, ttc:isFinite(tot.ttc) ? tot.ttc : arr2(tot.ht + tot.tva)};
+  if(res.libDoc === 'Offre' && valid){
+    const m = /^(\d{1,2})\.(\d{1,2})\.(\d{2,4})$/.exec(valid);
+    if(m){ const a = m[3].length === 2 ? 2000 + (+m[3]) : +m[3], dt = new Date(a, +m[2]-1, +m[1]); const iso = a+'-'+String(+m[2]).padStart(2,'0')+'-'+String(+m[1]).padStart(2,'0');
+      const auj = new Date(); auj.setHours(0,0,0,0);
+      res.avert.push((dt < auj ? '⚠ Offre EXPIRÉE depuis le ' : 'Offre valable jusqu\'au ') + iso.split('-').reverse().join('/') + ' (prix susceptibles d\'être adaptés par le fournisseur ; câbles cuivre recalculés au jour de la commande)'); }
+  }
+  const r2 = pdfFinirTaux(res);
+  if(isFinite(tot.taux) && r2.lignes.length && r2.lignes[0].tva !== tot.taux && !r2.erreurs.length) r2.erreurs.push(`TVA du PDF ${tot.taux} % ≠ taux recalculé ${r2.lignes[0].tva} % : utilisez « Importer Excel »`);
+  return r2;
+}
 const PDF_FORMATS = [
   {nom:'Minusines', four:/minusines/i, reconnait: txt => /MINUSINES/i.test(txt) && /Code article/.test(txt) && /Prix eff\./.test(txt), analyser: pdfAnalyserMinusines},
   {nom:'Ramirez', four:/ramirez/i, reconnait: txt => /RAMIREZ[\s-]*DATA/i.test(txt) && /Prix total ht/i.test(txt) && /Art\.-N°/i.test(txt), analyser: pdfAnalyserRamirez},
@@ -9636,6 +9708,7 @@ const PDF_FORMATS = [
   {nom:'Berner', four:/berner/i, reconnait: txt => /Berner/i.test(txt) && /berner\.lu/i.test(txt) && /Code Article/.test(txt) && /Montant Net HT/.test(txt), analyser: pdfAnalyserBerner},
   {nom:'DSL', four:/\bdsl\b/i, reconnait: txt => /FACTURE\s+N[r°o]\.?\s*:/i.test(txt) && /bp\s*1371\s*L-1013\s*Luxembourg/i.test(txt) && /Total hors TVA/i.test(txt) && /Ecotrel/i.test(txt), analyser: pdfAnalyserDsl},
   {nom:'Luxfleet', four:/lux\s*-?\s*fleet/i, reconnait: txt => /LUXFLEET SARL/i.test(txt) && /luxfleet\.lu/i.test(txt) && /Désignation/.test(txt) && /Montant net/.test(txt) && /N°\s*Doc/.test(txt), analyser: pdfAnalyserLuxfleet},
+  {nom:'Marco Zenner', four:/zenner/i, reconnait: txt => /@\s*zenner\s*\.\s*lu/i.test(txt) && /Art\.-Nr\./.test(txt) && /Bezeichnung/.test(txt) && /G-Preis/.test(txt) && /Nettosumme/.test(txt), analyser: pdfAnalyserZenner},
   {nom:'Brandbox', four:/brand\s*bo[xs]/i, reconnait: txt => /BRANDBOX/i.test(txt) && /brandbox\.lu/i.test(txt) && /DESCRIPTION/.test(txt) && /PRIX UNITAIRE/.test(txt) && /MONTANT/.test(txt), analyser: pdfAnalyserBrandbox}
 ];
 async function poImporterPdf(input){
@@ -26815,14 +26888,29 @@ async function havLirePicages(appliquer){
   return r.data;
 }
 async function havLireAbsences(appliquer){
+  // 11/12/2026 : + motif (« Autre absence ») ; colonne absente (migration-pointages-absences-motif.sql pas encore exécuté) → relue sans le motif
+  const lire = async cols => { const out = []; for(let d0=0;;d0+=1000){ let q = sbPT.from('absences').select(cols); q = appliquer(q); const {data,error} = await q.order('id',{ascending:true}).range(d0,d0+999); if(error) return {error}; const l = data||[]; out.push(...l); if(l.length<1000) break; } return {data:out}; };
   try{
-    const out = [];
-    for(let d0=0;;d0+=1000){ let q = sbPT.from('absences').select('id,employe_id,date,type,heures'); q = appliquer(q); const {data,error} = await q.order('id',{ascending:true}).range(d0,d0+999); if(error) return []; const l = data||[]; out.push(...l); if(l.length<1000) break; }
-    return out;
+    let r = await lire('id,employe_id,date,type,heures,motif');
+    if(r.error && /motif/i.test(r.error.message||'')) r = await lire('id,employe_id,date,type,heures');
+    return r.error ? [] : r.data;
   }catch(e){ return []; }
 }
 const havLignesPicages = l => ({date:havJ10(l.date), k:(l.type_heures==='nuit'?'nuit':'jour'), heures:parseFloat(l.heures)||0});
-const havLignesAbsences = l => ({date:havJ10(l.date), k:'abs-'+String(l.type||''), heures:parseFloat(l.heures)||0});
+const havLignesAbsences = l => ({date:havJ10(l.date), k:'abs-'+String(l.type||''), heures:parseFloat(l.heures)||0, motif:String(l.motif||'').trim()});
+// Motifs des « Autre absence » d'un bloc : [{motif, heures}] ; motif '' = non précisé
+const HAV_MOTIF_PFX = '📋 Autre absence — motif : ';
+function havMotifsAutre(b){
+  const m = new Map();
+  (b && b.lignes || []).filter(l=>l.k==='abs-autre' && (parseFloat(l.heures)||0)>0).forEach(l=>{ const k = String(l.motif||'').trim(); m.set(k, (m.get(k)||0)+(parseFloat(l.heures)||0)); });
+  return [...m.entries()].map(([motif, heures])=>({motif, heures}));
+}
+function havMotifsHtml(b, court){
+  const l = havMotifsAutre(b); if(!l.length) return '';
+  return l.map(x=>x.motif
+    ? '<div class="hav-motif" style="font-size:11.5px;color:#374151;margin-top:2px;overflow-wrap:anywhere">📋 Autre'+(l.length>1?' ('+escHtml(havH(x.heures))+' h)':'')+' : '+escHtml(x.motif)+'</div>'
+    : '<div class="hav-motif hav-motif-sans" style="font-size:11.5px;color:#B45309;font-weight:600;margin-top:2px">⚠ Autre absence '+escHtml(havH(x.heures))+' h : motif non précisé'+(court?'':' — renvoyez la semaine pour le demander')+'</div>').join('');
+}
 
 // Chantier du système de pointages → qui doit valider ses heures
 function havClasser(chantiers, interventions, ptRows){
@@ -26849,7 +26937,7 @@ function havBloc(emp, debut, cle, lignes, cl, valParCle){
   const jours = {}; let heures = 0;
   lignes.forEach(l=>{ jours[l.date] = (jours[l.date]||0)+l.heures; heures += l.heures; });
   const valide = !!v && v.statut==='valide' && String(v.empreinte)===empreinte;
-  return {cle:String(cle), emp:String(emp), abs:String(cle)==='ABS', classe:cl.classe, resp:cl.resp||null, numero:cl.numero||'', lib:cl.lib, sansResp:!!cl.sansResp, inconnu:!!cl.inconnu, heures, jours, empreinte, lignes:lignes.map(l=>({date:l.date, k:l.k, heures:l.heures})),
+  return {cle:String(cle), emp:String(emp), abs:String(cle)==='ABS', classe:cl.classe, resp:cl.resp||null, numero:cl.numero||'', lib:cl.lib, sansResp:!!cl.sansResp, inconnu:!!cl.inconnu, heures, jours, empreinte, lignes:lignes.map(l=>({date:l.date, k:l.k, heures:l.heures, motif:l.motif||''})),
           etat: valide ? 'valide' : 'attente', decision: v,
           renvoye: (!valide && v && v.statut==='a_corriger') ? v : null, modifie: !!v && String(v.empreinte)!==empreinte};
 }
@@ -27125,7 +27213,7 @@ function havHtmlBloc(w, b, d, ctx, actif){
   const alerte = b.renvoye ? '<div class="hav-renvoye" style="font-size:12px;color:#B45309;margin-top:3px">⚠ Déjà renvoyé le '+escHtml(havJ10(b.renvoye.updated_at||b.renvoye.created_at||'').split('-').reverse().join('/'))+' par '+escHtml(b.renvoye.par_nom||'')+' : « '+escHtml(b.renvoye.motif||'')+' » — '+(b.modifie?'les heures ont été modifiées depuis.':'les heures n\'ont pas changé.')+'</div>'
     : (b.modifie ? '<div class="hav-modifie" style="font-size:12px;color:#B45309;margin-top:3px">Les heures ont changé depuis la dernière validation : à valider à nouveau.</div>' : '');
   return '<div class="hav-bloc" data-bloc="'+cle+'" style="display:flex;gap:12px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;padding:10px 12px;margin-top:8px;border:1px solid #F59E0B;border-radius:10px;background:#FFFBEB">'
-    + '<div style="min-width:220px;flex:1"><strong>'+escHtml(b.lib)+'</strong> — '+escHtml(havH(b.heures))+' h'+(b.classe==='improd'?' <span style="font-size:11px;color:#6B7280">(heures improductives — un chef de projet valide)</span>':'')+(b.classe==='pool'?' <span style="font-size:11px;color:#6B7280">(SAV — tout responsable peut valider)</span>':'')+(b.classe==='admin'&&!b.sansResp&&!b.abs?' <span style="font-size:11px;color:#6B7280">(direction)</span>':'')+(b.abs?' <span style="font-size:11px;color:#6B7280">(absences — valideurs désignés)</span>':'')+(b.sansResp?' <span style="font-size:11px;color:#B45309">(chantier sans responsable)</span>':'')+(b.inconnu?' <span style="font-size:11px;color:#B45309">(non relié à l\'ERP)</span>':'')
+    + '<div style="min-width:220px;flex:1"><strong>'+escHtml(b.lib)+'</strong> — '+escHtml(havH(b.heures))+' h'+(b.classe==='improd'?' <span style="font-size:11px;color:#6B7280">(heures improductives — un chef de projet valide)</span>':'')+(b.classe==='pool'?' <span style="font-size:11px;color:#6B7280">(SAV — tout responsable peut valider)</span>':'')+(b.classe==='admin'&&!b.sansResp&&!b.abs?' <span style="font-size:11px;color:#6B7280">(direction)</span>':'')+(b.abs?' <span style="font-size:11px;color:#6B7280">(absences — valideurs désignés)</span>'+havMotifsHtml(b, true):'')+(b.sansResp?' <span style="font-size:11px;color:#B45309">(chantier sans responsable)</span>':'')+(b.inconnu?' <span style="font-size:11px;color:#B45309">(non relié à l\'ERP)</span>':'')
     + '<div style="font-size:12px;color:#6B7280;margin-top:2px">'+escHtml(havDetailJours(b, w.jours))+'</div>'+alerte+'</div>'
     + '<div style="display:flex;gap:6px;flex-wrap:wrap">'
     + '<button type="button" class="btn btn-ghost btn-sm hav-oeil hav-oeil-bloc" data-k="'+cle+'" onclick="havBtnOeil(this)" title="Voir ce que la personne a pointé (toute la semaine)" aria-label="Voir le détail des heures pointées"><i class="ti ti-eye"></i></button>'
@@ -28344,7 +28432,7 @@ function havVoirSemaine(emp, debut, blocCle){
       : (mien ? '<span class="hav-etat" style="color:#92400E;font-weight:600">⏳ à valider par vous</span>'
               : '<span class="hav-etat" style="color:#4B5563">⏳ attend '+escHtml(havNomValideur(b, d))+(havPeutValider(b, ctx) ? ' <span style="font-size:11px">(vous pouvez valider à sa place)</span>' : '')+'</span>');
     return '<tr class="hav-ligne'+(focus?' hav-focus':'')+'" data-bloc="'+escHtml(b.cle)+'" data-etat="'+(b.etat==='valide'?'valide':(mien?'mien':'autre'))+'" style="background:'+fond+(focus?';outline:2px solid #F59E0B':'')+'">'
-      +'<td style="padding:6px 8px;min-width:170px"><strong>'+escHtml(b.lib)+'</strong>'+(b.classe==='pool' ? '<div style="font-size:11px;color:#6B7280">SAV — tout responsable</div>' : '')+(b.sansResp ? '<div style="font-size:11px;color:#B45309">chantier sans responsable</div>' : '')+'</td>'
+      +'<td style="padding:6px 8px;min-width:170px"><strong>'+escHtml(b.lib)+'</strong>'+(b.classe==='pool' ? '<div style="font-size:11px;color:#6B7280">SAV — tout responsable</div>' : '')+(b.sansResp ? '<div style="font-size:11px;color:#B45309">chantier sans responsable</div>' : '')+(b.abs ? havMotifsHtml(b, false) : '')+'</td>'
       +w.jours.map(j=>havCelluleJour(b, j, !!ctx.valideAbs)).join('')
       +'<td class="hav-tot" style="padding:6px 8px;text-align:right;white-space:nowrap;font-weight:700">'+escHtml(havH(b.heures))+' h</td>'
       +'<td style="padding:6px 8px;font-size:12.5px">'+etat+'</td></tr>';
@@ -28364,9 +28452,22 @@ function havVoirSemaine(emp, debut, blocCle){
         <tbody>${lignes || '<tr><td colspan="10" style="padding:12px;text-align:center;color:#6B7280">Aucune heure pointée.</td></tr>'}</tbody>
         ${w.vide ? '' : '<tfoot><tr style="border-top:2px solid var(--gray-3);font-weight:700"><td style="padding:6px 8px">Total</td>'+parJour.map(t=>'<td class="hav-tj" style="padding:6px 8px;text-align:center">'+(t>0 ? escHtml(havH(t)) : '·')+'</td>').join('')+'<td class="hav-tg" style="padding:6px 8px;text-align:right;white-space:nowrap">'+escHtml(havH(w.total))+' h</td><td></td></tr></tfoot>'}
       </table></div>
+      <div id="hav-oeil-notes" data-emp="${escHtml(String(w.emp))}" data-debut="${escHtml(String(w.debut))}" style="margin-top:10px"></div>
       <p style="font-size:11.5px;color:#6B7280;margin-top:8px">🌙 = heures de nuit · jaune = à valider par vous · vert = déjà validé · gris = attend quelqu'un d'autre. Vue en lecture seule : validez ou renvoyez avec les boutons de la carte.</p>
       <div class="form-actions">${havPeutCorriger(w) ? '<button class="btn btn-secondary" id="hav-oeil-corriger" data-k="'+escHtml(w.emp+'|'+w.debut)+'" onclick="havCorrigerOuvrir(this.dataset.k)"><i class="ti ti-pencil"></i> Corriger les heures</button>' : ''}<button class="btn btn-secondary" onclick="closeModal()">Fermer</button></div>
     </div></div></div>`);
+  havChargerRemarques(w.emp, w.debut);
+}
+// Remarques de la semaine (table semaine_notes des pointages) sous le tableau de la fenêtre « œil » ; table absente / erreur → rien (jamais bloquant)
+async function havChargerRemarques(emp, debut){
+  const box = el('hav-oeil-notes'); if(!box) return;
+  let ns = [];
+  try{ const {data,error} = await sbPT.from('semaine_notes').select('id,texte,auteur_nom,created_at').eq('employe_id', emp).eq('semaine_debut', debut).order('id',{ascending:true}); if(error) return; ns = data||[]; }catch(e){ return; }
+  const b2 = el('hav-oeil-notes'); if(!b2 || b2.dataset.emp!==String(emp) || b2.dataset.debut!==String(debut)) return;   // fenêtre fermée ou autre semaine entre-temps
+  const date = t => { const d = new Date(t); return isNaN(d.getTime()) ? '' : havDateFr(havIso(d))+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'); };
+  b2.innerHTML = '<div style="font-size:12px;font-weight:700;color:#374151;margin-bottom:4px">💬 Remarques de la semaine'+(ns.length?' ('+ns.length+')':'')+'</div>'
+    + (ns.length ? ns.map(n=>'<div class="hav-note" style="font-size:12.5px;border-left:3px solid #3B82F6;background:#F8FAFC;border-radius:6px;padding:5px 10px;margin-bottom:4px;white-space:pre-wrap;overflow-wrap:anywhere"><span style="color:#6B7280;font-size:11px"><strong>'+escHtml(n.auteur_nom||'—')+'</strong>'+(n.created_at?' · '+escHtml(date(n.created_at)):'')+'</span><br>'+escHtml(n.texte||'')+'</div>').join('')
+                 : '<div class="hav-note-vide" style="font-size:12px;color:#6B7280">Aucune remarque.</div>');
 }
 function havBtnOeil(btn){ const c = havParseCle(btn.dataset.k); havVoirSemaine(c.emp, c.debut, c.bloc==='' ? null : c.bloc); }
 // ── HEURES À VALIDER : CORRIGER LES HEURES D'UN SALARIÉ (24/11/2026) ─────────────────────────────────────────────
