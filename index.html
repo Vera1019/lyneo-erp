@@ -2,7 +2,7 @@
 <html lang="fr" spellcheck="true">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-11-8ab6609"/>
+<meta name="lyneo-build" content="BUILD:2026-12-14-7241bc1"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -3171,7 +3171,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-11-8ab6609';
+const APP_BUILD = 'BUILD:2026-12-14-7241bc1';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -4573,6 +4573,7 @@ async function afficherNotifAnniversaire(){
 let _dashAlertes = [], _navPreset = null, _facFiltresAlerte = false;   // filtre posé par une alerte : ne survit pas au retour par le menu
 function ouvrirAlerteDashboard(k){
   const a = _dashAlertes[k]; if(!a) return;
+  if(a.lien){ window.open(a.lien, '_blank', 'noopener'); return; }
   _navPreset = a.preset ? {page:a.page, appliquer:a.preset} : null;
   navigate(a.page);
 }
@@ -4630,6 +4631,9 @@ async function renderDashboard(){
   if(termAEncaisser.length>0) alertes.push({type:'orange',icon:'ti-cash',msg:`${termAEncaisser.length} chantier(s) terminé(s) avec du solde à encaisser (${fmt(termAEncaisser.reduce((a,x)=>a+x.s.aEncaisser,0))})`,page:'chantiers', preset:()=>{ _chF.sit = 'encaisser'; }});
   if(termRetenue.length>0) alertes.push({type:'blue',icon:'ti-lock',msg:`${termRetenue.length} chantier(s) terminé(s) en attente d'une retenue de garantie (${fmt(termRetenue.reduce((a,x)=>a+x.s.retenue,0))})`,page:'chantiers', preset:()=>{ _chF.sit = 'retenue'; }});
   (await frmAlertesDashboard()).forEach(a=>alertes.push(a));          // formations expirées / à renouveler (administrateurs + « Accès aux salaires » seulement)
+  try{ const ra = await sb.from('devis').select('id').eq('approbation_statut','a_approuver');            // 14/12 : module Chiffrage (sans le script : ignoré)
+    const nA = (!ra.error && ra.data) ? ra.data.length : 0;
+    if(nA>0) alertes.push({type:'orange',icon:'ti-calculator',msg:`${nA} devis en attente d'approbation (Jean-Baptiste)`,page:'devis',lien:'chiffrage.html#/approbations'}); }catch(e){}
 
   _dashAlertes = alertes;
   el('page-content').innerHTML = `
@@ -16739,6 +16743,57 @@ function updateDevisTotaux(){
 }
 
 let _dvCopieDe = null;   // 01/12 : n° du devis dupliqué (formulaire « Nouveau devis » rempli par « Dupliquer »)
+// ── 14/12/2026 : module Chiffrage (chiffrage.html, même adresse, même compte) ───────────────────────────────────────────────
+// Un devis « chiffré » a ses lignes calculées dans le module (achat, temps de pose, marges) : on ne les modifie plus ici, sinon les deux ne
+// correspondraient plus. Tout devis créé depuis l'installation (et tout devis chiffré) doit être approuvé par Jean-Baptiste avant envoi :
+// la base le refuse (« APPROBATION REQUISE ») ; ici on l'explique avant même d'essayer. Sans le script SQL : rien ne change.
+let _dvChiffre = false;
+function lienChiffrage(devisId){ return 'chiffrage.html#/devis/' + encodeURIComponent(String(devisId)); }
+function messageApprobation(msg){
+  const m = String(msg||'');
+  if(/APPROBATION REQUISE/i.test(m)) return m.replace(/^.*?APPROBATION REQUISE\s*:?\s*/i,'') + ' Ouvrez le devis → « Chiffrer » → « Demander l\'approbation ».';
+  return m;
+}
+async function etatApprobationDevis(devisId){
+  try{ const r = await sb.rpc('devis_approbation_etat', {p_devis:devisId}); if(r.error) return null; return r.data || null; }catch(e){ return null; }
+}
+function badgeApprobationDevisHtml(e){
+  if(!e || !e.existe) return '';
+  if(e.statut==='approuve' && e.valide) return '<span class="badge badge-accepte" id="dv-appro-etat" data-etat="approuve"><i class="ti ti-circle-check"></i> Approuvé ('+escHtml(e.approuve_par||'')+')</span>';
+  if(e.statut==='approuve') return '<span class="badge badge-attribuee" id="dv-appro-etat" data-etat="modifie"><i class="ti ti-alert-triangle"></i> Modifié depuis l\'approbation</span>';
+  if(e.statut==='a_approuver') return '<span class="badge badge-attribuee" id="dv-appro-etat" data-etat="attente"><i class="ti ti-hourglass"></i> En attente d\'approbation (Jean-Baptiste)</span>';
+  if(e.statut==='refuse') return '<span class="badge badge-annulee" id="dv-appro-etat" data-etat="refuse"><i class="ti ti-x"></i> Approbation refusée</span>';
+  return e.requis ? '<span class="badge badge-expire" id="dv-appro-etat" data-etat="a_demander"><i class="ti ti-lock"></i> À faire approuver avant envoi</span>' : '';
+}
+// Envoi impossible tant que l'approbation n'est pas valable : message clair au lieu de l'erreur de la base
+async function approbationBloqueEnvoi(devisId, numero){
+  const e = await etatApprobationDevis(devisId);
+  if(!e || !e.requis || e.valide) return false;
+  showToast('Devis '+(numero||'')+' : il doit être approuvé par Jean-Baptiste avant d\'être envoyé'+(e.modifie_depuis?' (il a été modifié depuis son approbation)':'')+'. Ouvrez « Chiffrer » → « Demander l\'approbation ».', 'error');
+  return true;
+}
+function dvVerrouillerLignesChiffrees(devisId){
+  ['principal','option'].forEach(bloc=>{
+    const tb = el('devis-lignes-'+bloc); if(!tb) return;
+    const boite = tb.closest('div[style*="overflow-x"]'); if(!boite) return;
+    [boite.previousElementSibling, boite, boite.nextElementSibling].forEach(x=>{ if(x){ x.setAttribute('inert',''); x.style.opacity = '.6'; x.classList.add('dv-lignes-verrouillees'); } });
+  });
+  const tb = el('devis-lignes-principal'), zone = tb && tb.closest('div[style*="overflow-x"]');
+  const avant = zone && zone.previousElementSibling;
+  if(avant && !el('dv-chiffre-bandeau')){
+    const b = document.createElement('div'); b.id = 'dv-chiffre-bandeau'; b.className = 'alert alert-info'; b.style.margin = '0 0 10px';
+    b.innerHTML = '<i class="ti ti-calculator"></i><span>Devis <strong>chiffré</strong> : ses lignes et ses prix se modifient dans le module Chiffrage (achat, temps de pose, marges). Les autres informations se modifient ici.</span>'
+      + ' <a class="btn btn-secondary btn-sm" id="dv-btn-chiffrer-modal" href="'+escHtml(lienChiffrage(devisId))+'" target="_blank" rel="noopener" style="margin-left:auto"><i class="ti ti-calculator"></i> Modifier dans Chiffrage</a>';
+    avant.parentNode.insertBefore(b, avant);
+  }
+}
+
+async function dvAfficherApprobation(d){
+  const e = await etatApprobationDevis(d.id);
+  const h = (document.querySelector('#modal-container .modal-header h3')); if(!h || el('dv-appro-etat')) return;
+  const html = (d.chiffre ? '<span class="badge badge-envoye" id="dv-chiffre-etat" style="margin-left:8px"><i class="ti ti-calculator"></i> Chiffré</span>' : '') + (e ? ' '+badgeApprobationDevisHtml(e) : '');
+  if(html.trim()) h.insertAdjacentHTML('beforeend', ' <span id="dv-badges-chiffrage" style="font-size:12px;font-weight:600">'+html+'</span>');
+}
 async function openDevisModal(d=null, copie=null){
   _dvCopieDe = copie ? (copie.numero || '—') : null;
   const isEdit = !!d && !copie;
@@ -16866,6 +16921,8 @@ async function openDevisModal(d=null, copie=null){
   renderDevisLignesBloc('principal');
   renderDevisLignesBloc('option');
   majTvaDefautDevis();
+  _dvChiffre = !!(isEdit && d && d.chiffre === true);
+  if(_dvChiffre) dvVerrouillerLignesChiffrees(d.id);
 }
 
 async function saveDevis(id){
@@ -16918,10 +16975,12 @@ async function saveDevis(id){
     return res;
   };
 
+  const chiffre = !!(id && _dvChiffre);
+  if(chiffre){ delete header.montant_ht; delete header.montant_tva; delete header.montant_ttc; }
   let devisId = id;
   if(id){
     const {error} = await essayerSauver(ligne=> sb.from('devis').update(ligne).eq('id',id));
-    if(error){ showToast('Erreur: '+error.message, 'error'); const b=el('btn-save-devis'); if(b) b.disabled=false; return; }
+    if(error){ showToast('Erreur: '+messageApprobation(error.message), 'error'); const b=el('btn-save-devis'); if(b) b.disabled=false; return; }
   } else {
     const {data:num} = await sb.rpc('generate_devis_number');
     const {data:newDevis, error} = await essayerSauver(ligne=> sb.from('devis').insert({...ligne, numero:num, cree_par:currentUser.id}).select().single());
@@ -16929,7 +16988,8 @@ async function saveDevis(id){
     devisId = newDevis.id;
   }
 
-  // Sync des lignes (les deux blocs) : update / insert / delete, sans tout détruire
+  // Sync des lignes (les deux blocs) : update / insert / delete, sans tout détruire — sauf devis chiffré (lignes gérées par le module Chiffrage)
+  if(!chiffre){
   const {data:existingLignes} = await sb.from('lignes_devis').select('id').eq('devis_id',devisId);
   const existingIds = (existingLignes||[]).map(l=>l.id);
   const keptIds = [..._devisLignes.principal, ..._devisLignes.option].filter(l=>l._db_id).map(l=>l._db_id);
@@ -16949,6 +17009,7 @@ async function saveDevis(id){
       if(r._db_id) await sb.from('lignes_devis').update(rowData).eq('id',r._db_id);
       else await sb.from('lignes_devis').insert(rowData);
     }
+  }
   }
 
   showToast(id?'Devis mis à jour':(_dvCopieDe ? 'Devis créé (copie de '+_dvCopieDe+') — '+header.objet : 'Devis créé — '+header.objet));
@@ -16987,6 +17048,7 @@ async function editDevisById(devisId){
 async function openDevisDetail(devisId){
   const {data:d} = await sb.from('devis').select('*,clients(nom,email,telephone),chantiers_lyneo!chantier_id(nom,numero)').eq('id',devisId).single();
   if(!d){ showToast("Devis introuvable", 'error'); return; }
+  setTimeout(()=>dvAfficherApprobation(d), 0);
   const {data:anexos} = await sb.from('anexos_devis').select('*').eq('devis_id',devisId).order('created_at',{ascending:false});
   const {data:lignesData} = await sb.from('lignes_devis').select('*').eq('devis_id',devisId).order('ordre');
   const lignesPrincipal = (lignesData||[]).filter(l=>l.bloc==='principal');
@@ -17098,6 +17160,7 @@ async function openDevisDetail(devisId){
       <div class="form-actions">
         <button class="btn btn-secondary" onclick="closeModal()">Fermer</button>
         <button class="btn btn-secondary" onclick="downloadPDF_Devis('${d.id}')"><i class="ti ti-file-download"></i> PDF</button>
+        <a class="btn btn-secondary" id="dv-btn-chiffrer" href="${escHtml(lienChiffrage(d.id))}" target="_blank" rel="noopener" title="Chiffrage du devis (achat, temps de pose, marges, approbation de Jean-Baptiste) — s'ouvre dans un nouvel onglet"><i class="ti ti-calculator"></i> Chiffrer</a>
         <button class="btn btn-secondary" id="dv-btn-envoyer" onclick="envoyerDevisParEmail('${escHtml(d.id)}')" title="Envoyer le devis au client par e-mail (PDF joint)"><i class="ti ti-mail"></i> Envoyer</button>
         <button class="btn btn-secondary" id="btn-excel-dv" onclick="downloadExcel_Devis('${d.id}')" title="Exporter le devis au format Excel (même présentation que votre modèle : Page initial, DEVIS, Modalités)"><i class="ti ti-file-spreadsheet"></i> Excel</button>
         <button class="btn btn-ghost" onclick="closeModal();editDevisById('${d.id}')"><i class="ti ti-edit"></i> Modifier</button>
@@ -17108,7 +17171,7 @@ async function openDevisDetail(devisId){
         ${!interventionLiee && d.statut==='accepte' && d.chantier_id?`<button class="btn btn-primary" id="dv-btn-facturer" onclick="closeModal();openGenerateFactureVente('${escHtml(d.chantier_id)}','${escHtml(d.id)}')"><i class="ti ti-receipt"></i> Facturer</button>`:''}
         ${!interventionLiee && d.statut==='accepte' && !d.chantier_id?`<button class="btn btn-primary" id="dv-btn-creer-chantier" onclick="creerChantierDepuisDevis('${escHtml(d.id)}')" title="Ouvre le formulaire Nouveau chantier, rempli et lié à ce devis"><i class="ti ti-building-factory-2"></i> Créer le chantier</button>`:''}
         ${!interventionLiee && d.statut==='accepte' && !d.chantier_id?`<button class="btn btn-secondary" id="dv-btn-lier-chantier" onclick="ouvrirLierDevisChantier('${escHtml(d.id)}')" title="Rattache ce devis à un chantier qui existe déjà (un chantier peut avoir plusieurs devis)"><i class="ti ti-link"></i> Lier à un chantier existant</button>`:''}
-        ${d.statut==='brouillon'?`<button class="btn btn-primary" onclick="changerStatutDevis('${d.id}','envoye')"><i class="ti ti-send"></i> Marquer envoyé</button>`:''}
+        ${d.statut==='brouillon'?`<button class="btn btn-primary" id="dv-btn-marquer-envoye" onclick="changerStatutDevis('${d.id}','envoye')"><i class="ti ti-send"></i> Marquer envoyé</button>`:''}
         ${d.statut==='envoye'?`<button class="btn btn-success" onclick="changerStatutDevis('${d.id}','accepte')"><i class="ti ti-check"></i> Marquer accepté</button>`:''}
         ${d.statut==='envoye'?`<button class="btn btn-danger" onclick="changerStatutDevis('${d.id}','refuse')"><i class="ti ti-x"></i> Marquer refusé</button>`:''}
       </div>
@@ -17136,6 +17199,7 @@ function envdvMessage(d){
 async function envoyerDevisParEmail(devisId){
   const {data:d} = await sb.from('devis').select('*,clients(nom,email)').eq('id', devisId).single();
   if(!d){ showToast('Devis introuvable', 'error'); return; }
+  if(d.statut==='brouillon' && await approbationBloqueEnvoi(devisId, d.numero)) return;
   const dest = String((d.clients && d.clients.email) || '').trim();
   const mon = _envDV = {devisId, d, pdf:null, erreur:null, pret:null, statutChange:false};
   mon.pret = pdfBytesDevis(devisId).then(r=>{ mon.pdf = r; const e = el('envdv-pj'); if(_envDV===mon && e) e.innerHTML = '<i class="ti ti-paperclip"></i> <strong>'+escHtml(r.nom)+'</strong> — '+envfvTaille(r.bytes.length)+' — joint automatiquement'; })
@@ -17187,7 +17251,7 @@ async function envdvPieces(){
 async function envdvApres(){
   const mon = _envDV; if(!mon || mon.d.statut !== 'brouillon') return;
   const {error} = await sb.from('devis').update({statut:'envoye'}).eq('id', mon.devisId);
-  if(error){ showToast("E-mail fait, mais le devis n'a pas pu passer à « Envoyé » : "+(error.message||error), 'error'); return; }
+  if(error){ showToast("E-mail fait, mais le devis n'a pas pu passer à « Envoyé » : "+messageApprobation(error.message||error), 'error'); return; }
   mon.d.statut = 'envoye'; mon.statutChange = true;
   showToast('Devis marqué : Envoyé');
 }
@@ -17226,8 +17290,9 @@ async function envdvEml(){
 }
 async function changerStatutDevis(devisId, statut){
   const {data:d} = await sb.from('devis').select('*').eq('id',devisId).single();
+  if(d && ['envoye','accepte'].includes(statut) && !['envoye','accepte'].includes(d.statut) && await approbationBloqueEnvoi(devisId, d.numero)) return;
   const {error} = await sb.from('devis').update({statut}).eq('id',devisId);
-  if(error){ showToast('Erreur: '+error.message, 'error'); return; }
+  if(error){ showToast('Erreur: '+messageApprobation(error.message), 'error'); return; }
   showToast('Devis marqué : '+STATUT_DV[statut]);
   if(statut==='accepte' && !d.chantier_id){
     let iv = null; try{ const r = await sb.from('interventions_sav').select('id').eq('devis_id', devisId).limit(1); iv = r.data && r.data[0]; }catch(e){}
