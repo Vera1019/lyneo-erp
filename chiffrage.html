@@ -1,0 +1,987 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta name="lyneo-build" content="BUILD:2026-12-14-3ef55a4">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LYNEO — Chiffrage</title>
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png"/>
+<link rel="icon" href="favicon.ico" sizes="any"/>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/dist/umd/supabase.js" integrity="sha384-uteMfOloLDGt042uDz+xHGF3ym63/WQ6rFq7murQRG8Ih7QrXGEGNtWd8688sb4O" crossorigin="anonymous" referrerpolicy="no-referrer" onerror="window.__libKO=(window.__libKO||[]).concat('supabase')"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" integrity="sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0skTTLeBi97eFAXsqewJjw" crossorigin="anonymous" referrerpolicy="no-referrer" onerror="window.__libKO=(window.__libKO||[]).concat('xlsx')"></script>
+<style>
+:root{--blue:#106B9E;--blue-d:#0b4f76;--blue-l:#e8f2f8;--green:#15803d;--green-l:#dcfce7;--orange:#c2410c;--orange-l:#ffedd5;--red:#b91c1c;--red-l:#fee2e2;
+  --g1:#f8fafc;--g2:#f1f5f9;--g3:#e2e8f0;--g4:#94a3b8;--g5:#64748b;--g6:#334155;--g7:#0f172a;--r:8px}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;font-size:14px;color:var(--g7);background:var(--g2)}
+a{color:var(--blue)}
+header.top{background:var(--blue);color:#fff;display:flex;align-items:center;gap:16px;padding:10px 18px;position:sticky;top:0;z-index:20}
+header.top .logo{font-weight:800;letter-spacing:.5px;font-size:16px}
+header.top nav{display:flex;gap:4px;flex-wrap:wrap}
+header.top nav a{color:#dbeafe;text-decoration:none;padding:6px 10px;border-radius:6px;font-weight:600;font-size:13px}
+header.top nav a.on,header.top nav a:hover{background:rgba(255,255,255,.16);color:#fff}
+header.top .moi{margin-left:auto;font-size:12.5px;opacity:.9}
+main{padding:16px 18px;max-width:1700px;margin:0 auto}
+.carte{background:#fff;border:1px solid var(--g3);border-radius:var(--r);padding:14px 16px;margin-bottom:14px}
+h1{font-size:19px;margin:0 0 4px} h2{font-size:15px;margin:0 0 10px}
+.muted{color:var(--g5);font-size:12.5px}
+.btn{border:1px solid var(--g3);background:#fff;color:var(--g7);border-radius:7px;padding:7px 12px;font-size:13px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.btn:hover{background:var(--g1)} .btn:disabled{opacity:.5;cursor:not-allowed}
+.btn.pri{background:var(--blue);border-color:var(--blue);color:#fff} .btn.pri:hover{background:var(--blue-d)}
+.btn.ok{background:var(--green);border-color:var(--green);color:#fff} .btn.ko{background:#fff;border-color:#fecaca;color:var(--red)}
+.btn.sm{padding:4px 8px;font-size:12px}
+.badge{display:inline-block;border-radius:999px;padding:2px 9px;font-size:11.5px;font-weight:700;white-space:nowrap}
+.b-gris{background:var(--g2);color:var(--g6)} .b-bleu{background:var(--blue-l);color:var(--blue)} .b-vert{background:var(--green-l);color:var(--green)}
+.b-orange{background:var(--orange-l);color:var(--orange)} .b-rouge{background:var(--red-l);color:var(--red)}
+table.liste{width:100%;border-collapse:collapse;background:#fff}
+table.liste th{text-align:left;font-size:11px;text-transform:uppercase;color:var(--g5);padding:8px;border-bottom:1px solid var(--g3);background:var(--g1)}
+table.liste td{padding:8px;border-bottom:1px solid var(--g2);font-size:13px}
+table.liste tr.clic{cursor:pointer} table.liste tr.clic:hover td{background:var(--blue-l)}
+.barre{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+input,select,textarea{font:inherit;font-size:13px;border:1px solid var(--g3);border-radius:6px;padding:6px 8px;background:#fff;color:var(--g7)}
+input:focus,select:focus,textarea:focus{outline:2px solid #93c5fd;border-color:var(--blue)}
+.grille-wrap{overflow:auto;border:1px solid var(--g3);border-radius:var(--r);background:#fff}
+table.grille{border-collapse:collapse;width:100%;min-width:1380px}
+table.grille th{position:sticky;top:0;background:var(--g1);z-index:2;font-size:10.5px;text-transform:uppercase;color:var(--g5);padding:6px 4px;border-bottom:1px solid var(--g3);text-align:right;white-space:nowrap}
+table.grille th.g{text-align:left}
+table.grille td{border-bottom:1px solid var(--g2);padding:2px 3px;vertical-align:middle}
+table.grille input,table.grille select{width:100%;border:1px solid transparent;border-radius:4px;padding:5px 5px;background:transparent;font-size:12.5px}
+table.grille input:hover,table.grille select:hover{border-color:var(--g3)}
+table.grille input:focus,table.grille select:focus{background:#fff;border-color:var(--blue);outline:none}
+table.grille input.n{text-align:right}
+table.grille tr.section td{background:#eef6fb}
+table.grille tr.section input.des{font-weight:800;text-transform:uppercase;color:var(--blue-d)}
+table.grille td.calc{text-align:right;font-variant-numeric:tabular-nums;font-size:12.5px;padding-right:8px;white-space:nowrap}
+table.grille td.calc.pr{color:var(--g5)}
+table.grille tr.alerte td.calc.tot{color:var(--red)}
+table.grille .acts{white-space:nowrap;text-align:center}
+table.grille .acts button{border:0;background:none;cursor:pointer;color:var(--g5);padding:3px;font-size:13px}
+table.grille .acts button:hover{color:var(--blue)}
+table.grille input.force{background:#fff7ed;border-color:#fdba74}
+.lecture table.grille input,.lecture table.grille select{pointer-events:none;color:var(--g6)}
+.mise{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:14px;align-items:start}
+@media (max-width:1100px){.mise{grid-template-columns:minmax(0,1fr)}.feuille{position:static;order:-1}}
+@media (max-width:700px){header.top{flex-wrap:wrap;gap:6px 12px;padding:8px 12px}header.top .moi{margin-left:0;width:100%}main{padding:12px}}
+.feuille{position:sticky;top:64px}
+.feuille table{width:100%;border-collapse:collapse;font-size:13px}
+.feuille td{padding:4px 0;border-bottom:1px dashed var(--g3)} .feuille td.v{text-align:right;font-variant-numeric:tabular-nums;font-weight:600;white-space:nowrap;padding-left:8px}
+.feuille tr.fort td{font-weight:800;border-bottom:1px solid var(--g4)}
+.alerte-box{border-radius:7px;padding:8px 10px;font-size:12.5px;margin-top:8px}
+.al-rouge{background:var(--red-l);color:var(--red)} .al-orange{background:var(--orange-l);color:var(--orange)} .al-vert{background:var(--green-l);color:var(--green)} .al-bleu{background:var(--blue-l);color:var(--blue-d)}
+.toasts{position:fixed;right:16px;bottom:16px;z-index:100;display:flex;flex-direction:column;gap:8px}
+.toast{background:var(--g7);color:#fff;border-radius:8px;padding:10px 14px;font-size:13px;max-width:460px;box-shadow:0 6px 20px rgba(0,0,0,.2)}
+.toast.error{background:var(--red)} .toast.warn{background:var(--orange)}
+.voile{position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:90}
+.boite{background:#fff;border-radius:10px;padding:18px;width:min(520px,92vw);box-shadow:0 20px 50px rgba(0,0,0,.3)}
+.boite textarea{width:100%;min-height:70px}
+.param-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px 16px}
+.param-grid label{display:block;font-size:12px;font-weight:700;color:var(--g6);margin-bottom:3px}
+.param-grid input,.param-grid select{width:100%}
+.aide{font-size:12px;color:var(--g5);line-height:1.5}
+kbd{background:var(--g2);border:1px solid var(--g3);border-radius:4px;padding:0 4px;font-size:11px}
+</style>
+</head>
+<body>
+<header class="top">
+  <span class="logo">LYNEO · CHIFFRAGE</span>
+  <nav id="nav"></nav>
+  <span class="moi" id="moi"></span>
+</header>
+<main id="app"><div class="carte">Chargement…</div></main>
+<div class="toasts" id="toasts"></div>
+<script>
+'use strict';
+const BUILD_CHIFFRAGE = '2026-12-14-3ef55a4';
+// ── Bloc de session copié de l'ERP (index.html) : même compte, même stockage, mêmes onglets ──
+const SUPA_URL = 'https://uhqbdbxfpiinihfilcpe.supabase.co';
+const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVocWJkYnhmcGlpbmloZmlsY3BlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI1MzU4ODQsImV4cCI6MjA5ODExMTg4NH0.b7seaNoLiQH9N0JyUGJJTq4Uu87VDr3aC1q4PAjUNuE';
+// Session de connexion (Supabase Auth). Par défaut elle est gardée par onglet : elle disparaît à la fermeture.
+// Si « Rester connecté sur cet appareil » est coché à la connexion, elle est gardée sur l'appareil pendant 30 jours maximum
+// (ou jusqu'à « Déconnexion »). Si le navigateur refuse le stockage, on retombe sur la mémoire (reconnexion après rechargement).
+const RESTER_CLE = 'lyneo-erp-rester', RESTER_PREF = 'lyneo-erp-rester-pref', RESTER_JOURS = 30, AUTH_CLE = 'lyneo-erp-auth';
+const _memAuth = {};
+const resterDepuis = ()=>{ try{ const v = parseInt(localStorage.getItem(RESTER_CLE),10); return isNaN(v) ? 0 : v; }catch(e){ return 0; } };
+const resterActif = ()=>{ const t = resterDepuis(); return t>0 && (Date.now()-t) < RESTER_JOURS*86400000; };
+function viderAuthLocal(){ try{ Object.keys(localStorage).filter(k=>k.indexOf(AUTH_CLE)===0).forEach(k=>localStorage.removeItem(k)); }catch(e){} }
+const authStorage = {
+  getItem(k){
+    try{ const s = sessionStorage.getItem(k); if(s!==null) return s; }catch(e){}
+    try{ if(resterActif()){ const l = localStorage.getItem(k); if(l!==null) return l; } }catch(e){}
+    return Object.prototype.hasOwnProperty.call(_memAuth,k) ? _memAuth[k] : null;
+  },
+  setItem(k,v){
+    const durable = resterActif();
+    try{ (durable ? localStorage : sessionStorage).setItem(k,v); try{ (durable ? sessionStorage : localStorage).removeItem(k); }catch(e){} delete _memAuth[k]; }
+    catch(e){ _memAuth[k] = v; }
+  },
+  removeItem(k){ try{ sessionStorage.removeItem(k); }catch(e){} try{ localStorage.removeItem(k); }catch(e){} delete _memAuth[k]; }
+};
+// Connexion gardée depuis plus de 30 jours : on l'efface
+if(resterDepuis()>0 && !resterActif()){ try{ localStorage.removeItem(RESTER_CLE); }catch(e){} viderAuthLocal(); }
+// ── Plusieurs onglets (clic droit → « Ouvrir dans un nouvel onglet », comme dans Odoo) ───────────────────────────
+// La session vit dans l'onglet (sessionStorage) : un onglet neuf n'a donc pas de session. Les onglets du MÊME navigateur se la passent par
+// BroadcastChannel (même origine uniquement) : un onglet neuf la demande aux autres et arrive déjà connecté. Quand un onglet renouvelle son
+// jeton, il le diffuse aux autres (sinon leur ancien jeton serait refusé par Supabase au renouvellement suivant). « Déconnexion » ferme tous les onglets.
+// Un onglet n'adopte que la session du MÊME compte que le sien.
+const _canalSession = (()=>{ try{ return typeof BroadcastChannel!=='undefined' ? new BroadcastChannel('lyneo-erp-session') : null; }catch(e){ return null; } })();
+const _idOnglet = Math.random().toString(36).slice(2);
+// Efface la session de CET onglet (et celle gardée sur l'appareil). Refait 2 s plus tard (si on est toujours déconnecté) : un renouvellement de jeton déjà
+// en route au moment de la déconnexion pourrait sinon réécrire la session juste après.
+function viderAuthOnglet(){
+  try{ Object.keys(sessionStorage).filter(k=>k.indexOf(AUTH_CLE)===0).forEach(k=>sessionStorage.removeItem(k)); }catch(e){}
+  viderAuthLocal();
+  Object.keys(_memAuth).forEach(k=>{ delete _memAuth[k]; });
+}
+function viderAuthOngletPlusTard(){ setTimeout(()=>{ if(!currentUser) viderAuthOnglet(); }, 2000); }
+let _rtConnu = null, _uidSession = null;
+function _paquetSession(session){ return {access_token:session.access_token, refresh_token:session.refresh_token, uid:session.user && session.user.id}; }
+function diffuserSession(session){
+  if(!_canalSession || !session || !session.refresh_token) return;
+  _rtConnu = session.refresh_token;
+  try{ _canalSession.postMessage({t:'session', de:_idOnglet, ..._paquetSession(session)}); }catch(e){}
+}
+function demanderSessionAutresOnglets(delai){
+  if(!_canalSession) return Promise.resolve(null);
+  return new Promise(resolve=>{
+    const id = Math.random().toString(36).slice(2); let fini = false, tm = null;
+    const fin = v=>{ if(fini) return; fini = true; clearTimeout(tm); try{ _canalSession.removeEventListener('message', h); }catch(e){} resolve(v); };
+    const h = ev=>{ const m = ev.data || {}; if(m.t==='reponse' && m.a===id && m.refresh_token) fin(m); };
+    _canalSession.addEventListener('message', h);
+    tm = setTimeout(()=>fin(null), delai);
+    try{ _canalSession.postMessage({t:'demande', de:_idOnglet, id}); }catch(e){ fin(null); }
+  });
+}
+if(_canalSession){
+  _canalSession.addEventListener('message', async ev=>{
+    const m = ev.data || {}; if(m.de===_idOnglet) return;
+    try{
+      if(m.t==='demande'){
+        if(!currentUser) return;
+        const {data} = await sb.auth.getSession();
+        if(data && data.session) _canalSession.postMessage({t:'reponse', a:m.id, de:_idOnglet, ..._paquetSession(data.session)});
+      } else if(m.t==='session'){
+        if(!currentUser || !m.refresh_token || m.refresh_token===_rtConnu) return;
+        if(_uidSession && m.uid && m.uid!==_uidSession) return;           // un autre compte : on ne touche à rien
+        _rtConnu = m.refresh_token;
+        await sb.auth.setSession({access_token:m.access_token, refresh_token:m.refresh_token});
+      } else if(m.t==='deconnexion'){
+        if(!currentUser) return;
+        afficherEcranConnexion();
+        try{ await sb.auth.signOut({scope:'local'}); }catch(e){}
+        viderAuthOnglet(); viderAuthOngletPlusTard();
+      }
+    }catch(e){ console.warn('Session entre onglets :', e); }
+  });
+}
+
+// ── Réseau : lectures abandonnées puis relancées quand le serveur ne répond pas ──────────────────────────────────────
+// Constat (20/10/2026) : des requêtes minuscules restaient « pending » de 14 s à plus de 2 min alors que la base était au repos, et une requête
+// identique lancée juste après répondait en 100 ms. Sans délai maximum, l'ERP attendait indéfiniment (roue qui tourne, module qui ne s'ouvre pas).
+// Ici : 10 s par essai, 3 essais — UNIQUEMENT pour les LECTURES (GET/HEAD sur /rest/v1/) et pour la connexion par mot de passe (2 essais).
+// Jamais pour les écritures (insert/update/delete/rpc) ni pour le renouvellement du jeton : une écriture « sans réponse » a peut-être réussi,
+// la rejouer créerait un doublon. Le corps de la réponse doit lui aussi arriver dans le délai. Erreur 502/503/504 : nouvel essai.
+const RESEAU_DELAI_MS = 10000, RESEAU_ESSAIS = 3, RESEAU_ESSAIS_LOGIN = 2;
+let _reseauAvis = 0;
+function reseauAvertir(){
+  const t = Date.now(); if(t - _reseauAvis < 60000) return; _reseauAvis = t;
+  try{ if(typeof showToast==='function') showToast('Connexion lente avec le serveur : nouvelle tentative…'); }catch(e){}
+}
+// Dernier essai perdu : message bien visible (sans lui, un écran qui n'affiche que « aucun résultat » laisserait croire que la base est vide)
+let _reseauEchec = 0;
+function reseauEchouer(){
+  const t = Date.now(); if(t - _reseauEchec < 8000) return; _reseauEchec = t;
+  try{ if(typeof showToast==='function') showToast('Le serveur ne répond pas. Vérifiez votre connexion, puis réessayez.', 'error'); }catch(e){}
+}
+// Erreur de réseau (et non « table absente » ou « accès refusé ») : à ne jamais avaler en silence
+const reseauErreur = e => /TimeoutError|ne répond pas|Failed to fetch|Load failed|NetworkError/i.test(String((e && e.message) || e || ''));
+const reseauMethode = init => String((init && init.method) || 'GET').toUpperCase();
+const reseauEstLecture = (url, init) => ['GET','HEAD'].includes(reseauMethode(init)) && /\/rest\/v1\//.test(url);
+const reseauEstConnexion = (url, init) => reseauMethode(init)==='POST' && /\/auth\/v1\/token\?grant_type=password/.test(url);
+const reseauPause = ms => new Promise(r=>setTimeout(r, ms));
+async function fetchResilient(input, init){
+  const url = typeof input==='string' ? input : (typeof URL!=='undefined' && input instanceof URL ? input.href : '');
+  if(!url || !(reseauEstLecture(url, init) || reseauEstConnexion(url, init))) return fetch(input, init);
+  const delai = Number(window.RESEAU_DELAI_MS) || RESEAU_DELAI_MS;
+  const essais = reseauEstConnexion(url, init) ? RESEAU_ESSAIS_LOGIN : RESEAU_ESSAIS;
+  const ext = init && init.signal;
+  let derniere = null;
+  for(let i=1; i<=essais; i++){
+    if(ext && ext.aborted) throw new DOMException('Aborted', 'AbortError');
+    const ctrl = new AbortController(); let depasse = false;
+    const surExt = () => ctrl.abort();
+    if(ext) ext.addEventListener('abort', surExt, {once:true});
+    const minuteur = setTimeout(()=>{ depasse = true; ctrl.abort(); }, delai);
+    const fin = () => { clearTimeout(minuteur); if(ext) ext.removeEventListener('abort', surExt); };
+    try{
+      const res = await fetch(url, {...init, signal: ctrl.signal});
+      const corps = await res.arrayBuffer();                     // le corps aussi doit arriver dans le délai
+      fin();
+      if([502,503,504].includes(res.status) && i<essais){ derniere = new Error('HTTP '+res.status); reseauAvertir(); await reseauPause(300*i); continue; }
+      return new Response([204,205,304].includes(res.status) ? null : corps, {status:res.status, statusText:res.statusText, headers:res.headers});
+    }catch(e){
+      fin();
+      if(ext && ext.aborted) throw e;                            // annulation voulue par l'appelant : on ne relance pas
+      if(depasse){ derniere = new Error('Le serveur ne répond pas (délai de '+Math.round(delai/1000)+' s dépassé)'); derniere.name = 'TimeoutError';
+        derniere.code = 'ABORT_ERR';   // les versions récentes de supabase-js relancent d'elles-mêmes (×3) les lectures en erreur réseau, SAUF les annulations : on s'en sert pour ne pas multiplier 3 essais × 4 = 12 attentes de 10 s
+      }
+      else derniere = e;
+      if(i<essais){ reseauAvertir(); await reseauPause(300*i); }
+    }
+  }
+  reseauEchouer();
+  throw derniere;
+}
+
+// Renouvellement du jeton : UN SEUL onglet à la fois (verrou Web Locks entre onglets) et toujours avec le jeton de renouvellement le plus récent
+// connu de tous les onglets, diffusé aussitôt aux autres. Sans cela, deux onglets qui renouvellent en même temps (ils expirent à la même seconde)
+// se retrouvent avec des jetons que le serveur finit par refuser (session révoquée = tout le monde déconnecté).
+async function fetchSessionPartagee(input, init){
+  const url = typeof input==='string' ? input : (input && input.url) || '';
+  if(!/\/auth\/v1\/token\?grant_type=refresh_token/.test(url) || !_canalSession || !(navigator.locks && navigator.locks.request)) return fetchResilient(input, init);
+  const travail = async ()=>{
+    let init2 = init;
+    try{ const b = JSON.parse(init.body); if(_rtConnu && b.refresh_token!==_rtConnu){ b.refresh_token = _rtConnu; init2 = {...init, body:JSON.stringify(b)}; } }catch(e){}
+    const res = await fetch(input, init2);
+    try{
+      const j = await res.clone().json();
+      if(j && j.refresh_token){ _rtConnu = j.refresh_token; _canalSession.postMessage({t:'session', de:_idOnglet, access_token:j.access_token, refresh_token:j.refresh_token, uid:j.user && j.user.id}); await new Promise(r=>setTimeout(r,150)); }
+    }catch(e){}
+    return res;
+  };
+  try{ return await navigator.locks.request('lyneo-erp-renouvellement', {signal: AbortSignal.timeout(10000)}, travail); }
+  catch(e){ if(e && e.name==='TimeoutError' || e && e.name==='AbortError') return fetch(input, init); throw e; }
+}
+
+if(typeof supabase === 'undefined' || !supabase || typeof supabase.createClient !== 'function'){
+  const msgLib = '<div style="font-family:system-ui,Segoe UI,sans-serif;max-width:560px;margin:80px auto;padding:24px;border:1px solid #fecaca;background:#fef2f2;border-radius:10px;color:#7f1d1d">'
+    + '<h2 style="margin:0 0 10px;font-size:20px">Le ERP n\u2019a pas pu démarrer</h2>'
+    + '<p style="margin:0 0 8px">Une bibliothèque nécessaire (Supabase) n\u2019a pas pu être chargée ou a été refusée par le contrôle de sécurité.</p>'
+    + '<p style="margin:0 0 16px">Vérifiez la connexion internet puis rechargez la page. Si le problème continue, prévenez l\u2019administrateur.</p>'
+    + '<button onclick="location.reload()" style="background:#106B9E;color:#fff;border:0;border-radius:8px;padding:10px 20px;font-size:15px;cursor:pointer">Recharger</button></div>';
+  const afficherLib = ()=>{ document.body.innerHTML = msgLib; document.body.setAttribute('data-lib-ko','1'); };
+  if(document.body) afficherLib(); else document.addEventListener('DOMContentLoaded', afficherLib);
+  throw new Error('Bibliothèque Supabase indisponible : ' + JSON.stringify(window.__libKO || []));
+}
+const sb = supabase.createClient(SUPA_URL, SUPA_KEY, {
+  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storage: authStorage, storageKey: AUTH_CLE },
+  global: { fetch: fetchSessionPartagee }
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+// Utilitaires
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+let currentUser = null;
+const el = id => document.getElementById(id);
+function escHtml(v){ return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
+function arrondiEntier(v){ const n = Number(v)||0, s = n<0 ? -1 : 1; return (s*Math.round(Math.abs(Number(n.toPrecision(15))))) || 0; }
+function centimesDe(x){ return arrondiEntier((Number(x)||0)*100); }
+const arr2 = x => centimesDe(x)/100;
+const arr4 = x => arrondiEntier((Number(x)||0)*10000)/10000;
+// nombre saisi : « 1 234,5 » ou « 1234.5 » ; vide → null
+function lireNombre(v){ if(v==null) return null; const s = String(v).replace(/[\s  ]/g,'').replace(',', '.'); if(s==='') return null; const n = Number(s); return isFinite(n) ? n : NaN; }
+const num = v => { const n = lireNombre(v); return (n==null || isNaN(n)) ? 0 : n; };
+const vide = v => v==null || String(v).trim()==='';
+const fmtE = n => new Intl.NumberFormat('fr-LU',{style:'currency',currency:'EUR'}).format(Number(n)||0);
+const fmtN = (n, d=2) => new Intl.NumberFormat('fr-LU',{minimumFractionDigits:d, maximumFractionDigits:d}).format(Number(n)||0);
+const fmtH = n => fmtN(n, 2).replace(/,00$/,'') + ' h';
+const fmtPct = n => (n==null || !isFinite(n)) ? '—' : fmtN(n,1) + ' %';
+const fmtDateHeure = t => { const d = new Date(t); return isNaN(d) ? '' : d.toLocaleDateString('fr-LU') + ' ' + d.toLocaleTimeString('fr-LU',{hour:'2-digit',minute:'2-digit'}); };
+function showToast(msg, type='success', ms=4000){
+  const t = document.createElement('div'); t.className = 'toast ' + (type==='error'?'error':type==='warn'?'warn':''); t.textContent = msg;
+  el('toasts').appendChild(t); setTimeout(()=>t.remove(), type==='error' ? Math.max(ms, 7000) : ms);
+}
+const erreurTable = e => /does not exist|schema cache|Could not find|PGRST20[25]|42P01|42883/i.test(String((e && (e.message||e.code)) || e || ''));
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+// Paramètres et calculs (mêmes formules que chiffrage_synthese côté base)
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+const PARAM_DEFAUT = {pr_horaire:30.5, majorations:{normal:0, sup:40, nuit:50, dimanche:100}, vente_horaire:60,
+  coefficients:{materiel:30, sous_traitance:30, location:20, frais:0}, frais_generaux:20, marge_nette_min:10, marge_brute_cible:25, approbateur_email:null};
+const RUBRIQUES = {materiel:'Matériel', sous_traitance:'Sous-traitance', location:'Location', frais:'Frais'};
+const HEURES = {normal:'Normale', sup:'Supp.', nuit:'Nuit', dimanche:'Dimanche'};
+let P = JSON.parse(JSON.stringify(PARAM_DEFAUT));
+let _sqlOk = true;
+function fusionParam(v){
+  const o = JSON.parse(JSON.stringify(PARAM_DEFAUT)); v = v || {};
+  ['pr_horaire','vente_horaire','frais_generaux','marge_nette_min','marge_brute_cible'].forEach(k=>{ if(isFinite(Number(v[k])) && v[k]!==null && v[k]!=='') o[k] = Number(v[k]); });
+  ['majorations','coefficients'].forEach(k=>{ Object.keys(o[k]).forEach(c=>{ const x = v[k] && v[k][c]; if(x!==undefined && x!==null && x!=='' && isFinite(Number(x))) o[k][c] = Number(x); }); });
+  o.approbateur_email = v.approbateur_email ? String(v.approbateur_email).toLowerCase() : null;
+  o.approbation_depuis = v.approbation_depuis || null;
+  return o;
+}
+function majoration(th){ return num((P.majorations||{})[th]); }
+// Une ligne « article » : prix de revient unitaire, prix de vente unitaire, totaux
+function calcLigne(r){
+  if(!r || r.type!=='article') return null;
+  const q = num(r.quantite), achat = num(r.prix_achat), t = num(r.temps_h), maj = majoration(r.type_heure||'normal');
+  const tauxPR = num(P.pr_horaire) * (1 + maj/100);
+  const prU = achat + t*tauxPR;
+  const coef = vide(r.coef_pct) ? num((P.coefficients||{})[r.rubrique||'materiel']) : num(r.coef_pct);
+  const vh = (vide(r.vente_horaire) ? num(P.vente_horaire) : num(r.vente_horaire)) * (1 + maj/100);
+  const pvCalc = arr2(achat*(1+coef/100) + t*vh);
+  const force = !vide(r.pv_force);
+  const pvU = force ? arr4(num(r.pv_force)) : pvCalc;
+  return {q, achat, t, tauxPR, prU, coef, vh, pvCalc, pvU, force, totalPV: centimesDe(q*pvU)/100, totalPR: q*prU, heures: q*t, venteMO: q*t*vh, sansCout: achat===0 && t===0};
+}
+// Feuille d'arrêté de prix (bloc principal) ; options à part
+function synthese(lignes){
+  const s = {ht:0, pr:0, achats:{materiel:0,sous_traitance:0,location:0,frais:0}, heures:{normal:0,sup:0,nuit:0,dimanche:0}, coutMO:0, venteMO:0, nbArticles:0, sansCout:0, options:0, sousPR:0};
+  let htC = 0;
+  (lignes||[]).forEach(r=>{
+    const c = calcLigne(r); if(!c) return;
+    if(r.bloc==='option'){ s.options += c.totalPV; return; }
+    s.nbArticles++; htC += centimesDe(c.q*c.pvU); s.pr += c.totalPR;
+    s.achats[r.rubrique||'materiel'] = (s.achats[r.rubrique||'materiel']||0) + c.q*c.achat;
+    s.heures[r.type_heure||'normal'] = (s.heures[r.type_heure||'normal']||0) + c.heures;
+    s.coutMO += c.heures*c.tauxPR; s.venteMO += c.venteMO;
+    if(c.sansCout && !c.force) s.sansCout++;
+    if(c.force && c.pvU < c.prU) s.sousPR++;
+  });
+  s.ht = htC/100;
+  s.fg = s.pr * num(P.frais_generaux)/100;
+  s.prComplet = s.pr + s.fg;
+  s.margeBrute = s.ht>0 ? (s.ht - s.pr)/s.ht*100 : null;
+  s.margeNette = s.ht>0 ? (s.ht - s.prComplet)/s.ht*100 : null;
+  s.totalHeures = Object.values(s.heures).reduce((a,b)=>a+b,0);
+  s.moMoyen = s.totalHeures>0 ? s.venteMO/s.totalHeures : null;
+  const mn = num(P.marge_nette_min);
+  s.pvMinimum = mn < 100 ? s.prComplet/(1-mn/100) : null;
+  return s;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+// Démarrage : session de l'ERP (même adresse, même compte)
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+function afficherEcranConnexion(){ currentUser = null; ecranSansSession(); }
+function ecranSansSession(){
+  el('nav').innerHTML = ''; el('moi').textContent = '';
+  el('app').innerHTML = `<div class="carte" id="sans-session" style="max-width:620px;margin:60px auto">
+    <h1>Connectez-vous d'abord à l'ERP</h1>
+    <p class="aide">Le module Chiffrage utilise la même connexion que l'ERP LYNEO. Ouvrez l'ERP dans ce navigateur, connectez-vous,
+      puis ouvrez le chiffrage depuis un devis (bouton « Chiffrer ») ou revenez sur cette page.</p>
+    <div class="barre" style="margin-top:12px"><a class="btn pri" href="./index.html">Ouvrir l'ERP</a><button class="btn" onclick="location.reload()">Réessayer</button></div></div>`;
+}
+async function demarrer(){
+  if(typeof sb === 'undefined'){ return; }
+  let session = null;
+  try{ const r = await sb.auth.getSession(); session = r && r.data && r.data.session; }catch(e){}
+  if(!session){
+    const m = await demanderSessionAutresOnglets(1500);
+    if(m && m.refresh_token){
+      try{ _rtConnu = m.refresh_token; await sb.auth.setSession({access_token:m.access_token, refresh_token:m.refresh_token}); const r = await sb.auth.getSession(); session = r && r.data && r.data.session; }catch(e){}
+    }
+  }
+  if(!session || !session.user){ ecranSansSession(); return; }
+  _uidSession = session.user.id || null;
+  const email = String(session.user.email||'').toLowerCase();
+  const {data:us, error:eu} = await sb.from('utilisateurs').select('id,prenom,nom,email,role,actif').ilike('email', email);
+  const u = (us||[]).find(x=>String(x.email||'').toLowerCase()===email && x.actif!==false);
+  if(eu || !u){ el('app').innerHTML = `<div class="carte" id="non-autorise"><h1>Accès refusé</h1><p class="aide">Votre compte n'est pas (ou plus) un utilisateur actif de l'ERP.</p></div>`; return; }
+  currentUser = u;
+  el('moi').textContent = [u.prenom, u.nom].filter(Boolean).join(' ') + (u.role==='admin' ? ' · admin' : '');
+  await chargerParametres();
+  window.addEventListener('hashchange', route);
+  window.addEventListener('beforeunload', e=>{ if(_ed && _ed.sale){ e.preventDefault(); e.returnValue = ''; } });
+  route();
+}
+async function chargerParametres(){
+  _sqlOk = true;
+  try{
+    const r = await sb.from('parametres_app').select('valeur_json').eq('cle','chiffrage');
+    if(r.error){ _sqlOk = !erreurTable(r.error) ? true : false; P = fusionParam(null); }
+    else if(!r.data || !r.data[0] || !r.data[0].valeur_json){ _sqlOk = false; P = fusionParam(null); }
+    else P = fusionParam(r.data[0].valeur_json);
+  }catch(e){ P = fusionParam(null); }
+  if(_sqlOk){ const t = await sb.from('chiffrage_lignes').select('id').limit(1); if(t.error && erreurTable(t.error)) _sqlOk = false; }
+}
+const estApprobateur = () => !!currentUser && !!P.approbateur_email && String(currentUser.email||'').toLowerCase()===P.approbateur_email;
+const estAdmin = () => !!currentUser && currentUser.role==='admin';
+function bandeauSql(){ return _sqlOk ? '' : `<div class="carte al-orange" id="bandeau-sql" style="border-color:#fdba74"><strong>Script à exécuter.</strong>
+  Le module Chiffrage a besoin de <code>migration-chiffrage-1.sql</code> (Supabase → projet ERP → SQL Editor). En attendant, rien ne peut être enregistré.</div>`; }
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+// Navigation
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+function nav(actif){
+  const n = [['#/','Devis'],['#/approbations','À approuver'],['#/parametres','Paramètres']];
+  el('nav').innerHTML = n.map(([h,l])=>`<a href="${h}" class="${actif===h?'on':''}">${l}</a>`).join('') + `<a href="./index.html">↩ ERP</a>`;
+}
+let _ed = null;
+async function route(){
+  const h = location.hash || '#/';
+  if(_ed && _ed.sale && !String(h).startsWith('#/devis/'+_ed.devis.id)){
+    if(!confirm('Le chiffrage en cours n\'est pas enregistré. Quitter quand même ?')){ history.replaceState(null,'','#/devis/'+_ed.devis.id); return; }
+  }
+  const m = /^#\/devis\/([0-9a-zA-Z-]+)/.exec(h);
+  if(m){ nav(''); return ouvrirDevis(m[1]); }
+  _ed = null;
+  if(h.startsWith('#/approbations')){ nav('#/approbations'); return pageApprobations(); }
+  if(h.startsWith('#/parametres')){ nav('#/parametres'); return pageParametres(); }
+  nav('#/'); return pageListe();
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+// Liste des devis
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+const STATUT_DV = {brouillon:'Brouillon', envoye:'Envoyé', accepte:'Accepté', refuse:'Refusé', expire:'Expiré'};
+function badgeStatut(s){ const c = {brouillon:'b-gris', envoye:'b-bleu', accepte:'b-vert', refuse:'b-rouge', expire:'b-orange'}[s]||'b-gris'; return `<span class="badge ${c}">${escHtml(STATUT_DV[s]||s||'—')}</span>`; }
+function badgeApprobation(d){
+  if(!d || !d.approbation_statut) return '';
+  if(d.approbation_statut==='a_approuver') return '<span class="badge b-orange">À approuver</span>';
+  if(d.approbation_statut==='refuse') return '<span class="badge b-rouge">Approbation refusée</span>';
+  return '<span class="badge b-vert">Approuvé</span>';
+}
+let _listeFiltre = {q:'', vue:'tous'};
+async function pageListe(){
+  el('app').innerHTML = bandeauSql() + `<div class="carte">
+    <div class="barre"><h1 style="margin-right:auto">Devis</h1>
+      <input id="liste-q" placeholder="Rechercher n°, objet, client…" style="min-width:260px" value="${escHtml(_listeFiltre.q)}">
+      <select id="liste-vue"><option value="tous">Tous</option><option value="brouillon">Brouillons</option><option value="chiffres">Chiffrés</option><option value="a_approuver">À approuver</option></select>
+    </div>
+    <p class="muted">Ouvrez un devis pour le chiffrer. Les devis se créent dans l'ERP (client, objet…) ; le chiffrage remplit leurs lignes.</p>
+    <div id="liste-res">Chargement…</div></div>`;
+  el('liste-vue').value = _listeFiltre.vue;
+  let tm = null;
+  el('liste-q').addEventListener('input', ()=>{ clearTimeout(tm); tm = setTimeout(()=>{ _listeFiltre.q = el('liste-q').value; chargerListe(); }, 250); });
+  el('liste-vue').addEventListener('change', ()=>{ _listeFiltre.vue = el('liste-vue').value; chargerListe(); });
+  chargerListe();
+}
+async function chargerListe(){
+  const box = el('liste-res'); if(!box) return;
+  let q = sb.from('devis').select('*,clients(nom)').order('created_at',{ascending:false}).limit(300);
+  const v = _listeFiltre.vue;
+  if(v==='brouillon') q = q.eq('statut','brouillon');
+  if(v==='chiffres' && _sqlOk) q = q.eq('chiffre', true);
+  if(v==='a_approuver' && _sqlOk) q = q.eq('approbation_statut','a_approuver');
+  const {data, error} = await q;
+  if(error){ box.innerHTML = `<p class="al-rouge alerte-box">Lecture impossible : ${escHtml(error.message)}</p>`; return; }
+  const t = String(_listeFiltre.q||'').toLowerCase().trim();
+  const rows = (data||[]).filter(d=>!t || [d.numero, d.objet, d.affaire, d.clients && d.clients.nom].some(x=>String(x||'').toLowerCase().includes(t)));
+  if(!rows.length){ box.innerHTML = '<p class="muted">Aucun devis.</p>'; return; }
+  box.innerHTML = `<table class="liste" id="table-devis"><thead><tr><th>N°</th><th>Client</th><th>Objet</th><th>Statut</th><th>Chiffrage</th><th style="text-align:right">Total HT</th></tr></thead><tbody>
+    ${rows.map(d=>`<tr class="clic" data-id="${escHtml(d.id)}" onclick="location.hash='#/devis/${escHtml(d.id)}'">
+      <td><strong>${escHtml(d.numero||'—')}</strong></td><td>${escHtml(d.clients && d.clients.nom || '—')}</td><td>${escHtml(d.objet||'')}</td>
+      <td>${badgeStatut(d.statut)}</td><td>${d.chiffre?'<span class="badge b-bleu">Chiffré</span> ':''}${badgeApprobation(d)}</td>
+      <td style="text-align:right">${fmtE(d.montant_ht)}</td></tr>`).join('')}</tbody></table>`;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+// Éditeur de chiffrage
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+const COLS = ['designation','unite','quantite','rubrique','prix_achat','coef_pct','temps_h','type_heure','vente_horaire','pv_force'];
+function ligneVide(bloc, type){
+  return {_k:Math.random().toString(36).slice(2), id:null, ligne_devis_id:null, bloc:bloc||'principal', type:type||'article', designation:'', unite:type==='section'?'':'u',
+    quantite:type==='section'?null:1, rubrique:'materiel', prix_achat:null, temps_h:null, type_heure:'normal', coef_pct:null, vente_horaire:null, pv_force:null, taux_tva:_ed ? _ed.tvaDefaut : 17};
+}
+async function ouvrirDevis(id){
+  el('app').innerHTML = '<div class="carte">Chargement du devis…</div>';
+  const {data:d, error} = await sb.from('devis').select('*,clients(nom)').eq('id', id).maybeSingle();
+  if(error || !d){ el('app').innerHTML = `<div class="carte al-rouge" id="devis-introuvable">Devis introuvable${error?' : '+escHtml(error.message):''}.</div>`; return; }
+  const [rl, rc] = await Promise.all([
+    sb.from('lignes_devis').select('*').eq('devis_id', id).order('ordre'),
+    _sqlOk ? sb.from('chiffrage_lignes').select('*').eq('devis_id', id).order('bloc',{ascending:false}).order('ordre') : Promise.resolve({data:[]})
+  ]);
+  if(rl.error){ el('app').innerHTML = `<div class="carte al-rouge">Lignes du devis illisibles : ${escHtml(rl.error.message)}</div>`; return; }
+  if(rc.error && !erreurTable(rc.error)){ el('app').innerHTML = `<div class="carte al-rouge">Chiffrage illisible : ${escHtml(rc.error.message)}</div>`; return; }
+  const lignesDevis = rl.data||[];
+  const tvas = lignesDevis.filter(l=>l.type==='ligne').map(l=>Number(l.taux_tva)).filter(isFinite);
+  _ed = {devis:d, lignes:[], sale:false, initDepuisDevis:false, lignesDevis, tvaDefaut: tvas.length ? tvas[0] : 17, etat:null, histo:[]};
+  let L = (rc.data||[]).slice().sort((a,b)=>(a.bloc===b.bloc ? a.ordre-b.ordre : (a.bloc==='principal'?-1:1)));
+  if(!L.length && lignesDevis.length){
+    // premier chiffrage d'un devis qui a déjà des lignes : on garde ses prix de vente (« PV imposé »)
+    _ed.initDepuisDevis = true;
+    L = lignesDevis.slice().sort((a,b)=>(a.bloc===b.bloc ? a.ordre-b.ordre : (a.bloc==='principal'?-1:1))).map(l=>({
+      id:null, ligne_devis_id:l.id, bloc:l.bloc==='option'?'option':'principal', type:l.type==='section'?'section':'article',
+      designation:l.description||'', unite:l.unite||'', quantite:l.type==='section'?null:l.quantite, rubrique:'materiel', prix_achat:null, temps_h:null,
+      type_heure:'normal', coef_pct:null, vente_horaire:null, pv_force:l.type==='section'?null:l.prix_unitaire_ht, taux_tva:l.taux_tva==null?17:l.taux_tva}));
+  }
+  _ed.lignes = L.map(r=>Object.assign({_k:Math.random().toString(36).slice(2)}, r));
+  if(!_ed.lignes.some(r=>r.bloc==='principal')) _ed.lignes.unshift(ligneVide('principal','article'));
+  await chargerEtatApprobation();
+  rendreEditeur();
+}
+const editable = () => _sqlOk && _ed && _ed.devis.statut==='brouillon';
+async function chargerEtatApprobation(){
+  if(!_ed || !_sqlOk) return;
+  try{ const r = await sb.rpc('devis_approbation_etat', {p_devis:_ed.devis.id}); _ed.etat = r.error ? null : r.data; }catch(e){ _ed.etat = null; }
+  try{ const h = await sb.from('devis_approbations').select('*').eq('devis_id', _ed.devis.id).order('le',{ascending:false}).limit(20); _ed.histo = h.error ? [] : (h.data||[]); }catch(e){ _ed.histo = []; }
+}
+function rendreEditeur(){
+  const d = _ed.devis, ro = !editable();
+  el('app').innerHTML = bandeauSql() + `
+  <div class="carte">
+    <div class="barre" style="margin-bottom:4px">
+      <div style="margin-right:auto"><h1 id="ed-titre">${escHtml(d.numero||'Devis')} — ${escHtml(d.clients && d.clients.nom || '')}</h1>
+        <div class="muted">${escHtml(d.objet||'')} · ${badgeStatut(d.statut)} ${d.chiffre?'<span class="badge b-bleu">Chiffré</span>':''} <span id="ed-badge-appro">${badgeApprobation(d)}</span></div></div>
+      <a class="btn" href="./index.html">↩ ERP</a>
+      <button class="btn pri" id="btn-enregistrer" ${ro?'disabled':''} onclick="enregistrer()">💾 Enregistrer</button>
+    </div>
+    ${ro && _sqlOk ? `<div class="alerte-box al-bleu" id="ed-lecture">Devis « ${escHtml(STATUT_DV[d.statut]||d.statut)} » : chiffrage en lecture seule. Repassez-le en brouillon dans l'ERP pour le modifier.</div>` : ''}
+    ${_ed.initDepuisDevis ? `<div class="alerte-box al-orange" id="ed-init">Premier chiffrage de ce devis : ses lignes ont été reprises avec leur <strong>prix de vente imposé</strong> (en orange). Complétez l'achat et le temps de pose ; videz le PV imposé pour obtenir le prix calculé.</div>` : ''}
+  </div>
+  <div class="mise ${ro?'lecture':''}">
+    <div>
+      <div class="carte" style="padding:10px">
+        <div class="barre"><h2 style="margin:0 auto 0 0">Lignes</h2>
+          <button class="btn sm" onclick="ajouter('principal','section')" ${ro?'disabled':''}>＋ Section</button>
+          <button class="btn sm" onclick="ajouter('principal','article')" ${ro?'disabled':''} id="btn-ajout-ligne">＋ Ligne</button>
+          <button class="btn sm" onclick="el('import-xlsx').click()" ${ro?'disabled':''} id="btn-import-xlsx" title="Fichier Excel de chiffrage (Désignation, Uté, Qté, PR Fourniture unitaire, Tps pose unitaire, PV unitaire…) : achat, temps de pose et prix de vente sont repris">📥 Importer Excel</button>
+          <input type="file" id="import-xlsx" accept=".xlsx,.xls" style="display:none" onchange="importerExcel(this.files[0]);this.value=''"></div>
+        <div id="import-bilan"></div>
+        ${grilleHtml('principal')}
+        <p class="aide" style="margin:8px 2px 0"><kbd>Entrée</kbd> ligne suivante (une nouvelle ligne est créée à la fin) · <kbd>Ctrl</kbd>+<kbd>Entrée</kbd> insérer une ligne ·
+          <kbd>Ctrl</kbd>+<kbd>D</kbd> dupliquer · coller depuis Excel dans « Désignation » (colonnes : désignation, unité, quantité, achat unitaire, temps unitaire) · cases vides = valeur par défaut (gris).</p>
+      </div>
+      <div class="carte" style="padding:10px">
+        <div class="barre"><h2 style="margin:0 auto 0 0">Options <span class="muted">(non comprises dans le total)</span></h2>
+          <button class="btn sm" onclick="ajouter('option','section')" ${ro?'disabled':''}>＋ Section</button>
+          <button class="btn sm" onclick="ajouter('option','article')" ${ro?'disabled':''}>＋ Option</button></div>
+        ${grilleHtml('option')}
+      </div>
+    </div>
+    <div class="feuille">
+      <div class="carte" id="feuille"></div>
+      <div class="carte" id="approbation"></div>
+    </div>
+  </div>`;
+  brancherGrilles();
+  majFeuille();
+  rendreApprobation();
+}
+function grilleHtml(bloc){
+  return `<div class="grille-wrap"><table class="grille" id="grille-${bloc}"><thead><tr>
+    <th class="g" style="width:30%">Désignation</th><th class="g" style="width:52px">Uté</th><th style="width:66px">Qté</th><th class="g" style="width:108px">Rubrique</th>
+    <th style="width:84px">Achat U</th><th style="width:60px">Coef %</th><th style="width:62px">Tps U (h)</th><th class="g" style="width:100px">Heure</th>
+    <th style="width:64px">€/h vente</th><th class="g" style="width:72px">TVA</th><th style="width:88px">PV U</th><th style="width:92px">Total HT</th><th style="width:84px">PR total</th><th style="width:96px"></th>
+  </tr></thead><tbody id="corps-${bloc}">${_ed.lignes.filter(r=>r.bloc===bloc).map(ligneHtml).join('')}</tbody></table></div>`;
+}
+function ligneHtml(r){
+  const k = escHtml(r._k);
+  const acts = `<td class="acts"><button title="Monter (Alt+↑)" onclick="deplacer('${k}',-1)">↑</button><button title="Descendre (Alt+↓)" onclick="deplacer('${k}',1)">↓</button><button title="Dupliquer (Ctrl+D)" onclick="dupliquer('${k}')">⧉</button><button title="Supprimer" onclick="supprimer('${k}')">✕</button></td>`;
+  if(r.type==='section') return `<tr class="section" data-k="${k}"><td colspan="13"><input class="des" data-c="designation" value="${escHtml(r.designation)}" placeholder="TITRE DE SECTION" maxlength="2000"></td>${acts}</tr>`;
+  const c = calcLigne(r);
+  const opt = (o, v)=>Object.keys(o).map(x=>`<option value="${x}" ${x===v?'selected':''}>${o[x]}</option>`).join('');
+  const val = v => v==null ? '' : escHtml(String(v).replace('.', ','));
+  return `<tr data-k="${k}" class="${c && c.force && c.pvU < c.prU ? 'alerte':''}">
+    <td><input class="des" data-c="designation" value="${escHtml(r.designation)}" maxlength="2000"></td>
+    <td><input data-c="unite" value="${escHtml(r.unite||'')}" maxlength="12"></td>
+    <td><input class="n" data-c="quantite" value="${val(r.quantite)}" inputmode="decimal"></td>
+    <td><select data-c="rubrique">${opt(RUBRIQUES, r.rubrique||'materiel')}</select></td>
+    <td><input class="n" data-c="prix_achat" value="${val(r.prix_achat)}" inputmode="decimal" placeholder="0"></td>
+    <td><input class="n" data-c="coef_pct" value="${val(r.coef_pct)}" inputmode="decimal" placeholder="${escHtml(fmtN((P.coefficients||{})[r.rubrique||'materiel'],0))}"></td>
+    <td><input class="n" data-c="temps_h" value="${val(r.temps_h)}" inputmode="decimal" placeholder="0"></td>
+    <td><select data-c="type_heure">${opt(HEURES, r.type_heure||'normal')}</select></td>
+    <td><input class="n" data-c="vente_horaire" value="${val(r.vente_horaire)}" inputmode="decimal" placeholder="${escHtml(fmtN(P.vente_horaire,0))}"></td>
+    <td><select data-c="taux_tva">${[17,14,8,3,0].concat([Number(r.taux_tva)].filter(t=>isFinite(t)&&![17,14,8,3,0].includes(t))).map(t=>`<option value="${t}" ${Number(r.taux_tva)===t?'selected':''}>${t} %</option>`).join('')}</select></td>
+    <td><input class="n ${c && c.force ? 'force':''}" data-c="pv_force" value="${val(r.pv_force)}" inputmode="decimal" placeholder="${escHtml(c ? fmtN(c.pvCalc) : '')}" title="Vide = prix calculé ; une valeur = prix imposé"></td>
+    <td class="calc tot" data-t="tot">${c ? fmtN(c.totalPV) : ''}</td>
+    <td class="calc pr" data-t="pr">${c ? fmtN(c.totalPR) : ''}</td>${acts}</tr>`;
+}
+function trouver(k){ return _ed.lignes.find(r=>r._k===k); }
+function brancherGrilles(){
+  ['principal','option'].forEach(bloc=>{
+    const corps = el('corps-'+bloc); if(!corps) return;
+    corps.addEventListener('input', e=>{
+      const inp = e.target, tr = inp.closest('tr'); if(!tr || !inp.dataset.c) return;
+      const r = trouver(tr.dataset.k); if(!r) return;
+      r[inp.dataset.c] = inp.value; marquerSale();
+      if(inp.dataset.c==='rubrique'){ const cf = tr.querySelector('[data-c="coef_pct"]'); if(cf) cf.placeholder = fmtN((P.coefficients||{})[r.rubrique],0); }
+      majLigne(tr, r); majFeuille();
+    });
+    corps.addEventListener('change', e=>{ const inp = e.target; if(inp.tagName==='SELECT'){ const tr = inp.closest('tr'); const r = tr && trouver(tr.dataset.k); if(r){ r[inp.dataset.c] = inp.value; marquerSale(); majLigne(tr, r); majFeuille(); } } });
+    corps.addEventListener('keydown', clavier);
+    corps.addEventListener('paste', coller);
+  });
+}
+function majLigne(tr, r){
+  const c = calcLigne(r); if(!c) return;
+  const t = tr.querySelector('[data-t="tot"]'), p = tr.querySelector('[data-t="pr"]'), f = tr.querySelector('[data-c="pv_force"]');
+  if(t) t.textContent = fmtN(c.totalPV); if(p) p.textContent = fmtN(c.totalPR);
+  if(f){ f.placeholder = fmtN(c.pvCalc); f.classList.toggle('force', c.force); }
+  tr.classList.toggle('alerte', c.force && c.pvU < c.prU);
+}
+function marquerSale(){ if(!_ed) return; _ed.sale = true; const b = el('btn-enregistrer'); if(b) b.textContent = '💾 Enregistrer *'; }
+function rerendreBloc(bloc, focusK, focusCol){
+  const corps = el('corps-'+bloc); if(!corps) return;
+  corps.innerHTML = _ed.lignes.filter(r=>r.bloc===bloc).map(ligneHtml).join('');
+  if(focusK){ const tr = corps.querySelector(`tr[data-k="${focusK}"]`); const i = tr && (tr.querySelector(`[data-c="${focusCol||'designation'}"]`) || tr.querySelector('[data-c="designation"]')); if(i){ i.focus(); if(i.select) i.select(); } }
+  majFeuille();
+}
+function ajouter(bloc, type, apresK){
+  if(!editable()) return;
+  const r = ligneVide(bloc, type);
+  if(apresK){ const i = _ed.lignes.findIndex(x=>x._k===apresK); _ed.lignes.splice(i+1, 0, r); } else _ed.lignes.push(r);
+  marquerSale(); rerendreBloc(bloc, r._k, 'designation'); return r;
+}
+function dupliquer(k){ if(!editable()) return; const i = _ed.lignes.findIndex(x=>x._k===k); if(i<0) return; const c = Object.assign({}, _ed.lignes[i], {_k:Math.random().toString(36).slice(2), id:null, ligne_devis_id:null}); _ed.lignes.splice(i+1, 0, c); marquerSale(); rerendreBloc(c.bloc, c._k); }
+function supprimer(k){ if(!editable()) return; const r = trouver(k); if(!r) return; if((r.designation||'').trim() && !confirm('Supprimer la ligne « '+r.designation.slice(0,60)+' » ?')) return; _ed.lignes = _ed.lignes.filter(x=>x._k!==k); marquerSale(); rerendreBloc(r.bloc); }
+function deplacer(k, sens){
+  if(!editable()) return;
+  const r = trouver(k); if(!r) return;
+  const memes = _ed.lignes.filter(x=>x.bloc===r.bloc); const j = memes.indexOf(r) + sens; if(j<0 || j>=memes.length) return;
+  const autre = memes[j]; const a = _ed.lignes.indexOf(r), b = _ed.lignes.indexOf(autre);
+  _ed.lignes[a] = autre; _ed.lignes[b] = r; marquerSale(); rerendreBloc(r.bloc, k);
+}
+function clavier(e){
+  const inp = e.target, tr = inp.closest && inp.closest('tr'); if(!tr || !inp.dataset || !inp.dataset.c) return;
+  const r = trouver(tr.dataset.k); if(!r) return;
+  if(e.key==='Enter' && (e.ctrlKey || e.metaKey)){ e.preventDefault(); ajouter(r.bloc, 'article', r._k); return; }
+  if(e.key==='Enter' && inp.tagName!=='SELECT'){
+    e.preventDefault();
+    const memes = _ed.lignes.filter(x=>x.bloc===r.bloc); const j = memes.indexOf(r);
+    let suiv = memes[j+1];
+    if(!suiv){ suiv = ajouter(r.bloc, 'article'); if(!suiv) return; }
+    const trS = el('corps-'+r.bloc).querySelector(`tr[data-k="${suiv._k}"]`);
+    const cible = trS && (trS.querySelector(`[data-c="${inp.dataset.c}"]`) || trS.querySelector('[data-c="designation"]'));
+    if(cible){ cible.focus(); if(cible.select) cible.select(); }
+    return;
+  }
+  if((e.key==='d' || e.key==='D') && (e.ctrlKey || e.metaKey)){ e.preventDefault(); dupliquer(r._k); return; }
+  if(e.altKey && (e.key==='ArrowUp' || e.key==='ArrowDown')){ e.preventDefault(); deplacer(r._k, e.key==='ArrowUp'?-1:1); return; }
+}
+// Coller depuis Excel : plusieurs lignes et/ou colonnes (désignation, unité, quantité, achat unitaire, temps unitaire)
+function coller(e){
+  const inp = e.target; if(!inp.dataset || inp.dataset.c!=='designation' || !editable()) return;
+  const txt = (e.clipboardData || window.clipboardData) ? (e.clipboardData || window.clipboardData).getData('text') : '';
+  if(!txt || (!/\t/.test(txt) && !/\n./.test(txt.replace(/\r/g,'').replace(/\n+$/,'')))) return;    // texte simple : collage normal
+  e.preventDefault();
+  const tr = inp.closest('tr'); const r0 = trouver(tr.dataset.k); if(!r0) return;
+  const lignes = txt.replace(/\r/g,'').split('\n').filter(l=>l.trim()!=='');
+  let dernier = r0, premier = true, n = 0;
+  lignes.forEach(l=>{
+    const c = l.split('\t');
+    let r = premier && !String(r0.designation||'').trim() && r0.type==='article' ? r0 : null;
+    if(!r){ r = ligneVide(r0.bloc, 'article'); const i = _ed.lignes.indexOf(dernier); _ed.lignes.splice(i+1, 0, r); }
+    premier = false;
+    r.designation = (c[0]||'').trim(); if(c.length>1) r.unite = (c[1]||'').trim();
+    const q = lireNombre(c[2]), a = lireNombre(c[3]), t = lireNombre(c[4]);
+    if(c.length>2 && q!=null && !isNaN(q)) r.quantite = q;
+    if(c.length>3 && a!=null && !isNaN(a)) r.prix_achat = a;
+    if(c.length>4 && t!=null && !isNaN(t)) r.temps_h = t;
+    const sansChiffre = c.length===1 || (c.slice(1).every(x=>!String(x||'').trim()));
+    if(sansChiffre && lignes.length>1 && /^[^a-z]*[A-Z][^a-z]*$/.test(r.designation)) { r.type = 'section'; r.quantite = null; }
+    dernier = r; n++;
+  });
+  marquerSale(); rerendreBloc(r0.bloc, dernier._k);
+  showToast(n + ' ligne(s) collée(s)');
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+// Import du fichier Excel de chiffrage (modèle de Jonathan / Manuel : partie interne comprise)
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+const normTxt = c => (c===null||c===undefined) ? '' : String(c).normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/\s+/g,' ').trim();
+function nombreXls(v){ if(v===null || v===undefined || v==='') return null; if(typeof v==='number') return isFinite(v) ? v : null; const n = lireNombre(String(v).replace(/[€%]/g,'')); return (n==null || isNaN(n)) ? null : n; }
+function detecterColonnesChiffrage(rows){
+  for(let i=0;i<Math.min(rows.length,30);i++){
+    const c = {ligne:i, des:-1, ute:-1, qte:-1, achat:-1, temps:-1, pvU:-1, pvT:-1};
+    (rows[i]||[]).forEach((x,j)=>{ const t = normTxt(x); if(!t) return;
+      if(/^designation|^materiel ?\/? ?(description|designation)/.test(t)){ if(c.des<0) c.des = j; }
+      else if(/^(ute|unite|u)$/.test(t)){ if(c.ute<0) c.ute = j; }
+      else if(/^(qte|quantite|qt)$/.test(t)){ if(c.qte<0) c.qte = j; }
+      else if(/fourniture/.test(t) && /unit/.test(t) && !/total/.test(t)){ if(c.achat<0) c.achat = j; }
+      else if(/(tps|temps)/.test(t) && /unit/.test(t)){ if(c.temps<0) c.temps = j; }
+      else if(/^pv/.test(t) && /unit/.test(t)){ if(c.pvU<0) c.pvU = j; }
+      else if(/^pv/.test(t) && /total/.test(t)){ if(c.pvT<0) c.pvT = j; }
+    });
+    if(c.des>=0 && c.qte>=0 && (c.achat>=0 || c.temps>=0) && (c.pvU>=0 || c.pvT>=0)) return c;
+  }
+  return null;
+}
+// → {lignes:[…], totalFichier, feuille} ; une ligne sans quantité ni prix = titre de section ; « Option… » sans prix = début des options
+function lireChiffrageExcel(wb){
+  for(const nom of wb.SheetNames){
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[nom], {header:1, defval:null, raw:true});
+    const c = detecterColonnesChiffrage(rows); if(!c) continue;
+    const L = []; let bloc = 'principal', totalFichier = null;
+    for(const row of rows.slice(c.ligne+1)){
+      const des = String(row[c.des]==null ? '' : row[c.des]).replace(/\s+/g,' ').trim();
+      const q = nombreXls(row[c.qte]), a = c.achat>=0 ? nombreXls(row[c.achat]) : null, t = c.temps>=0 ? nombreXls(row[c.temps]) : null;
+      const pu = c.pvU>=0 ? nombreXls(row[c.pvU]) : null, pt = c.pvT>=0 ? nombreXls(row[c.pvT]) : null;
+      if(!des) continue;
+      if(/^(total|prix (de vente )?total|total (ht|ttc|general)|sous[- ]?total|tva)\b/i.test(normTxt(des))){ if(/^total( ht)?$/.test(normTxt(des)) && pt!=null) totalFichier = pt; continue; }
+      if(/^observations?\s*:/i.test(des)) break;
+      const chiffree = q!=null && q!==0;
+      if(!chiffree){
+        if(/^options?\b/i.test(des)) bloc = 'option';
+        L.push({type:'section', bloc, designation:des});
+        continue;
+      }
+      let pv = pu; if((pv==null || pv===0) && pt!=null && q) pv = pt/q;
+      L.push({type:'article', bloc, designation:des, unite:String(row[c.ute]==null?'':row[c.ute]).trim() || 'u', quantite:q, prix_achat:a==null?null:arr4(a), temps_h:t==null?null:arr4(t), pv_force:pv==null?null:arr4(pv)});
+    }
+    if(L.some(x=>x.type==='article')) return {lignes:L, totalFichier, feuille:nom};
+  }
+  return null;
+}
+function importerExcel(file){
+  if(!file || !editable()) return;
+  if(typeof XLSX==='undefined'){ showToast('La bibliothèque Excel n\'a pas pu être chargée : vérifiez la connexion.', 'error'); return; }
+  const rd = new FileReader();
+  rd.onload = e => {
+    let res;
+    try{ res = lireChiffrageExcel(XLSX.read(new Uint8Array(e.target.result), {type:'array'})); }
+    catch(err){ showToast('Fichier illisible : ' + err.message, 'error'); return; }
+    if(!res){ showToast('Aucun tableau de chiffrage reconnu (colonnes attendues : Désignation, Qté, PR Fourniture unitaire ou Tps pose unitaire, PV unitaire).', 'error'); return; }
+    // une ligne vide « prête à remplir » est remplacée
+    _ed.lignes = _ed.lignes.filter(r=>!(r.type==='article' && !String(r.designation||'').trim() && r.id==null && r.ligne_devis_id==null));
+    res.lignes.forEach(x=>{ const r = ligneVide(x.bloc, x.type); Object.assign(r, x); if(x.type==='section'){ r.quantite = null; r.unite=''; } _ed.lignes.push(r); });
+    marquerSale(); rerendreBloc('principal'); rerendreBloc('option');
+    const s = synthese(_ed.lignes), nA = res.lignes.filter(x=>x.type==='article').length, nS = res.lignes.length - nA;
+    const ecart = res.totalFichier!=null ? arr2(s.ht - res.totalFichier) : null;
+    const arrondi = ecart!=null && Math.abs(ecart) <= 0.01*Math.max(1,nA);          // chaque ligne arrondie au centime (comme l'ERP)
+    const box = el('import-bilan');
+    if(box) box.innerHTML = `<div class="alerte-box ${ecart!=null && !arrondi ? 'al-orange' : 'al-vert'}" id="import-resultat">Importé de « ${escHtml(file.name)} » (feuille ${escHtml(res.feuille)}) : ${nA} ligne(s), ${nS} titre(s). Prix de vente repris tels quels (en orange) ; achat et temps de pose repris pour le prix de revient.
+      ${res.totalFichier!=null ? `<br>Total du fichier : <strong>${escHtml(fmtE(res.totalFichier))}</strong> · total importé : <strong>${escHtml(fmtE(s.ht))}</strong>${!arrondi ? ` · <strong>écart ${escHtml(fmtE(ecart))}</strong> : des lignes chiffrées du fichier ne sont pas comptées dans son total (ex. heures de nuit, tarifs de régie) — vérifiez-les, supprimez-les ou passez-les en options` : (Math.abs(ecart)>=0.01 ? ` : identiques (écart d'arrondi ${escHtml(fmtE(ecart))}, chaque ligne arrondie au centime)` : ' : identiques')}` : ''}</div>`;
+    showToast(nA + ' ligne(s) importée(s) — vérifiez puis enregistrez.');
+  };
+  rd.readAsArrayBuffer(file);
+}
+
+// Feuille d'arrêté de prix
+function majFeuille(){
+  const box = el('feuille'); if(!box || !_ed) return;
+  const s = synthese(_ed.lignes); _ed.synth = s;
+  const ligne = (l, v, cls='') => `<tr class="${cls}"><td>${l}</td><td class="v">${v}</td></tr>`;
+  const al = [];
+  if(s.ht<=0) al.push(['al-bleu','Aucun prix de vente pour l\'instant.']);
+  else {
+    if(s.margeNette!=null && s.margeNette < num(P.marge_nette_min)) al.push(['al-rouge', `Marge nette ${fmtPct(s.margeNette)} sous le minimum de ${fmtPct(num(P.marge_nette_min))} : prix minimum ${fmtE(s.pvMinimum)} HT. Jean-Baptiste devra approuver avec un motif.`]);
+    else if(s.margeBrute!=null && s.margeBrute < num(P.marge_brute_cible)) al.push(['al-orange', `Marge brute ${fmtPct(s.margeBrute)} sous l'objectif de ${fmtPct(num(P.marge_brute_cible))}.`]);
+    else al.push(['al-vert', 'Marges dans les objectifs.']);
+  }
+  if(s.sansCout) al.push(['al-orange', `${s.sansCout} ligne(s) sans achat ni temps : leur coût est compté à 0.`]);
+  if(s.sousPR) al.push(['al-rouge', `${s.sousPR} ligne(s) au PV imposé sous leur prix de revient (en rouge).`]);
+  box.innerHTML = `<h2>Feuille d'arrêté de prix</h2>
+    <table id="feuille-table">
+      ${Object.keys(RUBRIQUES).map(k=>s.achats[k] ? ligne('Achats — '+RUBRIQUES[k], fmtE(s.achats[k])) : '').join('')}
+      ${Object.keys(HEURES).map(k=>s.heures[k] ? ligne('Heures '+HEURES[k].toLowerCase()+' ('+fmtE(num(P.pr_horaire)*(1+majoration(k)/100))+'/h)', fmtH(s.heures[k])) : '').join('')}
+      ${ligne('Coût main-d\'œuvre', fmtE(s.coutMO))}
+      ${ligne('Prix de revient (déboursé sec)', fmtE(s.pr), 'fort')}
+      ${ligne('Frais généraux ('+fmtPct(num(P.frais_generaux))+')', fmtE(s.fg))}
+      ${ligne('Prix de revient complet', fmtE(s.prComplet), 'fort')}
+      ${ligne('<strong>Prix de vente HT</strong>', '<span id="f-ht">'+fmtE(s.ht)+'</span>', 'fort')}
+      ${ligne('Marge brute', '<span id="f-mb">'+fmtE(s.ht-s.pr)+' · '+fmtPct(s.margeBrute)+'</span>')}
+      ${ligne('Marge nette (après FG)', '<span id="f-mn">'+fmtE(s.ht-s.prComplet)+' · '+fmtPct(s.margeNette)+'</span>')}
+      ${ligne('Main-d\'œuvre vendue (moyenne)', s.moMoyen==null ? '—' : fmtE(s.moMoyen)+'/h')}
+      ${ligne('Prix minimum (marge nette '+fmtPct(num(P.marge_nette_min))+')', s.pvMinimum==null?'—':fmtE(s.pvMinimum))}
+      ${s.options ? ligne('Options (hors total)', fmtE(s.options)) : ''}
+    </table>
+    <div id="feuille-alertes">${al.map(([c,t])=>`<div class="alerte-box ${c}">${escHtml(t)}</div>`).join('')}</div>`;
+}
+
+// Enregistrement : lignes de chiffrage + lignes client du devis (mêmes identifiants, pour la facturation) + totaux
+function validerAvantEnregistrement(){
+  const err = [];
+  _ed.lignes.forEach((r,i)=>{
+    const n = 'Ligne ' + (i+1) + (r.designation ? ' (« '+String(r.designation).slice(0,40)+' »)' : '');
+    if(r.type==='article' && !String(r.designation||'').trim()) return;     // ligne vide : ignorée
+    ['quantite','prix_achat','temps_h','coef_pct','vente_horaire','pv_force'].forEach(c=>{
+      if(r.type!=='article') return; const v = lireNombre(r[c]);
+      if(v!=null && (isNaN(v) || v<0) && !(c==='coef_pct' && v>-100 && !isNaN(v))) err.push(n+' : '+c.replace('_',' ')+' invalide');
+    });
+  });
+  return err;
+}
+async function enregistrer(){
+  if(!editable()){ showToast('Ce chiffrage est en lecture seule.', 'warn'); return; }
+  const err = validerAvantEnregistrement();
+  if(err.length){ showToast(err.slice(0,3).join(' · '), 'error'); return; }
+  const btn = el('btn-enregistrer'); if(btn) btn.disabled = true;
+  try{
+    const lignes = _ed.lignes.filter(r=>!(r.type==='article' && !String(r.designation||'').trim()) && !(r.type==='section' && !String(r.designation||'').trim()));
+    const devisId = _ed.devis.id;
+    // 1) lignes client (lignes_devis)
+    const {data:exist, error:e1} = await sb.from('lignes_devis').select('id').eq('devis_id', devisId);
+    if(e1) throw e1;
+    const existIds = new Set((exist||[]).map(x=>String(x.id)));
+    let ordre = 1;
+    for(const bloc of ['principal','option']){
+      for(const r of lignes.filter(x=>x.bloc===bloc)){
+        const c = calcLigne(r);
+        const row = {devis_id:devisId, bloc, type: r.type==='section' ? 'section' : 'ligne', ordre: ordre++,
+          description: r.type==='section' ? String(r.designation||'').trim().toUpperCase() : String(r.designation||'').trim(),
+          unite: r.type==='section' ? '' : String(r.unite||'').trim(), quantite: r.type==='section' ? null : num(r.quantite),
+          prix_unitaire_ht: r.type==='section' ? null : c.pvU, taux_tva: Number(r.taux_tva)||0};
+        if(r.ligne_devis_id && existIds.has(String(r.ligne_devis_id))){
+          const {error} = await sb.from('lignes_devis').update(row).eq('id', r.ligne_devis_id); if(error) throw error;
+        } else {
+          const {data:ins, error} = await sb.from('lignes_devis').insert(row).select('id').single(); if(error) throw error;
+          r.ligne_devis_id = ins.id;
+        }
+      }
+    }
+    const garder = new Set(lignes.map(r=>String(r.ligne_devis_id||'')));
+    const aSuppr = [...existIds].filter(id=>!garder.has(id));
+    if(aSuppr.length){ const {error} = await sb.from('lignes_devis').delete().in('id', aSuppr); if(error) throw new Error('Lignes du devis non supprimées (déjà facturées ?) : '+error.message); }
+    // 2) lignes de chiffrage
+    const {data:exC, error:e2} = await sb.from('chiffrage_lignes').select('id').eq('devis_id', devisId);
+    if(e2) throw e2;
+    const exCIds = new Set((exC||[]).map(x=>String(x.id)));
+    let o2 = 1;
+    for(const bloc of ['principal','option']){
+      for(const r of lignes.filter(x=>x.bloc===bloc)){
+        const nul = v => { const n = lireNombre(v); return (n==null || isNaN(n)) ? null : n; };
+        const row = {devis_id:devisId, ligne_devis_id:r.ligne_devis_id||null, bloc, ordre:o2++, type:r.type,
+          designation: r.type==='section' ? String(r.designation||'').trim().toUpperCase() : String(r.designation||'').trim(),
+          unite: String(r.unite||'').trim() || (r.type==='section'?'':'u'), quantite: r.type==='section' ? 0 : num(r.quantite),
+          rubrique: RUBRIQUES[r.rubrique] ? r.rubrique : 'materiel', prix_achat: num(r.prix_achat), temps_h: num(r.temps_h),
+          type_heure: HEURES[r.type_heure] ? r.type_heure : 'normal', coef_pct: nul(r.coef_pct), vente_horaire: nul(r.vente_horaire),
+          pv_force: nul(r.pv_force), taux_tva: Number(r.taux_tva)||0};
+        if(r.id && exCIds.has(String(r.id))){ const {error} = await sb.from('chiffrage_lignes').update(row).eq('id', r.id); if(error) throw error; }
+        else { const {data:ins, error} = await sb.from('chiffrage_lignes').insert(row).select('id').single(); if(error) throw error; r.id = ins.id; }
+      }
+    }
+    const garderC = new Set(lignes.map(r=>String(r.id||'')));
+    const supC = [...exCIds].filter(id=>!garderC.has(id));
+    if(supC.length){ const {error} = await sb.from('chiffrage_lignes').delete().in('id', supC); if(error) throw error; }
+    // 3) totaux du devis (comme l'ERP : par ligne au centime, TVA par taux)
+    const tot = totauxClient(lignes);
+    const {error:e3} = await sb.from('devis').update({chiffre:true, montant_ht:tot.ht, montant_tva:tot.tva, montant_ttc:tot.ttc}).eq('id', devisId);
+    if(e3) throw e3;
+    _ed.lignes = lignes.length ? lignes : [ligneVide('principal','article')];
+    _ed.sale = false; _ed.initDepuisDevis = false;
+    _ed.devis = Object.assign({}, _ed.devis, {chiffre:true, montant_ht:tot.ht, montant_tva:tot.tva, montant_ttc:tot.ttc});
+    await chargerEtatApprobation();
+    rendreEditeur();
+    showToast('Chiffrage enregistré — devis ' + (_ed.devis.numero||'') + ' : ' + fmtE(tot.ht) + ' HT');
+  }catch(e){
+    showToast('Enregistrement interrompu : ' + ((e && e.message) || e) + ' — rien n\'est perdu à l\'écran, réessayez.', 'error');
+    if(btn) btn.disabled = false;
+  }
+}
+function totauxClient(lignes){
+  let ht = 0; const parTaux = {};
+  lignes.filter(r=>r.bloc==='principal' && r.type==='article').forEach(r=>{ const c = calcLigne(r); const ct = centimesDe(c.q*c.pvU); ht += ct; const t = Number(r.taux_tva)||0; parTaux[t] = (parTaux[t]||0) + ct; });
+  const tva = Object.entries(parTaux).reduce((a,[t,b])=>a+arrondiEntier(b*parseFloat(t)/100), 0);
+  return {ht:ht/100, tva:tva/100, ttc:(ht+tva)/100};
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+// Approbation (Jean-Baptiste)
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+function rendreApprobation(){
+  const box = el('approbation'); if(!box || !_ed) return;
+  if(!_sqlOk){ box.innerHTML = '<h2>Approbation</h2><p class="muted">Disponible après le script SQL.</p>'; return; }
+  const e = _ed.etat || {}, d = _ed.devis;
+  let etat = '';
+  if(e.statut==='approuve' && e.valide) etat = `<div class="alerte-box al-vert" id="appro-etat">Approuvé par ${escHtml(e.approuve_par||'')} le ${escHtml(fmtDateHeure(e.approuve_le))}.</div>`;
+  else if(e.statut==='approuve' && e.modifie_depuis) etat = `<div class="alerte-box al-orange" id="appro-etat">Modifié depuis l'approbation : il faut la redemander.</div>`;
+  else if(e.statut==='a_approuver') etat = `<div class="alerte-box al-orange" id="appro-etat">En attente d'approbation (Jean-Baptiste).</div>`;
+  else if(e.statut==='refuse') etat = `<div class="alerte-box al-rouge" id="appro-etat">Refusé : ${escHtml((_ed.histo.find(h=>h.action==='refuse')||{}).commentaire||'')}</div>`;
+  else etat = `<div class="alerte-box al-bleu" id="appro-etat">${e.requis ? 'Pas encore soumis : il doit être approuvé avant envoi.' : 'Devis antérieur au module : approbation facultative.'}</div>`;
+  const peutDemander = d.statut==='brouillon' && !(e.statut==='approuve' && e.valide) && e.statut!=='a_approuver';
+  const peutDecider = e.suis_approbateur && d.statut==='brouillon' && (e.statut==='a_approuver' || (e.statut==='approuve' && e.modifie_depuis) || e.statut==='refuse');
+  box.innerHTML = `<h2>Approbation</h2>${etat}
+    ${!e.approbateur ? '<div class="alerte-box al-rouge" id="appro-sans">Aucun approbateur désigné : Paramètres → Approbateur.</div>' : ''}
+    <div class="barre" style="margin-top:10px">
+      ${peutDemander ? `<button class="btn pri" id="btn-demander" onclick="demanderApprobation()">Demander l'approbation</button>` : ''}
+      ${peutDecider ? `<button class="btn ok" id="btn-approuver" onclick="dialogueApprouver()">Approuver</button><button class="btn ko" id="btn-refuser" onclick="dialogueRefuser()">Refuser</button>` : ''}
+    </div>
+    ${_ed.histo.length ? `<div class="aide" id="appro-histo" style="margin-top:8px">${_ed.histo.slice(0,6).map(h=>`<div>${escHtml(fmtDateHeure(h.le))} · ${escHtml({demande:'demandé',approuve:'approuvé',refuse:'refusé'}[h.action]||h.action)} par ${escHtml(h.par||'')}${h.marge_nette!=null?' · marge nette '+escHtml(fmtPct(h.marge_nette)):''}${h.motif?' · motif : '+escHtml(h.motif):''}${h.commentaire?' · '+escHtml(h.commentaire):''}</div>`).join('')}</div>` : ''}`;
+}
+async function demanderApprobation(){
+  if(_ed.sale){ showToast('Enregistrez d\'abord le chiffrage.', 'warn'); return; }
+  const r = await sb.rpc('devis_demander_approbation', {p_devis:_ed.devis.id});
+  if(r.error){ showToast(r.error.message, 'error'); return; }
+  _ed.devis.approbation_statut = 'a_approuver';
+  await chargerEtatApprobation(); rendreEditeur(); showToast('Approbation demandée à Jean-Baptiste.');
+}
+function dialogue(titre, html, okTxt, cb){
+  const v = document.createElement('div'); v.className = 'voile'; v.id = 'dialogue';
+  v.innerHTML = `<div class="boite"><h2>${escHtml(titre)}</h2>${html}<div class="barre" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="dlg-annuler">Annuler</button><button class="btn pri" id="dlg-ok">${escHtml(okTxt)}</button></div></div>`;
+  document.body.appendChild(v);
+  v.querySelector('#dlg-annuler').onclick = ()=>v.remove();
+  v.querySelector('#dlg-ok').onclick = async ()=>{ const b = v.querySelector('#dlg-ok'); b.disabled = true; const fini = await cb(v); if(fini) v.remove(); else b.disabled = false; };
+  const f = v.querySelector('textarea, input'); if(f) f.focus();
+}
+function dialogueApprouver(){
+  if(_ed.sale){ showToast('Enregistrez d\'abord le chiffrage.', 'warn'); return; }
+  const s = _ed.synth || synthese(_ed.lignes);
+  const sous = s.margeNette!=null && s.margeNette < num(P.marge_nette_min);
+  dialogue('Approuver le devis ' + (_ed.devis.numero||''), `
+    <p class="aide">Total ${escHtml(fmtE(s.ht))} HT · marge nette ${escHtml(fmtPct(s.margeNette))} (minimum ${escHtml(fmtPct(num(P.marge_nette_min)))})</p>
+    <label class="aide">Motif ${sous?'<strong style="color:var(--red)">obligatoire</strong> (marge sous le minimum)':'(facultatif)'}</label>
+    <input id="dlg-motif" style="width:100%" maxlength="500" placeholder="Ex. : coup pour entrer chez le client">
+    <label class="aide" style="display:block;margin-top:8px">Commentaire (facultatif)</label><textarea id="dlg-com" maxlength="1000"></textarea>`, 'Approuver', async v=>{
+      const motif = v.querySelector('#dlg-motif').value.trim(), com = v.querySelector('#dlg-com').value.trim();
+      if(sous && !motif){ showToast('Indiquez un motif : la marge nette est sous le minimum.', 'error'); return false; }
+      const r = await sb.rpc('devis_approuver', {p_devis:_ed.devis.id, p_motif:motif||null, p_commentaire:com||null});
+      if(r.error){ showToast(r.error.message, 'error'); return false; }
+      _ed.devis.approbation_statut = 'approuve'; await chargerEtatApprobation(); rendreEditeur(); showToast('Devis approuvé : il peut être envoyé depuis l\'ERP.'); return true; });
+}
+function dialogueRefuser(){
+  dialogue('Refuser le devis ' + (_ed.devis.numero||''), `<label class="aide">Ce qu'il faut corriger <strong>(obligatoire)</strong></label><textarea id="dlg-com" maxlength="1000"></textarea>`, 'Refuser', async v=>{
+    const com = v.querySelector('#dlg-com').value.trim();
+    if(!com){ showToast('Indiquez ce qu\'il faut corriger.', 'error'); return false; }
+    const r = await sb.rpc('devis_refuser_approbation', {p_devis:_ed.devis.id, p_commentaire:com});
+    if(r.error){ showToast(r.error.message, 'error'); return false; }
+    _ed.devis.approbation_statut = 'refuse'; await chargerEtatApprobation(); rendreEditeur(); showToast('Devis refusé : le demandeur voit votre commentaire.'); return true; });
+}
+async function pageApprobations(){
+  el('app').innerHTML = bandeauSql() + `<div class="carte"><h1>Devis à approuver</h1><p class="muted">${estApprobateur() ? 'Ouvrez un devis pour l\'approuver ou le refuser.' : 'Seul l\'approbateur désigné (' + escHtml(P.approbateur_email||'— à choisir —') + ') peut approuver.'}</p><div id="appro-liste">Chargement…</div></div>`;
+  if(!_sqlOk){ el('appro-liste').innerHTML = ''; return; }
+  const {data, error} = await sb.from('devis').select('*,clients(nom)').eq('approbation_statut','a_approuver').order('approbation_demandee_le');
+  if(error){ el('appro-liste').innerHTML = `<p class="alerte-box al-rouge">${escHtml(error.message)}</p>`; return; }
+  if(!(data||[]).length){ el('appro-liste').innerHTML = '<p class="muted" id="appro-vide">Aucun devis en attente.</p>'; return; }
+  const synths = await Promise.all(data.map(d=>sb.rpc('chiffrage_synthese', {p_devis:d.id}).then(r=>(r.data && r.data[0]) || r.data || null).catch(()=>null)));
+  el('appro-liste').innerHTML = `<table class="liste" id="table-appro"><thead><tr><th>N°</th><th>Client</th><th>Objet</th><th>Demandé par</th><th style="text-align:right">Total HT</th><th style="text-align:right">Marge nette</th></tr></thead><tbody>
+    ${data.map((d,i)=>{ const s = synths[i]||{}; const mn = s.marge_nette==null ? null : Number(s.marge_nette);
+      return `<tr class="clic" onclick="location.hash='#/devis/${escHtml(d.id)}'"><td><strong>${escHtml(d.numero||'')}</strong></td><td>${escHtml(d.clients&&d.clients.nom||'')}</td><td>${escHtml(d.objet||'')}</td>
+      <td>${escHtml(d.approbation_demandee_par||'')}<div class="muted">${escHtml(fmtDateHeure(d.approbation_demandee_le))}</div></td><td style="text-align:right">${fmtE(s.total_ht!=null?s.total_ht:d.montant_ht)}</td>
+      <td style="text-align:right">${mn==null?'—':`<span class="badge ${mn<num(P.marge_nette_min)?'b-rouge':'b-vert'}">${fmtPct(mn)}</span>`}</td></tr>`; }).join('')}</tbody></table>`;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+// Paramètres (administrateurs)
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+async function pageParametres(){
+  const ro = !estAdmin() || !_sqlOk;
+  let us = [];
+  try{ const r = await sb.from('utilisateurs').select('prenom,nom,email,actif').eq('actif', true).order('prenom'); us = r.data||[]; }catch(e){}
+  const n = (id, v, lab, suf) => `<div><label for="${id}">${lab}</label><input id="${id}" value="${escHtml(String(v).replace('.', ','))}" inputmode="decimal" ${ro?'disabled':''}>${suf?`<div class="aide">${suf}</div>`:''}</div>`;
+  el('app').innerHTML = bandeauSql() + `<div class="carte"><h1>Paramètres du chiffrage</h1>
+    <p class="muted">${ro ? 'Lecture seule (réservé aux administrateurs).' : 'Valeurs par défaut de tous les chiffrages. Une ligne peut toujours avoir son propre coefficient, son tarif horaire ou un prix imposé.'}</p>
+    <h2 style="margin-top:14px">Main-d'œuvre</h2><div class="param-grid">
+      ${n('p-pr', P.pr_horaire, 'Prix de revient horaire (€/h)', 'Défini avec Jean-Baptiste')}
+      ${n('p-vente', P.vente_horaire, 'Vente horaire par défaut (€/h)')}
+      ${n('p-sup', P.majorations.sup, 'Majoration heures supp. (%)')}
+      ${n('p-nuit', P.majorations.nuit, 'Majoration nuit (%)')}
+      ${n('p-dim', P.majorations.dimanche, 'Majoration dimanche (%)')}
+    </div>
+    <h2 style="margin-top:14px">Coefficients de vente par rubrique (% sur l'achat)</h2><div class="param-grid">
+      ${Object.keys(RUBRIQUES).map(k=>n('p-coef-'+k, P.coefficients[k], RUBRIQUES[k])).join('')}
+    </div>
+    <h2 style="margin-top:14px">Marges et approbation</h2><div class="param-grid">
+      ${n('p-fg', P.frais_generaux, 'Frais généraux (% du prix de revient)')}
+      ${n('p-mn', P.marge_nette_min, 'Marge nette minimale (%)', 'En dessous : motif obligatoire pour approuver')}
+      ${n('p-mb', P.marge_brute_cible, 'Objectif de marge brute (%)')}
+      <div><label for="p-appro">Approbateur des devis</label><select id="p-appro" ${ro?'disabled':''}><option value="">— à choisir —</option>
+        ${us.map(u=>`<option value="${escHtml(String(u.email||'').toLowerCase())}" ${String(u.email||'').toLowerCase()===P.approbateur_email?'selected':''}>${escHtml([u.prenom,u.nom].filter(Boolean).join(' '))} (${escHtml(u.email||'')})</option>`).join('')}</select></div>
+    </div>
+    ${P.approbation_depuis ? `<p class="aide" style="margin-top:10px">Approbation obligatoire pour les devis créés depuis le ${escHtml(fmtDateHeure(P.approbation_depuis))} (et pour tout devis chiffré).</p>` : ''}
+    ${ro ? '' : '<div class="barre" style="margin-top:14px"><button class="btn pri" id="btn-param" onclick="enregistrerParametres()">Enregistrer les paramètres</button></div>'}
+  </div>`;
+}
+async function enregistrerParametres(){
+  if(!estAdmin()){ showToast('Réservé aux administrateurs.', 'error'); return; }
+  const lire = (id, lab, min, max) => { const v = lireNombre(el(id).value); if(v==null || isNaN(v) || v<min || v>max) throw new Error(lab+' : valeur entre '+min+' et '+max); return v; };
+  let nv;
+  try{
+    nv = {pr_horaire: lire('p-pr','Prix de revient horaire',1,500), vente_horaire: lire('p-vente','Vente horaire',1,1000),
+      majorations:{normal:0, sup:lire('p-sup','Majoration supp.',0,300), nuit:lire('p-nuit','Majoration nuit',0,300), dimanche:lire('p-dim','Majoration dimanche',0,300)},
+      coefficients: Object.fromEntries(Object.keys(RUBRIQUES).map(k=>[k, lire('p-coef-'+k, 'Coefficient '+RUBRIQUES[k], -50, 500)])),
+      frais_generaux: lire('p-fg','Frais généraux',0,200), marge_nette_min: lire('p-mn','Marge nette minimale',-100,90), marge_brute_cible: lire('p-mb','Objectif de marge brute',0,95),
+      approbateur_email: el('p-appro').value || null};
+  }catch(e){ showToast(e.message, 'error'); return; }
+  const {data:cur} = await sb.from('parametres_app').select('valeur_json').eq('cle','chiffrage');
+  const base = (cur && cur[0] && cur[0].valeur_json) || {};
+  const valeur = Object.assign({}, base, nv, {approbation_depuis: base.approbation_depuis || null});
+  const {error} = await sb.from('parametres_app').upsert({cle:'chiffrage', valeur_json:valeur}, {onConflict:'cle'});
+  if(error){ showToast('Paramètres non enregistrés : ' + error.message, 'error'); return; }
+  P = fusionParam(valeur); showToast('Paramètres enregistrés.'); pageParametres();
+}
+
+demarrer();
+</script>
+</body>
+</html>
