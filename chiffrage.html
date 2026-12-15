@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="fr">
 <head>
-<meta name="lyneo-build" content="BUILD:2026-12-15-1f59c00">
+<meta name="lyneo-build" content="BUILD:2026-12-15-71a6829">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LYNEO — Chiffrage</title>
@@ -78,6 +78,11 @@ table.grille input.force{background:#fff7ed;border-color:#fdba74}
 .param-grid label{display:block;font-size:12px;font-weight:700;color:var(--g6);margin-bottom:3px}
 .param-grid input,.param-grid select{width:100%}
 .aide{font-size:12px;color:var(--g5);line-height:1.5}
+.ac-box{position:fixed;z-index:95;background:#fff;border:1px solid var(--g3);border-radius:8px;box-shadow:0 10px 30px rgba(15,23,42,.18);max-height:320px;overflow:auto;min-width:420px;font-size:12.5px}
+.ac-it{padding:6px 10px;cursor:pointer;border-bottom:1px solid var(--g2)} .ac-it:last-child{border-bottom:0}
+.ac-it.on,.ac-it:hover{background:var(--blue-l)} .ac-it .m{color:var(--g5);font-size:11.5px}
+.vieux{color:var(--orange);font-weight:700}
+table.liste input.tp{width:70px;text-align:right}
 kbd{background:var(--g2);border:1px solid var(--g3);border-radius:4px;padding:0 4px;font-size:11px}
 </style>
 </head>
@@ -91,7 +96,7 @@ kbd{background:var(--g2);border:1px solid var(--g3);border-radius:4px;padding:0 
 <div class="toasts" id="toasts"></div>
 <script>
 'use strict';
-const BUILD_CHIFFRAGE = '2026-12-15-1f59c00';
+const BUILD_CHIFFRAGE = '2026-12-15-71a6829';
 // ── Bloc de session copié de l'ERP (index.html) : même compte, même stockage, mêmes onglets ──
 const SUPA_URL = 'https://uhqbdbxfpiinihfilcpe.supabase.co';
 const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVocWJkYnhmcGlpbmloZmlsY3BlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI1MzU4ODQsImV4cCI6MjA5ODExMTg4NH0.b7seaNoLiQH9N0JyUGJJTq4Uu87VDr3aC1q4PAjUNuE';
@@ -306,8 +311,9 @@ const erreurTable = e => /does not exist|schema cache|Could not find|PGRST20[25]
 // Paramètres et calculs (mêmes formules que chiffrage_synthese côté base)
 // ═══════════════════════════════════════════════════════════════════════════════════════════════
 const PARAM_DEFAUT = {pr_horaire:30.5, majorations:{normal:0, sup:40, nuit:50, dimanche:100}, vente_horaire:60,
-  coefficients:{materiel:30, sous_traitance:30, location:20, frais:0}, frais_generaux:20, marge_nette_min:10, marge_brute_cible:25, approbateur_email:null};
-const RUBRIQUES = {materiel:'Matériel', sous_traitance:'Sous-traitance', location:'Location', frais:'Frais'};
+  coefficients:{materiel:30, main_oeuvre:0, sous_traitance:30, location:30, frais:0}, frais_generaux:20, marge_nette_min:10, marge_brute_cible:25, approbateur_email:null};
+const RUBRIQUES = {materiel:'Matériel', main_oeuvre:'Main-d\'œuvre', sous_traitance:'Sous-traitance', location:'Location', frais:'Frais'};
+const RUBRIQUES_COEF = ['materiel','sous_traitance','location','frais'];     // la main-d'œuvre se vend à l'heure (pas de coefficient sur un achat)
 const HEURES = {normal:'Normale', sup:'Supp.', nuit:'Nuit', dimanche:'Dimanche'};
 let P = JSON.parse(JSON.stringify(PARAM_DEFAUT));
 let _sqlOk = true;
@@ -414,7 +420,7 @@ function bandeauSql(){ return _sqlOk ? '' : `<div class="carte al-orange" id="ba
 // Navigation
 // ═══════════════════════════════════════════════════════════════════════════════════════════════
 function nav(actif){
-  const n = [['#/','Devis'],['#/approbations','À approuver'],['#/parametres','Paramètres']];
+  const n = [['#/','Devis'],['#/approbations','À approuver'],['#/catalogue','Catalogue'],['#/parametres','Paramètres']];
   el('nav').innerHTML = n.map(([h,l])=>`<a href="${h}" class="${actif===h?'on':''}">${l}</a>`).join('') + (EMBED ? '' : `<a href="./index.html">↩ ERP</a>`);
 }
 let _ed = null;
@@ -428,6 +434,7 @@ async function route(){
   _ed = null;
   if(h.startsWith('#/approbations')){ nav('#/approbations'); return pageApprobations(); }
   if(h.startsWith('#/parametres')){ nav('#/parametres'); return pageParametres(); }
+  if(h.startsWith('#/catalogue')){ nav('#/catalogue'); return pageCatalogue(); }
   nav('#/'); return pageListe();
 }
 
@@ -563,7 +570,7 @@ function rendreEditeur(){
 function grilleHtml(bloc){
   return `<div class="grille-wrap"><table class="grille" id="grille-${bloc}"><thead><tr>
     <th class="g" style="width:30%">Désignation</th><th class="g" style="width:52px">Uté</th><th style="width:66px">Qté</th><th class="g" style="width:108px">Rubrique</th>
-    <th style="width:84px">Achat U</th><th style="width:60px">Coef %</th><th style="width:62px">Tps U (h)</th><th class="g" style="width:100px">Heure</th>
+    <th style="width:84px">Achat U</th><th style="width:60px">Coef %</th><th style="width:86px" title="Temps de pose pour UNE unité de la ligne, en heures (ex. 1 h par prise, 0,024 h par mètre de câble)">Temps de pose (h/unité)</th><th class="g" style="width:100px">Heure</th>
     <th style="width:64px">€/h vente</th><th style="width:82px" title="Prix de vente du matériel, à l'unité : achat × (1 + coef)">PV mat. U</th><th class="g" style="width:72px">TVA</th><th style="width:88px">PV U</th><th style="width:92px">Total HT</th><th style="width:84px">PR total</th><th style="width:96px"></th>
   </tr></thead><tbody id="corps-${bloc}">${_ed.lignes.filter(r=>r.bloc===bloc).map(ligneHtml).join('')}</tbody></table></div>`;
 }
@@ -599,10 +606,17 @@ function brancherGrilles(){
       const r = trouver(tr.dataset.k); if(!r) return;
       r[inp.dataset.c] = inp.value; marquerSale();
       if(inp.dataset.c==='rubrique'){ const cf = tr.querySelector('[data-c="coef_pct"]'); if(cf) cf.placeholder = fmtN((P.coefficients||{})[r.rubrique],0); }
+      if(inp.dataset.c==='designation' && r.type!=='section') acPlanifier(inp, r);
       majLigne(tr, r); majFeuille();
     });
-    corps.addEventListener('change', e=>{ const inp = e.target; if(inp.tagName==='SELECT'){ const tr = inp.closest('tr'); const r = tr && trouver(tr.dataset.k); if(r){ r[inp.dataset.c] = inp.value; marquerSale(); majLigne(tr, r); majFeuille(); } } });
+    corps.addEventListener('change', e=>{ const inp = e.target; if(inp.tagName==='SELECT'){ const tr = inp.closest('tr'); const r = tr && trouver(tr.dataset.k); if(r){ r[inp.dataset.c] = inp.value; marquerSale();
+      if(inp.dataset.c==='rubrique' && r.rubrique==='main_oeuvre'){                     // ligne d'heures : unité h, pas d'achat, 1 h par unité
+        if(vide(r.unite) || String(r.unite).trim().toLowerCase()==='u') r.unite = 'h';
+        r.prix_achat = 0; r.coef_pct = null; if(vide(r.temps_h) || num(r.temps_h)===0) r.temps_h = 1;
+        rerendreBloc(r.bloc, r._k, 'quantite'); return; }
+      majLigne(tr, r); majFeuille(); } } });
     corps.addEventListener('keydown', clavier);
+    corps.addEventListener('focusout', e=>{ if(_ac && e.target===_ac.inp) setTimeout(()=>{ if(_ac && document.activeElement!==_ac.inp) acFermer(); }, 150); });
     corps.addEventListener('paste', coller);
   });
 }
@@ -639,6 +653,12 @@ function deplacer(k, sens){
 function clavier(e){
   const inp = e.target, tr = inp.closest && inp.closest('tr'); if(!tr || !inp.dataset || !inp.dataset.c) return;
   const r = trouver(tr.dataset.k); if(!r) return;
+  if(_ac && _ac.inp===inp){                          // liste du catalogue ouverte : ↓ ↑ pour choisir, Entrée pour prendre, Échap pour fermer
+    if(e.key==='ArrowDown' || e.key==='ArrowUp'){ e.preventDefault(); acDeplacer(e.key==='ArrowDown'?1:-1); return; }
+    if(e.key==='Escape'){ e.preventDefault(); acFermer(); return; }
+    if(e.key==='Enter' && !e.ctrlKey && !e.metaKey && _ac.idx>=0){ e.preventDefault(); acChoisir(_ac.idx); return; }
+    if(e.key==='Enter' || e.key==='Tab') acFermer();
+  }
   if(e.key==='Enter' && (e.ctrlKey || e.metaKey)){ e.preventDefault(); ajouter(r.bloc, 'article', r._k); return; }
   if(e.key==='Enter' && inp.tagName!=='SELECT'){
     e.preventDefault();
@@ -762,7 +782,7 @@ async function reprendreChiffrage(sourceId){
   const L = (data||[]).slice().sort((a,b)=>(a.bloc===b.bloc ? a.ordre-b.ordre : (a.bloc==='principal'?-1:1)));
   if(!L.length){ showToast('Ce devis n\'a pas de lignes de chiffrage.', 'warn'); return; }
   const ajouter = !!(el('rep-ajouter') && el('rep-ajouter').checked);
-  const CH = ['bloc','type','designation','unite','quantite','rubrique','prix_achat','temps_h','type_heure','coef_pct','vente_horaire','pv_force','taux_tva'];
+  const CH = ['bloc','type','designation','unite','quantite','rubrique','prix_achat','temps_h','type_heure','coef_pct','vente_horaire','pv_force','taux_tva','article_id'];
   const copies = L.map(x=>{ const r = ligneVide(x.bloc==='option'?'option':'principal', x.type==='section'?'section':'article'); CH.forEach(c=>{ if(x[c]!==undefined) r[c] = x[c]; }); if(r.type==='section') r.quantite = null; return r; });
   if(ajouter) _ed.lignes = _ed.lignes.filter(x=>!(x.type==='article' && !String(x.designation||'').trim())).concat(copies);
   else _ed.lignes = copies;                     // les lignes remplacées seront supprimées à l'enregistrement
@@ -877,7 +897,7 @@ async function enregistrer(){
     const {data:exC, error:e2} = await sb.from('chiffrage_lignes').select('id').eq('devis_id', devisId);
     if(e2) throw e2;
     const exCIds = new Set((exC||[]).map(x=>String(x.id)));
-    let o2 = 1;
+    let o2 = 1, moSansSql = false;
     for(const bloc of ['principal','option']){
       for(const r of lignes.filter(x=>x.bloc===bloc)){
         const nul = v => { const n = lireNombre(v); return (n==null || isNaN(n)) ? null : n; };
@@ -886,9 +906,13 @@ async function enregistrer(){
           unite: String(r.unite||'').trim() || (r.type==='section'?'':'u'), quantite: r.type==='section' ? 0 : num(r.quantite),
           rubrique: RUBRIQUES[r.rubrique] ? r.rubrique : 'materiel', prix_achat: num(r.prix_achat), temps_h: num(r.temps_h),
           type_heure: HEURES[r.type_heure] ? r.type_heure : 'normal', coef_pct: nul(r.coef_pct), vente_horaire: nul(r.vente_horaire),
-          pv_force: nul(r.pv_force), taux_tva: Number(r.taux_tva)||0};
-        if(r.id && exCIds.has(String(r.id))){ const {error} = await sb.from('chiffrage_lignes').update(row).eq('id', r.id); if(error) throw error; }
-        else { const {data:ins, error} = await sb.from('chiffrage_lignes').insert(row).select('id').single(); if(error) throw error; r.id = ins.id; }
+          pv_force: nul(r.pv_force), taux_tva: Number(r.taux_tva)||0, ...(r.article_id ? {article_id: r.article_id} : {})};
+        // « Main-d'œuvre » : rubrique ajoutée par migration-chiffrage-2.sql — sans ce script, la ligne est gardée en « Matériel » (même calcul : achat 0)
+        const ecrireCL = async () => (r.id && exCIds.has(String(r.id))) ? await sb.from('chiffrage_lignes').update(row).eq('id', r.id) : await sb.from('chiffrage_lignes').insert(row).select('id').single();
+        let resCL = await ecrireCL();
+        if(resCL.error && row.rubrique === 'main_oeuvre' && /rubrique|check constraint|violates/i.test(resCL.error.message||'')){ row.rubrique = 'materiel'; moSansSql = true; resCL = await ecrireCL(); }
+        if(resCL.error) throw resCL.error;
+        if(!(r.id && exCIds.has(String(r.id)))) r.id = resCL.data.id;
       }
     }
     const garderC = new Set(lignes.map(r=>String(r.id||'')));
@@ -904,6 +928,7 @@ async function enregistrer(){
     await chargerEtatApprobation();
     rendreEditeur();
     showToast('Chiffrage enregistré — devis ' + (_ed.devis.numero||'') + ' : ' + fmtE(tot.ht) + ' HT');
+    if(moSansSql) showToast('Lignes « Main-d\'œuvre » enregistrées en « Matériel » (calcul identique) : exécutez migration-chiffrage-2.sql pour garder la rubrique.', 'warn', 8000);
   }catch(e){
     showToast('Enregistrement interrompu : ' + ((e && e.message) || e) + ' — rien n\'est perdu à l\'écran, réessayez.', 'error');
     if(btn) btn.disabled = false;
@@ -991,6 +1016,182 @@ async function pageApprobations(){
       <td style="text-align:right">${mn==null?'—':`<span class="badge ${mn<num(P.marge_nette_min)?'b-rouge':'b-vert'}">${fmtPct(mn)}</span>`}</td></tr>`; }).join('')}</tbody></table>`;
 }
 
+// ══════════════════════════════════════════════════════════════════════════════════
+// Catalogue d'articles (phase 2) — migration-catalogue-1.sql
+// ══════════════════════════════════════════════════════════════════════════════════
+let _catOk = null;                                   // null = pas encore vérifié ; false = script pas exécuté
+const erreurCatalogue = err => /catalogue_|schema cache|does not exist|Could not find/i.test(String(err && err.message || ''));
+const JOURS_VIEUX = 180;
+const prixVieux = d => { const t = new Date(d); return !isNaN(t) && (Date.now() - t.getTime()) > JOURS_VIEUX*86400000; };
+const ORIGINE = {commande:'Commande', facture:'Facture', import:'Fichier fournisseur', manuel:'Saisi'};
+function bandeauCatalogue(){ return `<div class="carte al-orange" id="bandeau-catalogue" style="border-color:#fdba74"><strong>Script à exécuter.</strong>
+  Le catalogue a besoin de <code>migration-catalogue-1.sql</code> (Supabase → projet ERP → SQL Editor). Le chiffrage fonctionne sans lui, mais sans propositions d'articles.</div>`; }
+// — recherche pendant la saisie d'une désignation —
+let _ac = null, _acJeton = 0, _acTimer = null;
+function acFermer(){ if(_ac && _ac.box) _ac.box.remove(); _ac = null; }
+function acPlanifier(inp, r){
+  clearTimeout(_acTimer);
+  if(_catOk===false || !editable() || String(inp.value||'').trim().length < 3){ acFermer(); return; }
+  _acTimer = setTimeout(()=>acChercher(inp, r), 250);
+}
+async function acChercher(inp, r){
+  const q = String(inp.value||'').trim(); const jeton = ++_acJeton;
+  const {data, error} = await sb.rpc('catalogue_rechercher', {p_q: q, p_limite: 8});
+  if(jeton!==_acJeton) return;
+  if(error){ if(erreurCatalogue(error)) _catOk = false; acFermer(); return; }
+  _catOk = true;
+  if(!data || !data.length || document.activeElement!==inp){ acFermer(); return; }
+  acFermer();
+  const box = document.createElement('div'); box.className = 'ac-box'; box.id = 'ac-box';
+  const rc = inp.getBoundingClientRect(); box.style.left = Math.round(rc.left)+'px'; box.style.top = Math.round(rc.bottom+2)+'px';
+  box.innerHTML = data.map((a,i)=>`<div class="ac-it" data-i="${i}"><div><strong>${escHtml(a.designation)}</strong></div>
+    <div class="m">${a.prix_achat!=null ? `${escHtml(fmtN(a.prix_achat))} € / ${escHtml(a.unite||'u')}` : 'sans prix'}${a.fournisseur ? ' · '+escHtml(a.fournisseur) : ''}${a.ref_fournisseur ? ' · réf. '+escHtml(a.ref_fournisseur) : ''}${a.date_prix ? ` · <span class="${prixVieux(a.date_prix)?'vieux':''}">prix du ${escHtml(new Date(a.date_prix).toLocaleDateString('fr-LU'))}</span>` : ''}${a.temps_pose_h!=null ? ' · pose '+escHtml(fmtN(a.temps_pose_h))+' h' : ''}${a.nb_fournisseurs>1 ? ' · '+a.nb_fournisseurs+' fournisseurs' : ''}</div></div>`).join('');
+  box.addEventListener('mousedown', e=>{ const it = e.target.closest('.ac-it'); if(!it) return; e.preventDefault(); acChoisir(Number(it.dataset.i)); });
+  document.body.appendChild(box);
+  _ac = {inp, k: r._k, items: data, idx: -1, box};
+}
+function acDeplacer(d){ if(!_ac) return; const n = _ac.items.length; _ac.idx = (_ac.idx + d + n + (_ac.idx<0 && d<0 ? 1 : 0)) % n;
+  _ac.box.querySelectorAll('.ac-it').forEach((x,i)=>x.classList.toggle('on', i===_ac.idx)); const on = _ac.box.querySelector('.ac-it.on'); if(on && on.scrollIntoView) on.scrollIntoView({block:'nearest'}); }
+function acChoisir(i){
+  if(!_ac) return; const a = _ac.items[i]; const r = trouver(_ac.k); acFermer(); if(!a || !r) return;
+  r.designation = a.designation; r.unite = a.unite || r.unite || 'u'; r.article_id = a.article_id;
+  if(a.prix_achat!=null) r.prix_achat = a.prix_achat;
+  if(a.temps_pose_h!=null) r.temps_h = a.temps_pose_h;
+  if(r.rubrique==='main_oeuvre') r.rubrique = 'materiel';
+  marquerSale(); rerendreBloc(r.bloc, r._k, 'quantite');
+  if(a.date_prix && prixVieux(a.date_prix)) showToast('Prix d\'achat du ' + new Date(a.date_prix).toLocaleDateString('fr-LU') + ' : à vérifier (plus de 6 mois).', 'warn');
+}
+// — page Catalogue —
+let _catQ = '';
+async function pageCatalogue(){
+  el('app').innerHTML = `<div id="cat-bandeau"></div><div class="carte">
+    <div class="barre"><h1 style="margin-right:auto">Catalogue d'articles</h1>
+      <input id="cat-q" placeholder="Rechercher désignation, référence, marque…" style="min-width:280px" value="${escHtml(_catQ)}">
+      <button class="btn sm" id="btn-cat-achats" onclick="catalogueAlimenter()" title="Crée ou met à jour les articles et leurs prix à partir des bons de commande et des factures fournisseurs de l'ERP">🔄 Alimenter depuis les achats</button>
+      <button class="btn sm" id="btn-cat-import" onclick="catalogueDialogueImport()">📥 Importer un fichier de prix</button>
+    </div>
+    <p class="muted">Prix d'achat par fournisseur (le plus récent ; le moins cher est proposé dans le chiffrage). <span class="vieux">En orange</span> : prix de plus de 6 mois, à vérifier. Le temps de pose se saisit ici une fois et se reprend dans chaque chiffrage.</p>
+    <div id="cat-bilan"></div><div id="cat-res">Chargement…</div></div>`;
+  let tm = null;
+  el('cat-q').addEventListener('input', ()=>{ clearTimeout(tm); tm = setTimeout(()=>{ _catQ = el('cat-q').value; chargerCatalogue(); }, 250); });
+  chargerCatalogue();
+}
+async function chargerCatalogue(){
+  const box = el('cat-res'); if(!box) return;
+  const LIM = 200;
+  const {data, error} = await sb.rpc('catalogue_rechercher', {p_q: _catQ||'', p_limite: LIM});
+  if(error){
+    if(erreurCatalogue(error)){ _catOk = false; el('cat-bandeau').innerHTML = bandeauCatalogue(); box.innerHTML = ''; ['btn-cat-achats','btn-cat-import'].forEach(i=>{ const b = el(i); if(b) b.disabled = true; }); return; }
+    box.innerHTML = `<p class="al-rouge alerte-box">Lecture impossible : ${escHtml(error.message)}</p>`; return; }
+  _catOk = true;
+  if(!data || !data.length){ box.innerHTML = `<p class="muted" id="cat-vide">${_catQ ? 'Aucun article trouvé.' : 'Catalogue vide : cliquez sur « Alimenter depuis les achats » pour le créer à partir de vos commandes et factures fournisseurs.'}</p>`; return; }
+  box.innerHTML = `<table class="liste" id="table-catalogue"><thead><tr><th>Désignation</th><th>Réf. fournisseur</th><th>Fournisseur</th><th>Unité</th><th style="text-align:right">Prix d'achat</th><th>Date du prix</th><th>Origine</th><th style="text-align:right" title="Temps de pose LYNEO pour une unité, en heures">Temps de pose (h)</th></tr></thead><tbody>
+    ${data.map(a=>`<tr data-art="${escHtml(a.article_id)}"><td>${escHtml(a.designation)}${a.nb_fournisseurs>1 ? ` <span class="badge b-bleu">${a.nb_fournisseurs} fournisseurs</span>` : ''}</td>
+      <td>${escHtml(a.ref_fournisseur||'')}</td><td>${escHtml(a.fournisseur||'')}</td><td>${escHtml(a.unite||'')}</td>
+      <td style="text-align:right">${a.prix_achat!=null ? escHtml(fmtN(a.prix_achat))+' €' : '—'}</td>
+      <td class="${a.date_prix && prixVieux(a.date_prix) ? 'vieux' : ''}">${a.date_prix ? escHtml(new Date(a.date_prix).toLocaleDateString('fr-LU')) : ''}</td>
+      <td>${escHtml(ORIGINE[a.source]||a.source||'')}</td>
+      <td style="text-align:right"><input class="tp n" data-art="${escHtml(a.article_id)}" value="${a.temps_pose_h==null ? '' : escHtml(String(a.temps_pose_h).replace('.', ','))}" inputmode="decimal" placeholder="—"></td></tr>`).join('')}</tbody></table>
+    ${data.length>=LIM ? `<p class="muted">Affichage limité à ${LIM} articles : affinez la recherche.</p>` : ''}`;
+  box.querySelectorAll('input.tp').forEach(i=>i.addEventListener('change', ()=>catalogueTempsPose(i)));
+}
+async function catalogueTempsPose(inp){
+  const v = String(inp.value||'').trim(); const n = v==='' ? null : lireNombre(v);
+  if(v!=='' && (n==null || isNaN(n) || n<0 || n>1000)){ showToast('Temps de pose invalide (heures, ex. 0,5).', 'error'); inp.focus(); return; }
+  const {error} = await sb.from('catalogue_articles').update({temps_pose_h: n}).eq('id', inp.dataset.art);
+  if(error){ showToast('Non enregistré : ' + error.message, 'error'); return; }
+  showToast('Temps de pose enregistré.');
+}
+async function catalogueAlimenter(){
+  const b = el('btn-cat-achats'); if(b){ b.disabled = true; b.textContent = '⏳ Lecture des achats…'; }
+  const {data, error} = await sb.rpc('catalogue_alimenter_achats');
+  if(b){ b.disabled = false; b.textContent = '🔄 Alimenter depuis les achats'; }
+  if(error){ if(erreurCatalogue(error)){ _catOk = false; el('cat-bandeau').innerHTML = bandeauCatalogue(); return; } showToast('Échec : ' + error.message, 'error'); return; }
+  const r = data || {};
+  el('cat-bilan').innerHTML = `<div class="alerte-box al-vert" id="cat-bilan-achats">Achats de l'ERP lus : <strong>${r.nouveaux||0}</strong> nouvel(s) article(s), <strong>${r.mis_a_jour||0}</strong> prix mis à jour, ${r.inchanges||0} inchangé(s). Éco-contributions, frais de port et remises ne sont pas repris.</div>`;
+  chargerCatalogue();
+}
+// — import d'un fichier de prix fournisseur —
+const UNITES_DE = {meter:'m', metre:'m', 'mètre':'m', m:'m', 'stück':'u', stuck:'u', stk:'u', st:'u', piece:'u', 'pièce':'u', u:'u', kilogramm:'kg', kg:'kg', liter:'l', l:'l', rolle:'rouleau', paar:'paire'};
+const FACTEUR_PRIX = {EIN:1, ZEH:10, ZEN:10, HDT:100, TSD:1000};
+function nombreFichier(v){
+  if(v==null || v==='') return null; if(typeof v==='number') return v;
+  let t = String(v).trim().replace(/[\s  €]/g,'');
+  if(/,\d{1,4}$/.test(t)) t = t.replace(/\./g,'').replace(',', '.'); else t = t.replace(/,/g,'');
+  const n = Number(t); return isFinite(n) ? n : null;
+}
+function normTete(t){ return String(t==null?'':t).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^a-z0-9]/g,''); }
+// Formats reconnus : « Historique des articles » Minusines (Nr, Beschreibung, …, Preiseinheitencode, LetzterFaktPreis) ; sinon Excel simple (Référence, Désignation, Unité, Prix)
+function lireFichierPrix(rows){
+  for(let i=0; i<Math.min(rows.length, 30); i++){
+    const h = (rows[i]||[]).map(normTete); const ix = n => h.indexOf(n);
+    if(ix('beschreibung')>=0 && ix('letzterfaktpreis')>=0){
+      const c = {ref:ix('nr'), des:ix('beschreibung'), cond:ix('gebindemenge'), unite:ix('kbovkeinheit'), code:ix('preiseinheitencode'), prix:ix('letzterfaktpreis')};
+      const lignes = rows.slice(i+1).filter(r=>r && r[c.des]!=null && String(r[c.des]).trim()!=='').map(r=>{
+        const fac = FACTEUR_PRIX[String(r[c.code]||'EIN').trim().toUpperCase()] || 1; const p = nombreFichier(r[c.prix]);
+        const u = String(r[c.unite]==null?'':r[c.unite]).trim();
+        return {ref: r[c.ref]==null ? '' : String(r[c.ref]).trim(), designation: String(r[c.des]).trim(), unite: UNITES_DE[u.toLowerCase()] || (u ? u.toLowerCase() : 'u'),
+                prix: p==null ? null : Math.round(p/fac*10000)/10000, conditionnement: nombreFichier(r[c.cond])}; });
+      return {format:'Minusines — historique des articles', fournisseurIndice:'minusines', lignes};
+    }
+    const des = h.findIndex(x=>/^(designation|libelle|description|beschreibung|article)/.test(x));
+    const prix = h.findIndex(x=>/^(prixnet|prixachat|prixunitaire|prix|netpreis|preis)/.test(x));
+    if(des>=0 && prix>=0){
+      const ref = h.findIndex(x=>/^(reference|ref|refarticle|codearticle|artikelnummer|nr)$/.test(x) || /^ref/.test(x));
+      const un = h.findIndex(x=>/^(unite|ute|unit|einheit)/.test(x));
+      const lignes = rows.slice(i+1).filter(r=>r && r[des]!=null && String(r[des]).trim()!=='').map(r=>{ const u = un>=0 && r[un]!=null ? String(r[un]).trim() : '';
+        return {ref: ref>=0 && r[ref]!=null ? String(r[ref]).trim() : '', designation: String(r[des]).trim(), unite: UNITES_DE[u.toLowerCase()] || (u ? u.toLowerCase() : 'u'), prix: nombreFichier(r[prix]), conditionnement: null}; });
+      return {format:'Excel simple (Désignation, Prix…)', fournisseurIndice:null, lignes};
+    }
+  }
+  return null;
+}
+async function catalogueDialogueImport(){
+  const {data:fs} = await sb.from('fournisseurs').select('id,nom,actif').order('nom');
+  const liste = (fs||[]).filter(f=>f.actif!==false);
+  const v = document.createElement('div'); v.className = 'voile'; v.id = 'dialogue-import-cat';
+  v.innerHTML = `<div class="boite"><h2>Importer un fichier de prix</h2>
+    <p class="aide">Formats reconnus : « Historique des articles » Minusines (Excel) ; Excel simple avec au moins les colonnes <em>Désignation</em> et <em>Prix</em> (et si possible <em>Référence</em>, <em>Unité</em>). Les prix « pour 100 / pour 1000 » sont ramenés à l'unité. Un prix saisi à la main n'est jamais écrasé ; un fichier plus ancien n'écrase pas un prix plus récent.</p>
+    <label style="font-size:12px;font-weight:700">Fournisseur</label><select id="imp-fourn" style="width:100%;margin:4px 0 10px"><option value="">— choisir —</option>${liste.map(f=>`<option value="${escHtml(f.id)}">${escHtml(f.nom)}</option>`).join('')}</select>
+    <input type="file" id="imp-fichier" accept=".xlsx,.xls,.csv">
+    <div id="imp-apercu" class="aide" style="margin-top:8px"></div>
+    <div class="barre" style="margin-top:12px;justify-content:flex-end"><button class="btn" onclick="el('dialogue-import-cat').remove()">Annuler</button><button class="btn pri" id="imp-go" disabled onclick="catalogueImporter()">Importer</button></div></div>`;
+  document.body.appendChild(v);
+  el('imp-fichier').addEventListener('change', ()=>catalogueLireFichier(el('imp-fichier').files[0], liste));
+}
+let _impLu = null;
+async function catalogueLireFichier(f, liste){
+  _impLu = null; el('imp-go').disabled = true; const ap = el('imp-apercu'); if(!f) return;
+  if(typeof XLSX==='undefined'){ ap.innerHTML = '<span class="vieux">La bibliothèque Excel n\'a pas pu être chargée : vérifiez la connexion.</span>'; return; }
+  try{
+    const wb = XLSX.read(await f.arrayBuffer(), {type:'array'});
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header:1, defval:null, raw:true});
+    const lu = lireFichierPrix(rows);
+    if(!lu || !lu.lignes.length){ ap.innerHTML = '<span class="vieux">Format non reconnu : il faut au moins une colonne « Désignation » et une colonne « Prix ». Envoyez le fichier à Vera pour qu\'il soit ajouté.</span>'; return; }
+    const ok = lu.lignes.filter(l=>l.prix!=null && l.prix>0).length;
+    _impLu = {lu, nom: f.name};
+    if(lu.fournisseurIndice && !el('imp-fourn').value){ const m = liste.find(x=>String(x.nom||'').toLowerCase().includes(lu.fournisseurIndice)); if(m) el('imp-fourn').value = m.id; }
+    ap.innerHTML = `<div id="imp-resume"><strong>${escHtml(lu.format)}</strong> : ${lu.lignes.length} ligne(s), dont ${ok} avec un prix.</div>
+      <div>Ex. : ${lu.lignes.slice(0,3).map(l=>`${escHtml(l.designation)} — ${l.prix!=null ? escHtml(fmtN(l.prix))+' € / '+escHtml(l.unite) : 'sans prix'}`).join(' · ')}</div>`;
+    el('imp-go').disabled = false;
+  }catch(e){ ap.innerHTML = `<span class="vieux">Fichier illisible : ${escHtml(e.message||String(e))}</span>`; }
+}
+async function catalogueImporter(){
+  const fid = el('imp-fourn').value; if(!fid){ showToast('Choisissez le fournisseur.', 'error'); return; }
+  if(!_impLu) return;
+  const b = el('imp-go'); b.disabled = true; b.textContent = '⏳ Import…';
+  const L = _impLu.lu.lignes.map(l=>({ref:l.ref, designation:l.designation, unite:l.unite, prix: l.prix==null ? '' : String(l.prix), conditionnement: l.conditionnement==null ? '' : String(l.conditionnement)}));
+  const tot = {nouveaux:0, mis_a_jour:0, inchanges:0, ignores:0};
+  for(let i=0; i<L.length; i+=500){
+    const {data, error} = await sb.rpc('catalogue_importer', {p_fournisseur: fid, p_lignes: L.slice(i, i+500), p_date: new Date().toISOString().slice(0,10), p_fichier: _impLu.nom});
+    if(error){ b.disabled = false; b.textContent = 'Importer'; showToast('Import interrompu (' + i + ' lignes traitées) : ' + error.message, 'error'); return; }
+    Object.keys(tot).forEach(k=>tot[k] += Number((data||{})[k])||0);
+  }
+  el('dialogue-import-cat').remove();
+  el('cat-bilan').innerHTML = `<div class="alerte-box al-vert" id="cat-bilan-import">Fichier « ${escHtml(_impLu.nom)} » importé : <strong>${tot.nouveaux}</strong> nouvel(s) article(s), <strong>${tot.mis_a_jour}</strong> prix mis à jour, ${tot.inchanges} inchangé(s), ${tot.ignores} ligne(s) ignorée(s) (sans prix, éco-contributions…).</div>`;
+  _impLu = null; chargerCatalogue();
+}
+
 // ═══════════════════════════════════════════════════════════════════════════════════════════════
 // Paramètres (administrateurs)
 // ═══════════════════════════════════════════════════════════════════════════════════════════════
@@ -1009,7 +1210,7 @@ async function pageParametres(){
       ${n('p-dim', P.majorations.dimanche, 'Majoration dimanche (%)')}
     </div>
     <h2 style="margin-top:14px">Coefficients de vente par rubrique (% sur l'achat)</h2><div class="param-grid">
-      ${Object.keys(RUBRIQUES).map(k=>n('p-coef-'+k, P.coefficients[k], RUBRIQUES[k])).join('')}
+      ${RUBRIQUES_COEF.map(k=>n('p-coef-'+k, P.coefficients[k], RUBRIQUES[k])).join('')}
     </div>
     <h2 style="margin-top:14px">Marges et approbation</h2><div class="param-grid">
       ${n('p-fg', P.frais_generaux, 'Frais généraux (% du prix de revient)')}
@@ -1029,7 +1230,7 @@ async function enregistrerParametres(){
   try{
     nv = {pr_horaire: lire('p-pr','Prix de revient horaire',1,500), vente_horaire: lire('p-vente','Vente horaire',1,1000),
       majorations:{normal:0, sup:lire('p-sup','Majoration supp.',0,300), nuit:lire('p-nuit','Majoration nuit',0,300), dimanche:lire('p-dim','Majoration dimanche',0,300)},
-      coefficients: Object.fromEntries(Object.keys(RUBRIQUES).map(k=>[k, lire('p-coef-'+k, 'Coefficient '+RUBRIQUES[k], -50, 500)])),
+      coefficients: Object.assign({main_oeuvre:0}, Object.fromEntries(RUBRIQUES_COEF.map(k=>[k, lire('p-coef-'+k, 'Coefficient '+RUBRIQUES[k], -50, 500)]))),
       frais_generaux: lire('p-fg','Frais généraux',0,200), marge_nette_min: lire('p-mn','Marge nette minimale',-100,90), marge_brute_cible: lire('p-mb','Objectif de marge brute',0,95),
       approbateur_email: el('p-appro').value || null};
   }catch(e){ showToast(e.message, 'error'); return; }
