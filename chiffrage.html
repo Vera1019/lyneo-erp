@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="fr">
 <head>
-<meta name="lyneo-build" content="BUILD:2026-12-14-3ef55a4">
+<meta name="lyneo-build" content="BUILD:2026-12-15-1f59c00">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LYNEO — Chiffrage</title>
@@ -41,7 +41,7 @@ table.liste tr.clic{cursor:pointer} table.liste tr.clic:hover td{background:var(
 input,select,textarea{font:inherit;font-size:13px;border:1px solid var(--g3);border-radius:6px;padding:6px 8px;background:#fff;color:var(--g7)}
 input:focus,select:focus,textarea:focus{outline:2px solid #93c5fd;border-color:var(--blue)}
 .grille-wrap{overflow:auto;border:1px solid var(--g3);border-radius:var(--r);background:#fff}
-table.grille{border-collapse:collapse;width:100%;min-width:1380px}
+table.grille{border-collapse:collapse;width:100%;min-width:1460px}
 table.grille th{position:sticky;top:0;background:var(--g1);z-index:2;font-size:10.5px;text-transform:uppercase;color:var(--g5);padding:6px 4px;border-bottom:1px solid var(--g3);text-align:right;white-space:nowrap}
 table.grille th.g{text-align:left}
 table.grille td{border-bottom:1px solid var(--g2);padding:2px 3px;vertical-align:middle}
@@ -91,7 +91,7 @@ kbd{background:var(--g2);border:1px solid var(--g3);border-radius:4px;padding:0 
 <div class="toasts" id="toasts"></div>
 <script>
 'use strict';
-const BUILD_CHIFFRAGE = '2026-12-14-3ef55a4';
+const BUILD_CHIFFRAGE = '2026-12-15-1f59c00';
 // ── Bloc de session copié de l'ERP (index.html) : même compte, même stockage, mêmes onglets ──
 const SUPA_URL = 'https://uhqbdbxfpiinihfilcpe.supabase.co';
 const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVocWJkYnhmcGlpbmloZmlsY3BlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI1MzU4ODQsImV4cCI6MjA5ODExMTg4NH0.b7seaNoLiQH9N0JyUGJJTq4Uu87VDr3aC1q4PAjUNuE';
@@ -271,6 +271,16 @@ const sb = supabase.createClient(SUPA_URL, SUPA_KEY, {
 // Utilitaires
 // ═══════════════════════════════════════════════════════════════════════════════════════════════
 let currentUser = null;
+// Affiché dans l'ERP (panneau plein écran, même adresse) ou seul dans un onglet
+const EMBED = (()=>{ try{ return window.self !== window.top && window.parent.location.origin === location.origin; }catch(e){ return false; } })();
+function chiffragePeutFermer(){ return !(typeof _ed!=='undefined' && _ed && _ed.sale) || confirm('Le chiffrage n\'est pas enregistré. Quitter quand même ?'); }
+window.chiffragePeutFermer = chiffragePeutFermer;
+function retourERP(){
+  if(!chiffragePeutFermer()) return;
+  if(_ed) _ed.sale = false;
+  if(EMBED) window.parent.postMessage({t:'chiffrage-fermer'}, '/');
+  else location.href = './index.html';
+}
 const el = id => document.getElementById(id);
 function escHtml(v){ return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
 function arrondiEntier(v){ const n = Number(v)||0, s = n<0 ? -1 : 1; return (s*Math.round(Math.abs(Number(n.toPrecision(15))))) || 0; }
@@ -318,10 +328,11 @@ function calcLigne(r){
   const prU = achat + t*tauxPR;
   const coef = vide(r.coef_pct) ? num((P.coefficients||{})[r.rubrique||'materiel']) : num(r.coef_pct);
   const vh = (vide(r.vente_horaire) ? num(P.vente_horaire) : num(r.vente_horaire)) * (1 + maj/100);
+  const pvMatU = arr4(achat*(1+coef/100));
   const pvCalc = arr2(achat*(1+coef/100) + t*vh);
   const force = !vide(r.pv_force);
   const pvU = force ? arr4(num(r.pv_force)) : pvCalc;
-  return {q, achat, t, tauxPR, prU, coef, vh, pvCalc, pvU, force, totalPV: centimesDe(q*pvU)/100, totalPR: q*prU, heures: q*t, venteMO: q*t*vh, sansCout: achat===0 && t===0};
+  return {q, achat, t, tauxPR, prU, coef, vh, pvMatU, pvCalc, pvU, force, totalPV: centimesDe(q*pvU)/100, totalPR: q*prU, heures: q*t, venteMO: q*t*vh, sansCout: achat===0 && t===0};
 }
 // Feuille d'arrêté de prix (bloc principal) ; options à part
 function synthese(lignes){
@@ -359,7 +370,7 @@ function ecranSansSession(){
     <h1>Connectez-vous d'abord à l'ERP</h1>
     <p class="aide">Le module Chiffrage utilise la même connexion que l'ERP LYNEO. Ouvrez l'ERP dans ce navigateur, connectez-vous,
       puis ouvrez le chiffrage depuis un devis (bouton « Chiffrer ») ou revenez sur cette page.</p>
-    <div class="barre" style="margin-top:12px"><a class="btn pri" href="./index.html">Ouvrir l'ERP</a><button class="btn" onclick="location.reload()">Réessayer</button></div></div>`;
+    <div class="barre" style="margin-top:12px"><a class="btn pri" href="./index.html" target="_top">Ouvrir l'ERP</a><button class="btn" onclick="location.reload()">Réessayer</button></div></div>`;
 }
 async function demarrer(){
   if(typeof sb === 'undefined'){ return; }
@@ -404,7 +415,7 @@ function bandeauSql(){ return _sqlOk ? '' : `<div class="carte al-orange" id="ba
 // ═══════════════════════════════════════════════════════════════════════════════════════════════
 function nav(actif){
   const n = [['#/','Devis'],['#/approbations','À approuver'],['#/parametres','Paramètres']];
-  el('nav').innerHTML = n.map(([h,l])=>`<a href="${h}" class="${actif===h?'on':''}">${l}</a>`).join('') + `<a href="./index.html">↩ ERP</a>`;
+  el('nav').innerHTML = n.map(([h,l])=>`<a href="${h}" class="${actif===h?'on':''}">${l}</a>`).join('') + (EMBED ? '' : `<a href="./index.html">↩ ERP</a>`);
 }
 let _ed = null;
 async function route(){
@@ -513,7 +524,7 @@ function rendreEditeur(){
     <div class="barre" style="margin-bottom:4px">
       <div style="margin-right:auto"><h1 id="ed-titre">${escHtml(d.numero||'Devis')} — ${escHtml(d.clients && d.clients.nom || '')}</h1>
         <div class="muted">${escHtml(d.objet||'')} · ${badgeStatut(d.statut)} ${d.chiffre?'<span class="badge b-bleu">Chiffré</span>':''} <span id="ed-badge-appro">${badgeApprobation(d)}</span></div></div>
-      <a class="btn" href="./index.html">↩ ERP</a>
+      <button class="btn" id="btn-retour-erp" onclick="retourERP()">↩ ${EMBED ? 'Retour au devis' : 'ERP'}</button>
       <button class="btn pri" id="btn-enregistrer" ${ro?'disabled':''} onclick="enregistrer()">💾 Enregistrer</button>
     </div>
     ${ro && _sqlOk ? `<div class="alerte-box al-bleu" id="ed-lecture">Devis « ${escHtml(STATUT_DV[d.statut]||d.statut)} » : chiffrage en lecture seule. Repassez-le en brouillon dans l'ERP pour le modifier.</div>` : ''}
@@ -525,6 +536,7 @@ function rendreEditeur(){
         <div class="barre"><h2 style="margin:0 auto 0 0">Lignes</h2>
           <button class="btn sm" onclick="ajouter('principal','section')" ${ro?'disabled':''}>＋ Section</button>
           <button class="btn sm" onclick="ajouter('principal','article')" ${ro?'disabled':''} id="btn-ajout-ligne">＋ Ligne</button>
+          <button class="btn sm" onclick="dialogueReprendre()" ${ro?'disabled':''} id="btn-reprendre" title="Copier le chiffrage d'un autre devis dans celui-ci, puis l'adapter">📋 Reprendre un chiffrage</button>
           <button class="btn sm" onclick="el('import-xlsx').click()" ${ro?'disabled':''} id="btn-import-xlsx" title="Fichier Excel de chiffrage (Désignation, Uté, Qté, PR Fourniture unitaire, Tps pose unitaire, PV unitaire…) : achat, temps de pose et prix de vente sont repris">📥 Importer Excel</button>
           <input type="file" id="import-xlsx" accept=".xlsx,.xls" style="display:none" onchange="importerExcel(this.files[0]);this.value=''"></div>
         <div id="import-bilan"></div>
@@ -552,13 +564,13 @@ function grilleHtml(bloc){
   return `<div class="grille-wrap"><table class="grille" id="grille-${bloc}"><thead><tr>
     <th class="g" style="width:30%">Désignation</th><th class="g" style="width:52px">Uté</th><th style="width:66px">Qté</th><th class="g" style="width:108px">Rubrique</th>
     <th style="width:84px">Achat U</th><th style="width:60px">Coef %</th><th style="width:62px">Tps U (h)</th><th class="g" style="width:100px">Heure</th>
-    <th style="width:64px">€/h vente</th><th class="g" style="width:72px">TVA</th><th style="width:88px">PV U</th><th style="width:92px">Total HT</th><th style="width:84px">PR total</th><th style="width:96px"></th>
+    <th style="width:64px">€/h vente</th><th style="width:82px" title="Prix de vente du matériel, à l'unité : achat × (1 + coef)">PV mat. U</th><th class="g" style="width:72px">TVA</th><th style="width:88px">PV U</th><th style="width:92px">Total HT</th><th style="width:84px">PR total</th><th style="width:96px"></th>
   </tr></thead><tbody id="corps-${bloc}">${_ed.lignes.filter(r=>r.bloc===bloc).map(ligneHtml).join('')}</tbody></table></div>`;
 }
 function ligneHtml(r){
   const k = escHtml(r._k);
   const acts = `<td class="acts"><button title="Monter (Alt+↑)" onclick="deplacer('${k}',-1)">↑</button><button title="Descendre (Alt+↓)" onclick="deplacer('${k}',1)">↓</button><button title="Dupliquer (Ctrl+D)" onclick="dupliquer('${k}')">⧉</button><button title="Supprimer" onclick="supprimer('${k}')">✕</button></td>`;
-  if(r.type==='section') return `<tr class="section" data-k="${k}"><td colspan="13"><input class="des" data-c="designation" value="${escHtml(r.designation)}" placeholder="TITRE DE SECTION" maxlength="2000"></td>${acts}</tr>`;
+  if(r.type==='section') return `<tr class="section" data-k="${k}"><td colspan="14"><input class="des" data-c="designation" value="${escHtml(r.designation)}" placeholder="TITRE DE SECTION" maxlength="2000"></td>${acts}</tr>`;
   const c = calcLigne(r);
   const opt = (o, v)=>Object.keys(o).map(x=>`<option value="${x}" ${x===v?'selected':''}>${o[x]}</option>`).join('');
   const val = v => v==null ? '' : escHtml(String(v).replace('.', ','));
@@ -572,6 +584,7 @@ function ligneHtml(r){
     <td><input class="n" data-c="temps_h" value="${val(r.temps_h)}" inputmode="decimal" placeholder="0"></td>
     <td><select data-c="type_heure">${opt(HEURES, r.type_heure||'normal')}</select></td>
     <td><input class="n" data-c="vente_horaire" value="${val(r.vente_horaire)}" inputmode="decimal" placeholder="${escHtml(fmtN(P.vente_horaire,0))}"></td>
+    <td class="calc" data-t="pvmat" title="Achat × (1 + coef)">${c ? fmtN(c.pvMatU) : ''}</td>
     <td><select data-c="taux_tva">${[17,14,8,3,0].concat([Number(r.taux_tva)].filter(t=>isFinite(t)&&![17,14,8,3,0].includes(t))).map(t=>`<option value="${t}" ${Number(r.taux_tva)===t?'selected':''}>${t} %</option>`).join('')}</select></td>
     <td><input class="n ${c && c.force ? 'force':''}" data-c="pv_force" value="${val(r.pv_force)}" inputmode="decimal" placeholder="${escHtml(c ? fmtN(c.pvCalc) : '')}" title="Vide = prix calculé ; une valeur = prix imposé"></td>
     <td class="calc tot" data-t="tot">${c ? fmtN(c.totalPV) : ''}</td>
@@ -595,7 +608,8 @@ function brancherGrilles(){
 }
 function majLigne(tr, r){
   const c = calcLigne(r); if(!c) return;
-  const t = tr.querySelector('[data-t="tot"]'), p = tr.querySelector('[data-t="pr"]'), f = tr.querySelector('[data-c="pv_force"]');
+  const t = tr.querySelector('[data-t="tot"]'), p = tr.querySelector('[data-t="pr"]'), f = tr.querySelector('[data-c="pv_force"]'), pm = tr.querySelector('[data-t="pvmat"]');
+  if(pm) pm.textContent = fmtN(c.pvMatU);
   if(t) t.textContent = fmtN(c.totalPV); if(p) p.textContent = fmtN(c.totalPR);
   if(f){ f.placeholder = fmtN(c.pvCalc); f.classList.toggle('force', c.force); }
   tr.classList.toggle('alerte', c.force && c.pvU < c.prU);
@@ -713,6 +727,52 @@ function lireChiffrageExcel(wb){
   }
   return null;
 }
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+// Reprendre le chiffrage d'un autre devis (copie modifiable ; l'original ne change pas)
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+let _repListe = [];
+async function dialogueReprendre(){
+  if(!editable()) return;
+  const {data, error} = await sb.from('devis').select('id,numero,objet,montant_ht,statut,created_at,clients(nom)').eq('chiffre', true).order('created_at',{ascending:false}).limit(500);
+  if(error){ showToast('Liste des devis chiffrés illisible : ' + error.message, 'error'); return; }
+  _repListe = (data||[]).filter(d=>String(d.id)!==String(_ed.devis.id));
+  if(!_repListe.length){ showToast('Aucun autre devis chiffré pour l\'instant.', 'warn'); return; }
+  const v = document.createElement('div'); v.className = 'voile'; v.id = 'dialogue-reprendre';
+  const dejaLignes = _ed.lignes.some(x=>String(x.designation||'').trim());
+  v.innerHTML = `<div class="boite" style="width:min(760px,94vw)"><h2>Reprendre le chiffrage d'un autre devis</h2>
+    <p class="aide">Les lignes (achat, temps de pose, coefficients, prix imposés, TVA, options) sont copiées dans ce devis : vous les adaptez puis enregistrez. Le devis d'origine ne change pas.</p>
+    <input id="rep-q" placeholder="Rechercher n°, client, objet…" style="width:100%;margin:6px 0 8px">
+    <div id="rep-res" style="max-height:52vh;overflow:auto;border:1px solid var(--g3);border-radius:7px"></div>
+    ${dejaLignes ? `<label class="aide" style="display:flex;gap:6px;align-items:center;margin-top:10px"><input type="checkbox" id="rep-ajouter"> Ajouter à la suite des lignes actuelles (sinon elles sont remplacées)</label>` : ''}
+    <div class="barre" style="justify-content:flex-end;margin-top:12px"><button class="btn" onclick="document.getElementById('dialogue-reprendre').remove()">Annuler</button></div></div>`;
+  document.body.appendChild(v);
+  const rendre = () => {
+    const mots = normTxt(el('rep-q').value).split(' ').filter(Boolean);
+    const L = _repListe.filter(d=>{ const h = normTxt([d.numero, d.objet, d.clients && d.clients.nom].join(' ')); return mots.every(m=>h.includes(m)); }).slice(0,100);
+    el('rep-res').innerHTML = L.length ? `<table class="liste"><tbody>${L.map(d=>`<tr class="clic" data-rep="${escHtml(d.id)}">
+      <td><strong>${escHtml(d.numero||'')}</strong></td><td>${escHtml(d.clients && d.clients.nom || '')}</td><td>${escHtml(d.objet||'')}</td><td style="text-align:right;white-space:nowrap">${fmtE(d.montant_ht)}</td></tr>`).join('')}</tbody></table>` : '<p class="muted" style="padding:10px">Aucun devis trouvé.</p>';
+  };
+  el('rep-q').addEventListener('input', rendre); rendre(); el('rep-q').focus();
+  el('rep-res').addEventListener('click', e=>{ const tr = e.target.closest('tr[data-rep]'); if(tr) reprendreChiffrage(tr.dataset.rep); });
+}
+async function reprendreChiffrage(sourceId){
+  const src = _repListe.find(d=>String(d.id)===String(sourceId));
+  const {data, error} = await sb.from('chiffrage_lignes').select('*').eq('devis_id', sourceId).order('ordre');
+  if(error){ showToast('Chiffrage illisible : ' + error.message, 'error'); return; }
+  const L = (data||[]).slice().sort((a,b)=>(a.bloc===b.bloc ? a.ordre-b.ordre : (a.bloc==='principal'?-1:1)));
+  if(!L.length){ showToast('Ce devis n\'a pas de lignes de chiffrage.', 'warn'); return; }
+  const ajouter = !!(el('rep-ajouter') && el('rep-ajouter').checked);
+  const CH = ['bloc','type','designation','unite','quantite','rubrique','prix_achat','temps_h','type_heure','coef_pct','vente_horaire','pv_force','taux_tva'];
+  const copies = L.map(x=>{ const r = ligneVide(x.bloc==='option'?'option':'principal', x.type==='section'?'section':'article'); CH.forEach(c=>{ if(x[c]!==undefined) r[c] = x[c]; }); if(r.type==='section') r.quantite = null; return r; });
+  if(ajouter) _ed.lignes = _ed.lignes.filter(x=>!(x.type==='article' && !String(x.designation||'').trim())).concat(copies);
+  else _ed.lignes = copies;                     // les lignes remplacées seront supprimées à l'enregistrement
+  const dlg = el('dialogue-reprendre'); if(dlg) dlg.remove();
+  marquerSale(); rerendreBloc('principal'); rerendreBloc('option');
+  const box = el('import-bilan');
+  if(box) box.innerHTML = `<div class="alerte-box al-bleu" id="reprise-resultat">Chiffrage repris de <strong>${escHtml(src && src.numero || '')}</strong>${src && src.clients ? ' (' + escHtml(src.clients.nom||'') + ')' : ''} : ${copies.length} ligne(s) ${ajouter ? 'ajoutée(s)' : 'copiée(s)'}. Adaptez-les puis <strong>enregistrez</strong> ; le devis d'origine ne change pas.</div>`;
+  showToast(copies.length + ' ligne(s) reprise(s) de ' + (src && src.numero || 'l\'autre devis') + ' — adaptez puis enregistrez.');
+}
+
 function importerExcel(file){
   if(!file || !editable()) return;
   if(typeof XLSX==='undefined'){ showToast('La bibliothèque Excel n\'a pas pu être chargée : vérifiez la connexion.', 'error'); return; }
