@@ -2,7 +2,7 @@
 <html lang="fr" spellcheck="true">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-14-7241bc1"/>
+<meta name="lyneo-build" content="BUILD:2026-12-15-313d1c8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -3171,7 +3171,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-14-7241bc1';
+const APP_BUILD = 'BUILD:2026-12-15-313d1c8';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -4573,7 +4573,9 @@ async function afficherNotifAnniversaire(){
 let _dashAlertes = [], _navPreset = null, _facFiltresAlerte = false;   // filtre posé par une alerte : ne survit pas au retour par le menu
 function ouvrirAlerteDashboard(k){
   const a = _dashAlertes[k]; if(!a) return;
-  if(a.lien){ window.open(a.lien, '_blank', 'noopener'); return; }
+  if(a.lien){ const m = /#.*$/.exec(a.lien); ouvrirChiffrage(null, m ? m[0] : '#/'); return; }
+  if(a.action === 'sites_a_valider'){ ouvrirSitesAValider(); return; }
+  if(a.action === 'devis_sans_projet'){ ouvrirDevisSansProjet(); return; }
   _navPreset = a.preset ? {page:a.page, appliquer:a.preset} : null;
   navigate(a.page);
 }
@@ -4583,7 +4585,7 @@ async function renderDashboard(){
 
   const [posR, blsR, facsR, chantsR, facsVenteR, pointagesR] = await Promise.allSettled([
     sb.from('purchase_orders_lyneo').select('id,statut,total_ht,total_ttc,date_creation'),
-    sb.from('bons_livraison').select('id,statut_reception'),
+    sb.from('bons_livraison').select('id,statut_reception,purchase_orders_lyneo(statut)'),
     sb.from('factures').select('id,statut,montant_ttc,date_echeance'),
     sb.from('chantiers_lyneo').select('*'),
     sb.from('factures_vente').select('*'),
@@ -4603,7 +4605,7 @@ async function renderDashboard(){
 
   // ── ACHATS
   const posEnCours = pos.filter(p=>!['payee','annulee'].includes(p.statut)).length;
-  const blsAttente = bls.filter(b=>b.statut_reception==='partiel').length;
+  const blsAttente = bls.filter(b=>b.statut_reception==='partiel' && !['rec_totale','facturee','payee','annulee'].includes(b.purchase_orders_lyneo && b.purchase_orders_lyneo.statut)).length;
   const facsFourn = facs.filter(f=>['recue','validee'].includes(f.statut));
   const facsFournRetard = facsFourn.filter(f=>f.date_echeance && f.date_echeance < today_str);
   const montantAchats = pos.filter(p=>['envoyee','rec_partielle','rec_totale'].includes(p.statut)).reduce((a,b)=>a+(b.total_ttc||0),0);
@@ -4631,6 +4633,7 @@ async function renderDashboard(){
   if(termAEncaisser.length>0) alertes.push({type:'orange',icon:'ti-cash',msg:`${termAEncaisser.length} chantier(s) terminé(s) avec du solde à encaisser (${fmt(termAEncaisser.reduce((a,x)=>a+x.s.aEncaisser,0))})`,page:'chantiers', preset:()=>{ _chF.sit = 'encaisser'; }});
   if(termRetenue.length>0) alertes.push({type:'blue',icon:'ti-lock',msg:`${termRetenue.length} chantier(s) terminé(s) en attente d'une retenue de garantie (${fmt(termRetenue.reduce((a,x)=>a+x.s.retenue,0))})`,page:'chantiers', preset:()=>{ _chF.sit = 'retenue'; }});
   (await frmAlertesDashboard()).forEach(a=>alertes.push(a));          // formations expirées / à renouveler (administrateurs + « Accès aux salaires » seulement)
+  try{ (await refAlertesDashboard()).forEach(a=>alertes.push(a)); }catch(e){}                       // 15/12 : sites à valider, devis acceptés sans projet (Corinne, Vera)
   try{ const ra = await sb.from('devis').select('id').eq('approbation_statut','a_approuver');            // 14/12 : module Chiffrage (sans le script : ignoré)
     const nA = (!ra.error && ra.data) ? ra.data.length : 0;
     if(nA>0) alertes.push({type:'orange',icon:'ti-calculator',msg:`${nA} devis en attente d'approbation (Jean-Baptiste)`,page:'devis',lien:'chiffrage.html#/approbations'}); }catch(e){}
@@ -7098,9 +7101,16 @@ async function desarchiverChantier(id){
   await apresStatutChantier(id);
 }
 
+// le site choisi remplit le « lieu d'intervention » et l'adresse (seulement s'ils sont vides ou venaient de l'ancien site)
+window.sitePickerApres_ch = function(st){
+  const li = el('ch-site-intervention'), ad = el('ch-adresse'); if(!st) return;
+  if(li && (!li.value.trim() || li.dataset.auto === '1')){ li.value = st.nom; li.dataset.auto = '1'; }
+  if(ad && st.adresse && (!ad.value.trim() || ad.dataset.auto === '1')){ ad.value = st.adresse; ad.dataset.auto = '1'; }
+};
 async function openChantierModal(r=null){
   // r peut être un chantier existant (avec id) ou seulement des valeurs de départ (nouveau chantier / nouveau centre SAV)
   const isEdit = !!(r && r.id);
+  if(!isEdit){ await chargerReferentiel(); if(!peutCreerReferentiel()){ showToast(`Les projets sont créés par ${nomsCreateurs()} (pour éviter les doublons). Elles sont prévenues dans le tableau de bord quand un devis accepté attend son projet.`, 'error'); return; } }
   window._chFilesNew = [];          // pas de fichiers restés d'une fenêtre fermée sans enregistrer
   // Le devis d'origine ne vaut que pour la création lancée depuis ce devis (sinon un devis resté en mémoire d'une création annulée serait lié à un chantier sans rapport)
   if(!isEdit && !(r && r.depuisDevis)) window._chantierFromDevisId = null;
@@ -7150,7 +7160,7 @@ async function openChantierModal(r=null){
         <div class="form-group"><label class="field-label">Nom *</label><input id="ch-nom" value="${escHtml(r?.nom||'')}" placeholder="${r&&r.type_centre==='sav'?'Ex: Dépannage Delhaize':'Ex: Rénovation Bâtiment A'}"/></div>
         <div class="form-group"><label class="field-label">Client <span style="font-weight:400;text-transform:none">(facultatif pour un centre SAV « clients divers » ou interne)</span></label>
           <div style="display:flex;gap:6px">
-            <select id="ch-client-id" style="flex:1">
+            <select id="ch-client-id" style="flex:1" onchange="sitePickerCharger('ch', this.value, '')">
               <option value="">— Sélectionner un client —</option>
               ${clientOpts}
             </select>
@@ -7158,6 +7168,7 @@ async function openChantierModal(r=null){
           </div>
         </div>
         <div class="form-group full"><label class="field-label">Adresse</label><input id="ch-adresse" value="${escHtml(r?.adresse||'')}" placeholder="Adresse du chantier"/></div>
+        ${sitePickerHtml('ch', '(le lieu du projet ; son nom est repris ci-dessous pour les factures)')}
         <div class="form-group full"><label class="field-label">Lieu d'intervention (visible sur les factures client)</label><input id="ch-site-intervention" value="${escHtml(r?.site_intervention||'')}" placeholder="Ex: Delhaize Belval — nom que verra le client, différent de la référence interne"/></div>
         <div class="form-group"><label class="field-label">Responsable</label>${champChef}</div>
         <div class="form-group"><label class="field-label">Numéro ${isEdit?'':'(laisser vide : numéro automatique)'}</label><input id="ch-numero" value="${escHtml(r?.numero||'')}" placeholder="Ex: P00001, SAV 2, FG"/>${isEdit?'':'<span id="ch-numero-hint" style="font-size:12px;color:var(--gray-5)"></span>'}</div>
@@ -7211,6 +7222,7 @@ async function openChantierModal(r=null){
     </div>
   </div></div>`);
   if(!isEdit) await majNumeroAutoChantier();
+  await sitePickerCharger('ch', (el('ch-client-id')||{}).value || '', (r && r.site_id) || (r && r.depuisDevis && window._chantierSiteDevis) || '');
   if(isEdit){
     // documents déjà joints : simple rappel (leur gestion reste dans l'onglet Documents de la fiche)
     try{
@@ -7972,9 +7984,12 @@ async function saveChantierCore(id){
     // « texte libre » laissé sélectionné : l'ancien texte n'est pas effacé en silence ; « — Aucun — » choisi exprès : on efface
     chefTexte = chefId ? ((opt && opt.dataset.nom) || (opt && opt.textContent.trim()) || '') : (choix==='__ancien__' ? (chefSelEl.dataset.legacy || '') : '');
   } else if(el('ch-chef')) chefTexte = el('ch-chef').value.trim();
+  const rsCh = await sitePickerResoudre('ch', clientId);
+  if(rsCh.erreur){ showToast(rsCh.erreur, 'error'); return; }
   const data = {nom,client_id:clientId||null,client:clientRow?.nom||(clientFacultatif?(typeChoisi==='sav'?'Clients divers':'INTERNE - LYNEO'):''),adresse:el('ch-adresse').value,site_intervention:el('ch-site-intervention').value,chef_chantier:chefTexte,statut:statutAtual,date_debut:el('ch-debut').value||null,observations:el('ch-obs').value,code_pointages:cpModal?cpModal.value:undefined};
   // Le lien vers l'employé n'est envoyé que s'il est rempli ou si la colonne existe déjà (sinon la sauvegarde casserait avant la migration SQL)
   if(chefSelEl && (chefId || chefSelEl.dataset.had==='1')) data.chef_chantier_id = chefId;
+  if('site_id' in rsCh){ data.site_id = rsCh.site_id; if(rsCh.site && !String(data.site_intervention||'').trim()) data.site_intervention = rsCh.site.nom; }
   // Le type n'est envoyé que s'il est différent de "chantier" ou si la colonne existe déjà
   // (data-had) : ainsi la sauvegarde ne casse pas si la migration SQL n'a pas encore été exécutée.
   const typeSel = el('ch-type');
@@ -8005,6 +8020,7 @@ async function saveChantierCore(id){
       heuresNonEnregistrees = true;
       res = await fn(data);
     }
+    if(res.error && 'site_id' in data && /site_id/.test(res.error.message)){ delete data.site_id; res = await fn(data); }
     if(res.error && 'chef_chantier_id' in data && /chef_chantier_id/.test(res.error.message)){
       delete data.chef_chantier_id;
       chefNonEnregistre = true;
@@ -8625,6 +8641,21 @@ function afficherReceptions(){
 function majFiltreBL(k, v){ _blF[k] = v; selExpVider('receptions'); afficherReceptions(); }
 function reinitialiserFiltresBL(){ _blF = filtresBLVides(); afRemettreChamps(['bl-f-search','bl-f-four','bl-f-chantier','bl-f-etat','bl-f-de','bl-f-a','bl-f-par']); selExpVider('receptions'); afficherReceptions(); }
 
+async function poCorrigerFacturees(liste){
+  const candidates = (liste||[]).filter(p=>p.statut==='rec_totale');
+  if(!candidates.length) return;
+  let facs = [];
+  const ids = candidates.map(p=>p.id);
+  try{ for(let k=0;k<ids.length;k+=100){ const r = await sb.from('factures').select('po_id,statut').in('po_id', ids.slice(k,k+100)); if(r.error) return; facs = facs.concat(r.data||[]); } }catch(e){ return; }
+  const avecFacture = new Set(facs.filter(f=>f.po_id && !['annulee','avoir','brouillon'].includes(f.statut)).map(f=>String(f.po_id)));
+  for(const p of candidates.filter(p=>avecFacture.has(String(p.id)))){
+    try{
+      await recalcStatutFacturationPO(p.id);
+      const r = await sb.from('purchase_orders_lyneo').select('statut').eq('id', p.id).maybeSingle();
+      if(r && r.data && r.data.statut) p.statut = r.data.statut;
+    }catch(e){}
+  }
+}
 async function renderPOS(search='', filterStatut=''){
   const [pos, chantsR, foursR] = await Promise.all([
     lireListeAchats('purchase_orders_lyneo', '*,chantiers_lyneo!chantier_id(nom,client,numero),fournisseurs!fournisseur_id(nom,email)', (x,y)=>String(y.created_at||'').localeCompare(String(x.created_at||''))),
@@ -8632,6 +8663,7 @@ async function renderPOS(search='', filterStatut=''){
     sb.from('fournisseurs').select('*').eq('actif',true).order('nom')
   ]);
   _pos = pos; _poListe = pos; _chantiersActive = chantsR.data||[]; _foursActive = foursR.data||[];
+  await poCorrigerFacturees(_pos);
   _poRefs = await chargerRefsInterventions(_pos.map(p=>p.intervention_id));
   await tracChargerUtilisateurs();
   _poF = filtresPOVides(); _poF.search = String(search||''); _poF.statut = String(filterStatut||'');
@@ -11390,11 +11422,12 @@ let _posAttente = [], _lignesRec = [];
 async function renderReceptions(){
   const [posR, bls] = await Promise.all([
     sb.from('purchase_orders_lyneo').select('*,chantiers_lyneo!chantier_id(numero,nom),fournisseurs!fournisseur_id(nom)').in('statut',['envoyee','rec_partielle']).order('created_at',{ascending:false}),
-    lireListeAchats('bons_livraison', '*,purchase_orders_lyneo(numero,fournisseurs!fournisseur_id(nom),chantiers_lyneo!chantier_id(numero,nom)),utilisateurs(nom,prenom)',
+    lireListeAchats('bons_livraison', '*,purchase_orders_lyneo(numero,statut,fournisseurs!fournisseur_id(nom),chantiers_lyneo!chantier_id(numero,nom)),utilisateurs(nom,prenom)',
       (x,y)=>String(y.date_reception||'').localeCompare(String(x.date_reception||'')) || String(y.created_at||'').localeCompare(String(x.created_at||'')))
   ]);
   _posAttente = posR.data||[];
   _blListe = bls; _blF = filtresBLVides();
+  await blCorrigerEtatsListe(_blListe);
   // Nombre de documents joints par réception (le script SQL peut manquer : on n'affiche alors simplement pas de trombone)
   _nbDocsBL = {};
   try{ const rd = await sb.from('anexos_bl').select('id,bl_id'); if(!rd.error) (rd.data||[]).forEach(d=>{ _nbDocsBL[String(d.bl_id)] = (_nbDocsBL[String(d.bl_id)]||0)+1; }); }catch(e){}
@@ -11821,10 +11854,7 @@ async function openBLModal(poIdInit){
         <div class="form-group"><label class="field-label">N° BL fournisseur *</label><input id="bl-num" placeholder="BL-2026-XXXXX"/></div>
         <div class="form-group"><label class="field-label">Date de réception</label><input type="date" id="bl-date" value="${today()}"/></div>
         <div class="form-group"><label class="field-label">Type de réception</label>
-          <select id="bl-statut">
-            <option value="partiel">Partielle — livraison incomplète</option>
-            <option value="complet">Complète — tout reçu</option>
-          </select>
+          <div id="bl-etat-calcule" class="bl-etat-calcule" style="padding:8px 10px;border:1px solid var(--gray-3);border-radius:6px;font-size:13px;background:var(--gray-1)" title="Calculé d'après les quantités reçues : vous n'avez rien à choisir">Choisissez la commande</div>
         </div>
         <div class="form-group full"><label class="field-label">Observations</label><textarea id="bl-obs" placeholder="Remarques, dommages constatés..."></textarea></div>
         <div class="form-group full" id="bl-fichiers-groupe"><label class="field-label">Bon de livraison du fournisseur (PDF, photo) <span style="font-weight:400;text-transform:none">— facultatif, max 10 MB par fichier</span></label>
@@ -11904,11 +11934,52 @@ async function loadLignesBL(poId){
           + '<td style="padding:6px 12px;border-bottom:1px solid var(--gray-2);text-align:right">'
           +   (isDone 
             ? '<span style="color:var(--green);font-size:12px;font-weight:600"><i class="ti ti-check"></i> Complet</span>'
-            : '<input type="number" min="0" max="'+l.restant+'" step="1" value="'+l.restant+'" id="qty-'+l.id+'" style="width:90px;text-align:right;padding:6px 8px;border:1.5px solid var(--gray-3);border-radius:6px;font-size:13px"/>')
+            : '<input type="number" min="0" max="'+l.restant+'" step="1" value="'+l.restant+'" id="qty-'+l.id+'" oninput="blMajEtatCalcule()" style="width:90px;text-align:right;padding:6px 8px;border:1.5px solid var(--gray-3);border-radius:6px;font-size:13px"/>')
           + '</td>'
           + '</tr>';
       }).join('')}</tbody>
     </table>`;
+  blMajEtatCalcule();
+}
+
+// 15/12/2026 — L'état de la réception ne se déclare plus : il se calcule sur les quantités (comme Odoo).
+// Toutes les lignes reçues en entier (avec les réceptions précédentes) → « complète » ; sinon « partielle ».
+function blEtatApres(lignes, qteSaisie){
+  const L = lignes||[];
+  const manquantes = L.filter(l=>{ const nouv = l.restant>0 ? Math.min(Math.max(0, qteSaisie(l)||0), l.restant) : 0; return (l.deja_recu + nouv) < (parseFloat(l.quantite)||0) - 0.0001; });
+  return {complet: L.length>0 && manquantes.length===0, manquantes: manquantes.length};
+}
+function blQteSaisie(l){ const i = el('qty-'+l.id); return i ? (parseFloat(String(i.value).replace(',','.'))||0) : 0; }
+function blMajEtatCalcule(){
+  const box = el('bl-etat-calcule'); if(!box) return;
+  if(!_lignesRec || !_lignesRec.length){ box.textContent = 'Choisissez la commande'; return; }
+  const e = blEtatApres(_lignesRec, blQteSaisie);
+  box.innerHTML = e.complet
+    ? '<span style="color:var(--green);font-weight:700"><i class="ti ti-circle-check"></i> Réception complète</span> <span style="color:var(--gray-5)">— toutes les lignes seront reçues</span>'
+    : '<span style="color:var(--orange);font-weight:700"><i class="ti ti-clock"></i> Réception partielle</span> <span style="color:var(--gray-5)">— ' + e.manquantes + ' ligne' + (e.manquantes>1?'s':'') + ' pas encore entièrement reçue' + (e.manquantes>1?'s':'') + '</span>';
+}
+// Remet en cohérence l'état des réceptions d'une commande avec ses quantités (corrige aussi les anciennes erreurs de choix)
+async function blSynchroniserCommande(poId){
+  const {data:lp} = await sb.from('lignes_po').select('id,quantite').eq('po_id', poId);
+  const {data:bls} = await sb.from('bons_livraison').select('id,statut_reception').eq('po_id', poId);
+  if(!lp || !bls) return null;
+  const ids = bls.map(b=>b.id); const recu = {};
+  if(ids.length){ const {data:lb} = await sb.from('lignes_bl').select('ligne_po_id,quantite_recue').in('bl_id', ids); (lb||[]).forEach(l=>{ const k = String(l.ligne_po_id); recu[k] = (recu[k]||0) + (parseFloat(l.quantite_recue)||0); }); }
+  const complet = lp.length>0 && lp.every(l=>(recu[String(l.id)]||0) >= (parseFloat(l.quantite)||0) - 0.0001);
+  const cible = complet ? 'complet' : 'partiel';
+  const aCorriger = bls.filter(b=>b.statut_reception!==cible).map(b=>b.id);
+  if(aCorriger.length) await sb.from('bons_livraison').update({statut_reception:cible}).in('id', aCorriger);
+  return {complet, corriges:aCorriger.length};
+}
+
+async function blCorrigerEtatsListe(liste){
+  const faux = (liste||[]).filter(b=>{ const st = b.purchase_orders_lyneo && b.purchase_orders_lyneo.statut;
+    return (st==='rec_totale' && b.statut_reception!=='complet') || (st==='rec_partielle' && b.statut_reception==='complet'); });
+  const pos = [...new Set(faux.map(b=>String(b.po_id)))];
+  for(const p of pos){
+    try{ const r = await blSynchroniserCommande(p);
+      if(r) liste.filter(b=>String(b.po_id)===p).forEach(b=>{ b.statut_reception = r.complet ? 'complet' : 'partiel'; }); }catch(e){}
+  }
 }
 
 async function saveBL(){
@@ -11918,7 +11989,7 @@ async function saveBL(){
   const btnBL = el('bl-btn-save'); if(btnBL){ if(btnBL.disabled) return; btnBL.disabled = true; }   // double clic : un seul BL
   const {data:bl,error} = await sb.from('bons_livraison').insert({
     po_id:poId, numero_bl:num, date_reception:el('bl-date').value,
-    recu_par:currentUser.id, statut_reception:el('bl-statut').value,
+    recu_par:currentUser.id, statut_reception:(blEtatApres(_lignesRec, blQteSaisie).complet ? 'complet' : 'partiel'),
     observations:el('bl-obs').value
   }).select().single();
   if(error){ showToast('Erreur: '+error.message,'error'); if(btnBL) btnBL.disabled = false; return; }
@@ -11928,16 +11999,25 @@ async function saveBL(){
       bl_id:bl.id, ligne_po_id:l.id,
       quantite_recue:Math.min(parseFloat(el('qty-'+l.id).value)||0, l.restant)
     }));
-  if(lignesInsert.length>0) await sb.from('lignes_bl').insert(lignesInsert);
+  if(lignesInsert.length>0){
+    const {error:errLignes} = await sb.from('lignes_bl').insert(lignesInsert);
+    if(errLignes){                                   // 15/12 : jamais de réception sans ses quantités (sinon la commande paraît reçue alors que rien n'est noté)
+      try{ await sb.from('bons_livraison').delete().eq('id', bl.id); }catch(e){}
+      showToast("Réception non enregistrée (quantités refusées) : "+errLignes.message+" — rien n'a changé, réessayez.", 'error');
+      if(btnBL) btnBL.disabled = false; return;
+    }
+  }
   // Vérifier si tout est reçu maintenant
-  const toutRecu = _lignesRec.every(l=>{
-    const nouvQte = l.restant>0 ? (parseFloat(el('qty-'+l.id)?.value)||0) : 0;
-    return (l.deja_recu + nouvQte) >= parseFloat(l.quantite);
-  });
-  const newStatut = toutRecu ? 'rec_totale' : 'rec_partielle';
+  const toutRecu = blEtatApres(_lignesRec, blQteSaisie).complet;
+  let newStatut = toutRecu ? 'rec_totale' : 'rec_partielle';
+  try{ await blSynchroniserCommande(poId); }catch(e){}
+  let statutAvant = null;
+  try{ const r0 = await sb.from('purchase_orders_lyneo').select('statut').eq('id', poId).maybeSingle(); statutAvant = r0 && r0.data && r0.data.statut; }catch(e){}
+  if(['facturee','payee'].includes(statutAvant)) newStatut = statutAvant;     // 15/12 : facture déjà encodée → la commande reste « Facturée » / « Payée »     // les réceptions précédentes de la commande suivent (plus « en attente » une fois tout reçu)
   const {error:errStatutPO} = await sb.from('purchase_orders_lyneo').update({statut:newStatut}).eq('id',poId);
   if(errStatutPO) showToast("⚠ Réception enregistrée, mais le statut de la commande n'a pas pu être mis à jour : "+errStatutPO.message, 'error');
   else { const k = _pos.findIndex(p=>String(p.id)===String(poId)); if(k>=0) _pos[k] = Object.assign({}, _pos[k], {statut:newStatut}); }
+  if(!errStatutPO && newStatut!=='payee'){ try{ await recalcStatutFacturationPO(poId); }catch(e){} }
   let docsOk = 0;
   if(_blFilesNew.length){ const rd = await uploadAnnexesBL(_blFilesNew, bl.id, {silencieux:true}); docsOk = rd.reussis; }
   _blFilesNew = [];
@@ -14570,18 +14650,32 @@ async function recalcStatutFacturationPO(poId){
     qteFacturee[l.ligne_po_id] = (qteFacturee[l.ligne_po_id]||0) + (parseFloat(l.quantite)||0);
   });
 
-  const toutFacture = (lignesPo||[]).length>0 && (lignesPo||[]).every(l=>
+  let toutFacture = (lignesPo||[]).length>0 && (lignesPo||[]).every(l=>
     (qteFacturee[l.id]||0) >= (parseFloat(l.quantite)||0) - 0.001
   );
+  // 15/12 : factures dont les lignes ne sont pas reliées aux lignes de la commande → comparaison des montants HT (comme le « billed amount » d'Odoo)
+  if(!toutFacture && po.statut==='rec_totale'){        // seulement une fois tout reçu : « Facturée » ne doit pas empêcher de réceptionner
+    try{
+      const {data:fs} = await sb.from('factures').select('id,statut,montant_ht').eq('po_id', poId);
+      const {data:pt} = await sb.from('purchase_orders_lyneo').select('total_ht').eq('id', poId).maybeSingle();
+      const valables = (fs||[]).filter(f=>!['annulee','avoir','brouillon'].includes(f.statut));
+      let relie = false;                             // une facture reliée ligne à ligne : la règle par ligne fait foi
+      if(valables.length){ const {data:lf} = await sb.from('lignes_facture').select('ligne_po_id').in('facture_id', valables.map(f=>f.id)); relie = (lf||[]).some(l=>l.ligne_po_id); }
+      if(relie) throw 0;
+      const totalPO = parseFloat(pt && pt.total_ht) || 0;
+      const facture = valables.reduce((a,f)=>a+(parseFloat(f.montant_ht)||0), 0);
+      if(valables.length && totalPO > 0 && facture >= totalPO - 0.01) toutFacture = true;
+    }catch(e){}
+  }
 
   if(toutFacture){
     await sb.from('purchase_orders_lyneo').update({statut:'facturee'}).eq('id',poId);
   } else if(po.statut==='facturee'){
     // Était marquée facturée à tort (ancien comportement) — on la remet dans un
     // état cohérent avec sa réception, pour que "Générer facture" redevienne possible.
-    const {data:blsData} = await sb.from('bons_livraison').select('statut_reception').eq('po_id',poId);
-    const statutReception = (blsData||[]).length===0 ? 'envoyee'
-      : (blsData||[]).every(b=>b.statut_reception==='complet') ? 'rec_totale' : 'rec_partielle';
+    const {data:blsData} = await sb.from('bons_livraison').select('id').eq('po_id',poId);
+    let statutReception = 'envoyee';
+    if((blsData||[]).length){ const r = await blSynchroniserCommande(poId); statutReception = (r && r.complet) ? 'rec_totale' : 'rec_partielle'; }
     await sb.from('purchase_orders_lyneo').update({statut:statutReception}).eq('id',poId);
   }
 }
@@ -16754,6 +16848,39 @@ function messageApprobation(msg){
   if(/APPROBATION REQUISE/i.test(m)) return m.replace(/^.*?APPROBATION REQUISE\s*:?\s*/i,'') + ' Ouvrez le devis → « Chiffrer » → « Demander l\'approbation ».';
   return m;
 }
+// 15/12 : le Chiffrage s'ouvre DANS l'ERP (panneau plein écran) — plus de second onglet
+let _chiffrageDevis = null;
+function ouvrirChiffrage(devisId, cible){
+  const ex = el('chiffrage-panneau'); if(ex) ex.remove();
+  _chiffrageDevis = devisId ? String(devisId) : null;
+  const src = 'chiffrage.html' + (cible || (devisId ? '#/devis/' + encodeURIComponent(String(devisId)) : '#/'));
+  const p = document.createElement('div'); p.id = 'chiffrage-panneau';
+  p.style.cssText = 'position:fixed;inset:0;z-index:450;background:#f1f5f9;display:flex;flex-direction:column';
+  p.innerHTML = '<div style="display:flex;align-items:center;gap:10px;padding:8px 14px;background:#0b4f76;color:#fff;flex:0 0 auto">'
+    + '<button class="btn btn-secondary btn-sm" id="chiffrage-retour" onclick="fermerChiffrage()"><i class="ti ti-arrow-left"></i> ' + (devisId ? 'Retour au devis' : 'Retour à l\'ERP') + '</button>'
+    + '<strong style="font-size:14px"><i class="ti ti-calculator"></i> Chiffrage</strong>'
+    + '<span style="margin-left:auto;font-size:12px;opacity:.85">Enregistrez votre chiffrage avant de revenir.</span></div>'
+    + '<iframe id="chiffrage-cadre" title="Chiffrage" src="' + escHtml(src) + '" style="flex:1 1 auto;border:0;width:100%;background:#f1f5f9"></iframe>';
+  document.body.appendChild(p);
+  document.body.style.overflow = 'hidden';
+}
+async function fermerChiffrage(force){
+  const p = el('chiffrage-panneau'); if(!p) return;
+  if(!force){
+    try{ const w = el('chiffrage-cadre').contentWindow; if(w && typeof w.chiffragePeutFermer === 'function' && !w.chiffragePeutFermer()) return; }catch(e){}
+  }
+  p.remove(); document.body.style.overflow = '';
+  const id = _chiffrageDevis; _chiffrageDevis = null;
+  try{ if(typeof rafraichirPage === 'function') rafraichirPage(); }catch(e){}
+  if(id){ closeModal(); await openDevisDetail(id); }                // la fiche montre les lignes, le total et l'approbation à jour
+}
+window.addEventListener('message', ev=>{ const f = el('chiffrage-cadre'); if(f && ev.source === f.contentWindow && ev.data && ev.data.t === 'chiffrage-fermer') fermerChiffrage(true); });
+async function enregistrerEtChiffrer(id){
+  window._dvApresSauvegarde = 'chiffrer';
+  try{ await saveDevis(id); }
+  finally{ if(window._dvApresSauvegarde === 'chiffrer'){ window._dvApresSauvegarde = null; const b = el('btn-save-chiffrer'); if(b) b.disabled = false; } }   // enregistrement refusé : on reste sur le formulaire
+}
+
 async function etatApprobationDevis(devisId){
   try{ const r = await sb.rpc('devis_approbation_etat', {p_devis:devisId}); if(r.error) return null; return r.data || null; }catch(e){ return null; }
 }
@@ -16783,9 +16910,82 @@ function dvVerrouillerLignesChiffrees(devisId){
   if(avant && !el('dv-chiffre-bandeau')){
     const b = document.createElement('div'); b.id = 'dv-chiffre-bandeau'; b.className = 'alert alert-info'; b.style.margin = '0 0 10px';
     b.innerHTML = '<i class="ti ti-calculator"></i><span>Devis <strong>chiffré</strong> : ses lignes et ses prix se modifient dans le module Chiffrage (achat, temps de pose, marges). Les autres informations se modifient ici.</span>'
-      + ' <a class="btn btn-secondary btn-sm" id="dv-btn-chiffrer-modal" href="'+escHtml(lienChiffrage(devisId))+'" target="_blank" rel="noopener" style="margin-left:auto"><i class="ti ti-calculator"></i> Modifier dans Chiffrage</a>';
+      + ' <button class="btn btn-secondary btn-sm" id="dv-btn-chiffrer-modal" onclick="closeModal();ouvrirChiffrage(\''+escHtml(String(devisId))+'\')" style="margin-left:auto"><i class="ti ti-calculator"></i> Modifier dans Chiffrage</button>';
     avant.parentNode.insertBefore(b, avant);
   }
+}
+
+async function refAlertesDashboard(){
+  await chargerReferentiel(true);
+  if(_ref.createurs === null || !peutCreerReferentiel()) return [];
+  const out = [];
+  const rs = await sb.from('sites_client').select('id').eq('statut','a_valider');
+  const nS = (!rs.error && rs.data) ? rs.data.length : 0;
+  if(nS) out.push({type:'orange', icon:'ti-map-pin-question', msg:`${nS} site${nS>1?'s':''} d'intervention à valider`, page:'clients', action:'sites_a_valider'});
+  const nD = (await devisSansProjet()).length;
+  if(nD) out.push({type:'orange', icon:'ti-building-plus', msg:`${nD} devis accepté${nD>1?'s':''} sans projet`, page:'devis', action:'devis_sans_projet'});
+  return out;
+}
+// devis acceptés depuis l'installation, sans projet, qui ne sont pas des devis d'intervention SAV
+async function devisSansProjet(){
+  if(!_ref.depuis) return [];
+  const rd = await sb.from('devis').select('id,numero,objet,client_id,chantier_id,site_id,created_at,clients(nom)').eq('statut','accepte');
+  if(rd.error) return [];
+  const cand = (rd.data||[]).filter(d=>!d.chantier_id && String(d.created_at||'') >= String(_ref.depuis));
+  if(!cand.length) return [];
+  const ri = await sb.from('interventions_sav').select('devis_id').in('devis_id', cand.map(d=>d.id));
+  const sav = new Set(((ri && ri.data)||[]).map(i=>String(i.devis_id)));
+  return cand.filter(d=>!sav.has(String(d.id)));
+}
+async function ouvrirSitesAValider(){
+  const r = await sb.from('sites_client').select('*,clients(nom)').eq('statut','a_valider');
+  if(r.error){ showToast('Lecture impossible : '+r.error.message, 'error'); return; }
+  const L = r.data||[];
+  if(!L.length){ showToast('Aucun site à valider.'); closeModal(); return; }
+  const parClient = {};
+  for(const s0 of L){ if(!parClient[s0.client_id]) parClient[s0.client_id] = await sitesDuClient(s0.client_id); }
+  showModal(`<div class="modal-overlay"><div class="modal modal-lg">
+    <div class="modal-header"><h3><i class="ti ti-map-pin-question"></i> Sites d'intervention à valider</h3><button class="modal-close" onclick="closeModal()"><i class="ti ti-x"></i></button></div>
+    <div class="modal-body"><p style="font-size:13px;color:var(--gray-6);margin:0 0 12px">Créés par vos collègues (déjà utilisables). <strong>Confirmer</strong> : c'est un vrai nouveau site. <strong>Fusionner</strong> : c'est un site qui existait déjà (faute de frappe) — tout ce qui l'utilise passe au bon site.</p>
+    ${L.map(x=>{ const autres = (parClient[x.client_id]||[]).filter(y=>String(y.id)!==String(x.id) && y.statut!=='a_valider'); const sem = nomsSemblables(autres, x.nom);
+      const ordre = sem.concat(autres.filter(y=>!sem.includes(y)));
+      return `<div class="sav-row" data-site-valider="${escHtml(String(x.id))}" style="border:1px solid var(--gray-3);border-radius:8px;padding:10px 12px;margin-bottom:8px">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><strong>${escHtml(x.nom)}</strong><span style="color:var(--gray-5);font-size:12.5px">${escHtml(x.clients&&x.clients.nom||'')}${x.adresse?' · '+escHtml(x.adresse):''}</span>
+          ${x.origine==='astreinte'?'<span class="badge badge-annulee" style="font-size:10px">créé en astreinte</span>':''}<span style="margin-left:auto;font-size:12px;color:var(--gray-5)">${escHtml(x.demande_par||'')}</span></div>
+        ${sem.length?`<div style="font-size:12.5px;color:var(--orange);margin-top:4px"><i class="ti ti-alert-triangle"></i> Ressemble à « ${escHtml(sem[0].nom)} »</div>`:''}
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
+          <button class="btn btn-primary btn-sm" data-site-confirmer onclick="siteConfirmer('${escHtml(String(x.id))}')"><i class="ti ti-check"></i> Confirmer</button>
+          ${ordre.length?`<select id="sv-cible-${escHtml(String(x.id))}" style="flex:1 1 220px"><option value="">C'est le même que…</option>${ordre.map(y=>`<option value="${escHtml(String(y.id))}"${sem[0]&&String(sem[0].id)===String(y.id)?' selected':''}>${escHtml(y.nom)}</option>`).join('')}</select>
+          <button class="btn btn-secondary btn-sm" data-site-fusion onclick="siteValiderFusion('${escHtml(String(x.id))}')"><i class="ti ti-arrows-join"></i> Fusionner</button>`:''}
+        </div></div>`; }).join('')}
+    </div></div></div>`);
+}
+async function siteConfirmer(id){
+  const u = await sb.from('sites_client').update({statut:'valide', valide_par:(currentUser&&currentUser.email)||null, valide_le:new Date().toISOString()}).eq('id', id).select('id');
+  if(u.error || !(u.data||[]).length){ showToast('Validation refusée'+(u.error?' : '+u.error.message:' (droits)'), 'error'); return; }
+  showToast('Site confirmé'); await ouvrirSitesAValider();
+}
+async function siteValiderFusion(id){
+  const cibleId = ((el('sv-cible-'+id)||{}).value)||'';
+  if(!cibleId){ showToast('Choisissez le site qui existait déjà', 'error'); return; }
+  const r = await sb.from('sites_client').select('*').in('id', [id, cibleId]);
+  const src = (r.data||[]).find(x=>String(x.id)===String(id)), cib = (r.data||[]).find(x=>String(x.id)===String(cibleId));
+  if(!src || !cib){ showToast('Site introuvable (déjà traité ?)', 'error'); await ouvrirSitesAValider(); return; }
+  const f = await siteFusionnerDans(src, cib);
+  if(f.erreur){ showToast('Fusion impossible : '+f.erreur, 'error'); return; }
+  showToast(`« ${src.nom} » fusionné dans « ${cib.nom} »` + (f.supprime ? '' : ' (le site en trop n’a pas pu être supprimé : désactivez-le)'), f.supprime ? 'success' : 'error');
+  await ouvrirSitesAValider();
+}
+async function ouvrirDevisSansProjet(){
+  await chargerReferentiel();
+  const L = await devisSansProjet();
+  if(!L.length){ showToast('Aucun devis accepté sans projet.'); closeModal(); return; }
+  showModal(`<div class="modal-overlay"><div class="modal">
+    <div class="modal-header"><h3><i class="ti ti-building-plus"></i> Devis acceptés sans projet</h3><button class="modal-close" onclick="closeModal()"><i class="ti ti-x"></i></button></div>
+    <div class="modal-body">${L.map(d=>`<div data-devis-sans-projet="${escHtml(String(d.id))}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--gray-2);padding:8px 0">
+      <div style="flex:1 1 260px"><strong>${escHtml(d.numero||'')}</strong> — ${escHtml(d.clients&&d.clients.nom||'')}<div style="font-size:12.5px;color:var(--gray-5)">${escHtml(d.objet||'')}</div></div>
+      <button class="btn btn-primary btn-sm" onclick="closeModal();creerChantierDepuisDevis('${escHtml(String(d.id))}')"><i class="ti ti-building-plus"></i> Créer le projet</button>
+      <button class="btn btn-secondary btn-sm" onclick="closeModal();ouvrirLierDevisChantier('${escHtml(String(d.id))}')">Lier à un projet</button></div>`).join('')}</div></div></div>`);
 }
 
 async function dvAfficherApprobation(d){
@@ -16827,7 +17027,7 @@ async function openDevisModal(d=null, copie=null){
       <div class="form-grid" style="margin-bottom:16px">
         <div class="form-group"><label class="field-label">Client *</label>
           <div style="display:flex;gap:6px">
-            <select id="dv-client" style="flex:1" onchange="majTvaDefautDevis()">
+            <select id="dv-client" style="flex:1" onchange="majTvaDefautDevis();sitePickerCharger('dv', this.value, '')">
               <option value="">— Sélectionner —</option>
               ${clients.map(c=>`<option value="${c.id}" data-pays="${escHtml(c.pays||'')}" ${d?.client_id===c.id?'selected':''}>${escHtml(c.nom)}</option>`).join('')}
             </select>
@@ -16838,6 +17038,7 @@ async function openDevisModal(d=null, copie=null){
         <div class="form-group"><label class="field-label">Chantier</label>
           <select id="dv-chantier"><option value="">— Pas encore de chantier (créé à l'acceptation) —</option>${chantiers.map(c=>`<option value="${c.id}" ${d?.chantier_id===c.id?'selected':''}>${escHtml(c.numero||'')} — ${escHtml(c.nom)}</option>`).join('')}</select>
         </div>
+        ${sitePickerHtml('dv', '(magasin, bâtiment… : choisi dans la liste du client)')}
         <div class="form-group full"><label class="field-label">Objet <span style="font-weight:400;color:var(--gray-5)">(description complète du devis)</span></label><input id="dv-objet" value="${escHtml(d?.objet||'')}" placeholder="Ex: Assistance à la coupure et au raccordement d'un groupe électrogène"/></div>
         <div class="form-group"><label class="field-label">Affaire <span style="font-weight:400;color:var(--gray-5)">(page de garde et en-tête du PDF)</span></label><input id="dv-affaire" value="${escHtml(d?.affaire||'')}" placeholder="Ex: DELNIEDERKORN"/></div>
         <div class="form-group"><label class="field-label">Objet court <span style="font-weight:400;color:var(--gray-5)">(page de garde du PDF)</span></label><input id="dv-objet-court" value="${escHtml(d?.objet_court||'')}" placeholder="Ex: Projet Delhaize"/></div>
@@ -16913,6 +17114,7 @@ async function openDevisModal(d=null, copie=null){
 
       <div class="form-actions">
         <button class="btn btn-secondary" onclick="closeModal()">Annuler</button>
+        <button class="btn btn-secondary" id="btn-save-chiffrer" onclick="this.disabled=true;enregistrerEtChiffrer('${isEdit ? d.id : ''}')" title="Enregistre le devis puis ouvre son chiffrage (achat, temps de pose, marges)"><i class="ti ti-calculator"></i> Enregistrer et chiffrer</button>
         <button class="btn btn-primary" id="btn-save-devis" onclick="this.disabled=true;saveDevis('${isEdit ? d.id : ''}')"><i class="ti ti-check"></i> Enregistrer</button>
       </div>
     </div>
@@ -16923,6 +17125,7 @@ async function openDevisModal(d=null, copie=null){
   majTvaDefautDevis();
   _dvChiffre = !!(isEdit && d && d.chiffre === true);
   if(_dvChiffre) dvVerrouillerLignesChiffrees(d.id);
+  await sitePickerCharger('dv', (el('dv-client')||{}).value || '', (d && d.site_id) || (copie && copie.site_id) || '');
 }
 
 async function saveDevis(id){
@@ -16961,12 +17164,17 @@ async function saveDevis(id){
   // Colonnes « affaire » / « objet_court » / « attention » pas encore créées (migration-devis-affaire.sql) : le devis est enregistré quand même,
   // sans le(s) champ(s) dont la colonne manque (l'erreur de la base nomme la colonne absente ; on réessaie sans elle).
   let affaireNonSauvee = false, attentionNonSauvee = false;
-  const OPTIONNELLES = ['affaire','objet_court','attention'];
+  // 15/12 : site d'intervention (créé ou repris avant d'enregistrer le devis)
+  const rs = await sitePickerResoudre('dv', client_id);
+  if(rs.erreur){ showToast(rs.erreur, 'error'); const b=el('btn-save-devis'); if(b) b.disabled=false; return; }
+  if('site_id' in rs) header.site_id = rs.site_id;
+  if(rs.info) setTimeout(()=>showToast(rs.info), 1200);
+  const OPTIONNELLES = ['affaire','objet_court','attention','site_id'];
   const colonnesAbsentes = (error)=> OPTIONNELLES.filter(c=> new RegExp(c,'i').test((error&&error.message)||''));
   const essayerSauver = async (faire)=>{
     let absentes = [], res;
     for(let i=0;i<=OPTIONNELLES.length;i++){
-      const ligne = {...header}; absentes.forEach(c=>{ if(ligne[c]){ if(c==='attention') attentionNonSauvee = true; else affaireNonSauvee = true; } delete ligne[c]; });
+      const ligne = {...header}; absentes.forEach(c=>{ if(ligne[c]){ if(c==='attention') attentionNonSauvee = true; else if(c!=='site_id') affaireNonSauvee = true; } delete ligne[c]; });
       res = await faire(ligne);
       const nouvelles = res.error ? colonnesAbsentes(res.error).filter(c=>!absentes.includes(c)) : [];
       if(!nouvelles.length) return res;
@@ -17024,8 +17232,10 @@ async function saveDevis(id){
   }
 
   const dfSuite = !id && typeof dfPrendreSuite === 'function' && dfPrendreSuite('devis', header);    // vient de « Demander la facturation » → « Créer un devis »
+  const chiffrerEnsuite = window._dvApresSauvegarde === 'chiffrer'; window._dvApresSauvegarde = null;
   closeModal();
   rafraichirPage();
+  if(chiffrerEnsuite){ ouvrirChiffrage(devisId); return; }
   if(dfSuite) await dfFormulaireApresCreation('devis', devisId);
 }
 
@@ -17160,7 +17370,7 @@ async function openDevisDetail(devisId){
       <div class="form-actions">
         <button class="btn btn-secondary" onclick="closeModal()">Fermer</button>
         <button class="btn btn-secondary" onclick="downloadPDF_Devis('${d.id}')"><i class="ti ti-file-download"></i> PDF</button>
-        <a class="btn btn-secondary" id="dv-btn-chiffrer" href="${escHtml(lienChiffrage(d.id))}" target="_blank" rel="noopener" title="Chiffrage du devis (achat, temps de pose, marges, approbation de Jean-Baptiste) — s'ouvre dans un nouvel onglet"><i class="ti ti-calculator"></i> Chiffrer</a>
+        <button class="btn btn-secondary" id="dv-btn-chiffrer" onclick="closeModal();ouvrirChiffrage('${escHtml(d.id)}')" title="Chiffrage du devis : achat, temps de pose, marges, approbation de Jean-Baptiste"><i class="ti ti-calculator"></i> Chiffrer</button>
         <button class="btn btn-secondary" id="dv-btn-envoyer" onclick="envoyerDevisParEmail('${escHtml(d.id)}')" title="Envoyer le devis au client par e-mail (PDF joint)"><i class="ti ti-mail"></i> Envoyer</button>
         <button class="btn btn-secondary" id="btn-excel-dv" onclick="downloadExcel_Devis('${d.id}')" title="Exporter le devis au format Excel (même présentation que votre modèle : Page initial, DEVIS, Modalités)"><i class="ti ti-file-spreadsheet"></i> Excel</button>
         <button class="btn btn-ghost" onclick="closeModal();editDevisById('${d.id}')"><i class="ti ti-edit"></i> Modifier</button>
@@ -17389,6 +17599,9 @@ async function creerChantierDepuisDevis(devisId){
   const {data:d,error} = await sb.from('devis').select('id,numero,objet,client_id,chantier_id,statut').eq('id',devisId).single();
   if(error || !d){ showToast('Devis introuvable : '+((error&&error.message)||''), 'error'); return; }
   if(d.chantier_id){ showToast('Ce devis a déjà un chantier : '+d.numero, 'error'); return; }
+  await chargerReferentiel();
+  if(!peutCreerReferentiel()){ showToast(`Le projet de ce devis sera créé par ${nomsCreateurs()} : elles le voient dans le tableau de bord (« devis accepté sans projet »).`, 'warn'); return; }
+  try{ const rs = await sb.from('devis').select('site_id').eq('id', devisId).maybeSingle(); window._chantierSiteDevis = (rs && !rs.error && rs.data && rs.data.site_id) || null; }catch(e){ window._chantierSiteDevis = null; }
   ouvrirChantierDepuisDevis(d);
 }
 
@@ -21213,6 +21426,27 @@ async function corbRestaurer(id){
 }
 
 let _journalRows = [];
+async function refRendreControle(){
+  const z = el('ctl-referentiel'); if(!z) return;
+  await chargerReferentiel(true);
+  if(_ref.createurs === null){ z.innerHTML = `<h3 style="font-size:15px;margin-bottom:6px"><i class="ti ti-map-pins"></i> Projets et sites d'intervention</h3><p style="font-size:13px;color:var(--gray-6)">Pour réserver la création des projets et la validation des sites (sans doublons), exécutez <strong>${escHtml(SQL_SITES_PROJETS)}</strong> dans Supabase.</p>`; return; }
+  const r = await sb.from('utilisateurs').select('id,prenom,nom,email,actif').eq('actif', true).order('prenom');
+  const us = (r.data||[]).filter(u=>u.email), peut = peutCreerReferentiel();
+  z.innerHTML = `<h3 style="font-size:15px;margin-bottom:6px"><i class="ti ti-map-pins"></i> Projets et sites d'intervention : qui crée</h3>
+    <p style="font-size:13px;color:var(--gray-6);margin-bottom:10px">Ces personnes créent les projets et valident les sites d'intervention. Les autres peuvent proposer un site (« à valider », utilisable tout de suite), jamais créer un projet. ${peut ? '' : '<strong>Seules les personnes cochées peuvent modifier cette liste.</strong>'}</p>
+    <div style="display:flex;gap:14px;flex-wrap:wrap">${us.map(u=>`<label style="display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" class="ref-createur" value="${escHtml(String(u.email).toLowerCase())}" ${_ref.createurs.includes(String(u.email).toLowerCase())?'checked':''} ${peut?'':'disabled'}/> ${escHtml(nomPers(u))}</label>`).join('')}</div>
+    ${peut ? '<button class="btn btn-secondary btn-sm" id="ref-enregistrer" style="margin-top:10px" onclick="refEnregistrer()"><i class="ti ti-check"></i> Enregistrer</button>' : ''}`;
+}
+async function refEnregistrer(){
+  const liste = [...document.querySelectorAll('.ref-createur:checked')].map(i=>i.value);
+  if(!liste.length){ showToast('Cochez au moins une personne.', 'error'); return; }
+  if(currentUser && !liste.includes(String(currentUser.email||'').toLowerCase()) && !confirm('Vous vous retirez de la liste : vous ne pourrez plus la modifier. Continuer ?')) return;
+  const cur = await sb.from('parametres_app').select('valeur_json').eq('cle','referentiel');
+  const v = Object.assign({}, (cur.data && cur.data[0] && cur.data[0].valeur_json) || {}, {createurs: liste});
+  const u = await sb.from('parametres_app').update({valeur_json: v}).eq('cle','referentiel').select('cle');
+  if(u.error || !(u.data||[]).length){ showToast('Non enregistré'+(u.error?' : '+u.error.message:' (droits)'), 'error'); return; }
+  showToast('Liste enregistrée'); await refRendreControle();
+}
 async function renderControle(){
   if(!currentUser || currentUser.role!=='admin'){
     el('page-content').innerHTML = '<div class="card"><div class="empty"><p>Accès réservé aux administrateurs.</p></div></div>'; return; }
@@ -21265,6 +21499,8 @@ async function renderControle(){
       </div>
     </div>
 
+    <div class="card" style="padding:20px;margin-bottom:20px" id="ctl-referentiel"></div>
+
     <div class="card" style="padding:20px" id="ctl-sauvegarde">
       <h3 style="font-size:15px;margin-bottom:6px"><i class="ti ti-database-export"></i> Sauvegarde</h3>
       <p style="font-size:13px;color:var(--gray-6);margin-bottom:12px">Télécharge un fichier JSON avec toutes les données de l'ERP (clients, devis, factures, achats, SAV, employés, utilisateurs, journal). Les fichiers joints (PDF, photos) restent dans Supabase Storage et ne sont pas inclus.
@@ -21272,6 +21508,7 @@ async function renderControle(){
       <button class="btn btn-secondary" id="btn-sauvegarde" onclick="telechargerSauvegarde()"><i class="ti ti-download"></i> Télécharger la sauvegarde</button>
       <span id="ctl-sauv-etat" style="font-size:12.5px;color:var(--gray-5);margin-left:10px"></span>
     </div>`;
+  refRendreControle();
 }
 function filtrerJournal(){
   const t = (el('ctl-jfiltre')||{}).value || '';
@@ -21306,7 +21543,9 @@ const TABLES_SAUVEGARDE = ['utilisateurs','clients','fournisseurs','codes_ressou
   'interventions_sav','remarques_intervention','purchase_orders_lyneo','lignes_po','bons_livraison','lignes_bl','factures','lignes_facture','paiements',
   'employes_rh','employes_remuneration','formations_types','formations_employes','habilitations_fonctions','habilitations_designations','anexos','anexos_chantier','anexos_devis','anexos_facture_vente','relances_facture','anexos_bl','anexos_po','anexos_employe','anexos_intervention','anexos_client','anexos_fournisseur','parametres_app','journal_audit',
   // 04/12 : tables ajoutées depuis (sites, lignes d'intervention, heures saisies par l'admin, demandes de facturation, congés, encaissements)
-  'sites_client','lignes_intervention','heures_saisie_admin','demandes_facturation','conges','conges_droits','encaissements','etiquettes'];
+  'sites_client','lignes_intervention','heures_saisie_admin','demandes_facturation','conges','conges_droits','encaissements','etiquettes',
+  // 15/12 : module Chiffrage (migration-chiffrage-1.sql) — sans le script, ces tables sont simplement signalées « non lues »
+  'chiffrage_lignes','devis_approbations'];
 async function telechargerSauvegarde(){
   const b = el('btn-sauvegarde'), etat = el('ctl-sauv-etat');
   if(b) b.disabled = true;
@@ -25862,7 +26101,7 @@ async function sitesDispo(){
 const siteCle = t => String(t == null ? '' : t).normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/œ/g,'oe').replace(/æ/g,'ae').replace(/\s+/g,' ').trim();
 async function sitesDuClient(clientId){
   if(!clientId || !(await sitesDispo())) return [];
-  const r = await sb.from('sites_client').select('id,client_id,nom,adresse,actif').eq('client_id', clientId);
+  const r = await sb.from('sites_client').select('*').eq('client_id', clientId);
   return r.error ? [] : (r.data || []).sort((a,b)=>String(a.nom).localeCompare(String(b.nom), 'fr', {sensitivity:'base'}));
 }
 // Le centre choisi est celui d'un seul client (SAV 2 Delhaize, SAV 3 Esch) → le site est obligatoire
@@ -25924,25 +26163,157 @@ async function intSiteResoudre(clientId){
     return {site_id: v};
   }
   if(!nomTxt) return {erreur: 'Écrivez le nom du nouveau site.'};
-  const deja = _intSites.find(x=>siteCle(x.nom) === siteCle(nomTxt));
-  if(deja) return {site_id: String(deja.id), info: `Le site « ${deja.nom} » existait déjà : il a été repris (pas de doublon).`};
-  const r = await sb.from('sites_client').insert({client_id: clientId, nom: nomTxt, adresse: adrTxt, cree_par: (currentUser && currentUser.id) || null}).select('id,client_id,nom,adresse,actif').single();
-  if(r.error){
-    const l = await sitesDuClient(clientId), m = l.find(x=>siteCle(x.nom) === siteCle(nomTxt));     // créé entre-temps par un collègue (index unique)
-    if(m) return {site_id: String(m.id), info: `Le site « ${m.nom} » existait déjà : il a été repris (pas de doublon).`};
-    return {erreur: 'Le site n’a pas pu être créé : ' + (r.error.message || r.error)};
-  }
-  _intSites.push(r.data);
-  return {site_id: String(r.data.id), info: `Nouveau site « ${r.data.nom} » ajouté à la liste du client.`};
+  const astreinte = !!(el('int-astreinte') && el('int-astreinte').checked);
+  const r = await siteCreerOuReprendre(clientId, nomTxt, adrTxt, {astreinte});
+  if(r.erreur) return {erreur: r.erreur};
+  if(!_intSites.some(x=>String(x.id)===String(r.site.id))) _intSites.push(r.site);
+  if(String(r.site.nom) !== nomTxt && el('int-nom-site')) el('int-nom-site').value = r.site.nom;          // site existant repris : son nom exact
+  return {site_id: String(r.site.id), info: r.info};
 }
 const SQL_SITES = 'migration-sites-intervention.sql';
+const SQL_SITES_PROJETS = 'migration-sites-projets-1.sql';
+
+// ── 15/12/2026 : projets et sites sans doublons ─────────────────────────────────────────────────
+// Corinne et Vera (liste « referentiel » de parametres_app, modifiable dans Contrôle & clôture) créent les projets et valident les sites.
+// Les autres créent un site « à valider » : utilisable tout de suite (rien n'est bloqué), puis confirmé ou fusionné.
+// Sans le script SQL : tout le monde crée comme avant.
+let _ref = {lu:0, createurs:null, depuis:null};
+async function chargerReferentiel(force){
+  if(!force && _ref.lu && Date.now() - _ref.lu < 60000) return _ref;
+  try{
+    const r = await sb.from('parametres_app').select('cle,valeur_json').eq('cle','referentiel');
+    const v = (!r.error && r.data && r.data[0] && r.data[0].valeur_json) || null;
+    _ref = {lu:Date.now(), createurs: v && Array.isArray(v.createurs) ? v.createurs.map(x=>String(x).toLowerCase()) : null, depuis: v && v.depuis || null};
+  }catch(e){ _ref = {lu:Date.now(), createurs:null, depuis:null}; }
+  return _ref;
+}
+function peutCreerReferentiel(){
+  if(_ref.createurs === null) return true;                                   // script pas exécuté : comme avant
+  if(!_ref.createurs.length) return !!(currentUser && currentUser.role === 'admin');
+  return !!currentUser && _ref.createurs.includes(String(currentUser.email||'').toLowerCase());
+}
+function nomsCreateurs(){ return (_ref.createurs && _ref.createurs.length) ? _ref.createurs.map(e=>e.split('@')[0]).map(x=>x.charAt(0).toUpperCase()+x.slice(1)).join(' ou ') : 'Corinne ou Vera'; }
+// Ressemblance de noms : mêmes mots à une ou deux lettres près (« Junglister » / « Junglinster »), ou nom contenu dans l'autre (« Bourbon » / « Delhaize Bourbon »)
+const nomCompare = t => siteCle(t).replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
+function distanceNoms(a, b){
+  if(a === b) return 0; if(!a.length) return b.length; if(!b.length) return a.length;
+  let prec = Array.from({length:b.length+1}, (_,j)=>j);
+  for(let i=1;i<=a.length;i++){ const cur=[i]; for(let j=1;j<=b.length;j++) cur[j] = Math.min(prec[j]+1, cur[j-1]+1, prec[j-1]+(a[i-1]===b[j-1]?0:1)); prec = cur; }
+  return prec[b.length];
+}
+function nomsSemblables(liste, nom, champ, sauf){
+  const k = nomCompare(nom); if(k.length < 3) return [];
+  const mots = k.split(' ');
+  return (liste||[]).filter(x=>String(x.id)!==String(sauf||'')).map(x=>{
+    const k2 = nomCompare(x[champ||'nom']); if(!k2 || k2 === k) return null;
+    const d = distanceNoms(k, k2), L = Math.max(k.length, k2.length);
+    const m2 = k2.split(' '), court = mots.length <= m2.length ? mots : m2, long = court === mots ? m2 : mots;
+    const inclus = court.join('').length >= 4 && court.every(w=>long.includes(w));
+    return (d <= 1 || (d <= 2 && L >= 10) || inclus) ? {x, d: inclus ? 3 : d} : null;
+  }).filter(Boolean).sort((p,q)=>p.d-q.d).map(o=>o.x);
+}
+// Crée (ou retrouve) un site : jamais de doublon exact ; un nom ressemblant est proposé d'abord
+async function siteCreerOuReprendre(clientId, nom, adresse, opts){
+  opts = opts || {};
+  nom = String(nom||'').replace(/\s+/g,' ').trim(); adresse = String(adresse||'').trim();
+  if(!nom) return {erreur: 'Écrivez le nom du site.'};
+  await chargerReferentiel();
+  const liste = await sitesDuClient(clientId);
+  const deja = liste.find(x=>siteCle(x.nom) === siteCle(nom));
+  if(deja) return {site: deja, info: `Le site « ${deja.nom} » existait déjà : il a été repris (pas de doublon).`};
+  const sembl = nomsSemblables(liste.filter(x=>x.actif !== false), nom);
+  if(sembl.length && confirm(`« ${nom} » ressemble à un site qui existe déjà pour ce client :\n\n   « ${sembl[0].nom} »${sembl[0].adresse ? ' — '+sembl[0].adresse : ''}\n\nOK : utiliser « ${sembl[0].nom} »\nAnnuler : créer « ${nom} » comme nouveau site`))
+    return {site: sembl[0], info: `Site « ${sembl[0].nom} » repris (au lieu de « ${nom} »).`};
+  const createur = peutCreerReferentiel();
+  const ligne = {client_id: clientId, nom, adresse, cree_par: (currentUser && currentUser.id) || null};
+  if(_ref.createurs !== null){
+    Object.assign(ligne, createur ? {statut:'valide', origine:'normal', valide_par:(currentUser&&currentUser.email)||null, valide_le:new Date().toISOString()}
+                                  : {statut:'a_valider', origine: opts.astreinte ? 'astreinte' : 'demande', demande_par:(currentUser&&currentUser.email)||null});
+  }
+  const r = await sb.from('sites_client').insert(ligne).select('*').single();
+  if(r.error){
+    const l2 = await sitesDuClient(clientId), m = l2.find(x=>siteCle(x.nom) === siteCle(nom));      // créé entre-temps par un collègue
+    if(m) return {site: m, info: `Le site « ${m.nom} » existait déjà : il a été repris (pas de doublon).`};
+    return {erreur: 'Le site n’a pas pu être créé : ' + (r.error.message || r.error)};
+  }
+  return {site: r.data, info: (_ref.createurs !== null && !createur)
+    ? `Nouveau site « ${r.data.nom} » ajouté — à valider par ${nomsCreateurs()} (vous pouvez l'utiliser tout de suite).`
+    : `Nouveau site « ${r.data.nom} » ajouté à la liste du client.`};
+}
+// Fusion : tout ce qui utilise le site « source » passe au site gardé (interventions, devis, projets), puis la source est supprimée
+async function siteFusionnerDans(src, cib){
+  const u = await sb.from('interventions_sav').update({site_id: cib.id, nom_site: cib.nom, adresse_site: cib.adresse||''}).eq('site_id', src.id).select('id');
+  if(u.error) return {erreur: u.error.message || String(u.error)};
+  let nbD = 0, nbC = 0;
+  try{ const d = await sb.from('devis').update({site_id: cib.id}).eq('site_id', src.id).select('id'); if(!d.error) nbD = (d.data||[]).length; }catch(e){}
+  try{ const c = await sb.from('chantiers_lyneo').update({site_id: cib.id}).eq('site_id', src.id).select('id'); if(!c.error) nbC = (c.data||[]).length; }catch(e){}
+  try{ await sb.from('chantiers_lyneo').update({site_intervention: cib.nom}).eq('site_id', cib.id).eq('site_intervention', src.nom); }catch(e){}
+  const del = await sb.from('sites_client').delete().eq('id', src.id).select('id');
+  return {nbI: (u.data||[]).length, nbD, nbC, supprime: !del.error && (del.data||[]).length > 0, erreurSuppr: del.error && (del.error.message||String(del.error))};
+}
+
+// ── Sélecteur de site (devis, projet) : liste du client + « ＋ Nouveau site… » ──
+const _sp = {};
+function sitePickerHtml(pfx, aide){
+  return `<div class="form-group full" id="${pfx}-site-groupe"><label class="field-label">Site d'intervention <span style="font-weight:400;text-transform:none">${escHtml(aide||'')}</span></label>
+    <select id="${pfx}-site" onchange="sitePickerChoisi('${pfx}')"><option value="">— Choisissez d'abord le client —</option></select>
+    <div id="${pfx}-site-nouveau" style="display:none;gap:6px;flex-wrap:wrap;margin-top:6px">
+      <input id="${pfx}-site-nom" style="flex:1 1 200px" placeholder="Nom du nouveau site (ex : Delhaize Junglinster)" oninput="sitePickerSemblable('${pfx}')"/>
+      <input id="${pfx}-site-adr" style="flex:2 1 280px" placeholder="Adresse complète du site"/></div>
+    <div id="${pfx}-site-note" style="font-size:11.5px;color:var(--gray-5);margin-top:4px"></div></div>`;
+}
+async function sitePickerCharger(pfx, clientId, siteId){
+  const sel = el(pfx+'-site'), note = el(pfx+'-site-note'), grp = el(pfx+'-site-groupe'); if(!sel) return;
+  const ok = await sitesDispo();
+  if(!ok){ if(grp) grp.style.display = 'none'; _sp[pfx] = null; return; }
+  if(!clientId){ sel.innerHTML = '<option value="">— Choisissez d\'abord le client —</option>'; _sp[pfx] = {liste:[]}; sitePickerChoisi(pfx); return; }
+  const liste = await sitesDuClient(clientId);
+  if(!el(pfx+'-site')) return;
+  _sp[pfx] = {liste, clientId};
+  const choix = siteId && liste.some(x=>String(x.id)===String(siteId)) ? String(siteId) : '';
+  const visibles = liste.filter(x=>x.actif !== false || String(x.id) === choix);
+  sel.innerHTML = `<option value="">— Aucun site —</option>${visibles.map(x=>`<option value="${escHtml(String(x.id))}">${escHtml(x.nom)}${x.statut==='a_valider'?' (à valider)':''}${x.actif===false?' (désactivé)':''}</option>`).join('')}<option value="__nouveau">＋ Nouveau site…</option>`;
+  sel.value = choix;
+  if(note) note.textContent = liste.length ? 'Choisissez le site dans la liste du client (« ＋ Nouveau site… » s\'il n\'y est pas).' : 'Aucun site enregistré pour ce client : « ＋ Nouveau site… ».';
+  sitePickerChoisi(pfx);
+}
+function sitePickerChoisi(pfx){
+  const sel = el(pfx+'-site'), z = el(pfx+'-site-nouveau'); if(!sel || !z) return;
+  z.style.display = sel.value === '__nouveau' ? 'flex' : 'none';
+  if(sel.value === '__nouveau'){ const n = el(pfx+'-site-nom'); if(n) n.focus(); }
+  const st = _sp[pfx] && (_sp[pfx].liste||[]).find(x=>String(x.id)===sel.value);
+  if(typeof window['sitePickerApres_'+pfx] === 'function') window['sitePickerApres_'+pfx](st || null);
+}
+// en direct, sous le nom tapé : « Ce nom ressemble à … »
+function sitePickerSemblable(pfx){
+  const note = el(pfx+'-site-note'), n = el(pfx+'-site-nom'); if(!note || !n) return;
+  const sp = _sp[pfx] || {liste:[]};
+  const exact = (sp.liste||[]).find(x=>siteCle(x.nom)===siteCle(n.value));
+  const sem = exact ? [exact] : nomsSemblables((sp.liste||[]).filter(x=>x.actif!==false), n.value);
+  note.innerHTML = sem.length ? `<span style="color:var(--orange)"><i class="ti ti-alert-triangle"></i> ${exact?'Existe déjà':'Ressemble à'} : <strong>${escHtml(sem[0].nom)}</strong>${sem[0].adresse?' — '+escHtml(sem[0].adresse):''}</span> <button type="button" class="btn btn-secondary btn-sm" id="${pfx}-site-reprendre" onclick="el('${pfx}-site').value='${escHtml(String(sem[0].id))}';sitePickerChoisi('${pfx}')">Utiliser ce site</button>` : '';
+}
+// à l'enregistrement : {site_id, site} (créé si « Nouveau site »), {erreur}, ou {} (pas de liste de sites)
+async function sitePickerResoudre(pfx, clientId, opts){
+  const sel = el(pfx+'-site'); if(!sel || !_sp[pfx]) return {};
+  const v = sel.value;
+  if(!v) return {site_id: null};
+  if(v !== '__nouveau'){ const st = (_sp[pfx].liste||[]).find(x=>String(x.id)===v); return {site_id: v, site: st || null}; }
+  if(!clientId) return {erreur: 'Choisissez le client avant de créer un site.'};
+  const r = await siteCreerOuReprendre(clientId, (el(pfx+'-site-nom')||{}).value, (el(pfx+'-site-adr')||{}).value, opts);
+  if(r.erreur) return {erreur: r.erreur};
+  return {site_id: String(r.site.id), site: r.site, info: r.info};
+}
+
 
 // ── Fiche client → « Sites d'intervention » ──
 async function clSitesRendre(clientId){
   const z = el('cl-sites'); if(!z) return;
   if(!(await sitesDispo())){ z.innerHTML = `<p style="font-size:12px;color:var(--gray-5)"><i class="ti ti-map-pin"></i> Sites d'intervention : exécutez ${escHtml(SQL_SITES)} dans Supabase pour gérer la liste des sites de ce client.</p>`; return; }
-  const [sites, ivR] = await Promise.all([sitesDuClient(clientId), sb.from('interventions_sav').select('id,site_id').eq('client_id', clientId)]);
+  const [sites, ivR, chR] = await Promise.all([sitesDuClient(clientId), sb.from('interventions_sav').select('id,site_id').eq('client_id', clientId),
+    sb.from('chantiers_lyneo').select('id,numero,site_id').eq('client_id', clientId), chargerReferentiel()]);
   const nb = {}; ((ivR && ivR.data) || []).forEach(i=>{ if(i.site_id) nb[String(i.site_id)] = (nb[String(i.site_id)]||0) + 1; });
+  const proj = {}; ((chR && !chR.error && chR.data) || []).forEach(c=>{ if(c.site_id) (proj[String(c.site_id)] = proj[String(c.site_id)] || []).push(c.numero||''); });
+  const gere = peutCreerReferentiel();
   if(!el('cl-sites')) return;
   const td = 'padding:7px 10px;border-bottom:1px solid var(--gray-2)';
   z.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><strong style="font-size:13px">Sites d'intervention (${sites.filter(x=>x.actif!==false).length})</strong>
@@ -25950,13 +26321,13 @@ async function clSitesRendre(clientId){
     <div id="cl-site-form"></div>
     <div style="margin-top:8px;margin-bottom:20px">${sites.length===0 ? '<p style="font-size:13px;color:var(--gray-4)">Aucun site enregistré</p>' :
     `<table style="width:100%;border-collapse:collapse"><tbody>${sites.map(x=>`<tr data-site="${escHtml(String(x.id))}" style="${x.actif===false?'opacity:.55':''}">
-      <td style="${td}"><strong>${escHtml(x.nom)}</strong>${x.actif===false?' <span class="badge" style="font-size:10px">désactivé</span>':''}</td>
+      <td style="${td}"><strong>${escHtml(x.nom)}</strong>${x.actif===false?' <span class="badge" style="font-size:10px">désactivé</span>':''}${x.statut==='a_valider'?' <span class="badge badge-attribuee" style="font-size:10px" data-site-a-valider>à valider</span>':''}</td>
       <td style="${td};color:var(--gray-6)">${escHtml(x.adresse||'—')}</td>
-      <td style="${td};white-space:nowrap;color:var(--gray-5)">${nb[String(x.id)]||0} interv.</td>
-      <td style="${td};white-space:nowrap;text-align:right">
+      <td style="${td};white-space:nowrap;color:var(--gray-5)">${nb[String(x.id)]||0} interv.${(proj[String(x.id)]||[]).length ? ' · <span data-site-projets title="Projets de ce site">'+escHtml(proj[String(x.id)].join(', '))+'</span>' : ''}</td>
+      <td style="${td};white-space:nowrap;text-align:right">${!gere ? '' : `
         <button type="button" class="btn btn-ghost btn-sm" title="Modifier" data-site-modifier onclick="clSiteForm('${escHtml(String(clientId))}','${escHtml(String(x.id))}')"><i class="ti ti-edit"></i></button>
         <button type="button" class="btn btn-ghost btn-sm" title="Fusionner avec un autre site (faute de frappe, doublon)" data-site-fusionner onclick="clSiteFusion('${escHtml(String(clientId))}','${escHtml(String(x.id))}')"><i class="ti ti-arrows-join"></i></button>
-        <button type="button" class="btn btn-ghost btn-sm" title="${x.actif===false?'Réactiver':'Désactiver (n’est plus proposé)'}" data-site-actif onclick="clSiteActif('${escHtml(String(clientId))}','${escHtml(String(x.id))}',${x.actif===false?'true':'false'})"><i class="ti ti-${x.actif===false?'eye':'eye-off'}"></i></button>
+        <button type="button" class="btn btn-ghost btn-sm" title="${x.actif===false?'Réactiver':'Désactiver (n’est plus proposé)'}" data-site-actif onclick="clSiteActif('${escHtml(String(clientId))}','${escHtml(String(x.id))}',${x.actif===false?'true':'false'})"><i class="ti ti-${x.actif===false?'eye':'eye-off'}"></i></button>`}
       </td></tr>`).join('')}</tbody></table>`}</div>`;
   window._clSites = sites; window._clSitesNb = nb;
 }
@@ -26020,11 +26391,11 @@ async function clSiteFusionner(clientId, sourceId){
   if(!cibleId){ showToast('Choisissez le site à garder', 'error'); return; }
   const sites = await sitesDuClient(clientId), src = sites.find(x=>String(x.id)===String(sourceId)), cib = sites.find(x=>String(x.id)===String(cibleId));
   if(!src || !cib){ showToast('Site introuvable (déjà fusionné ?)', 'error'); await clSitesRendre(clientId); return; }
-  const u = await sb.from('interventions_sav').update({site_id: cib.id, nom_site: cib.nom, adresse_site: cib.adresse||''}).eq('site_id', src.id).select('id');
-  if(u.error){ showToast('Fusion impossible : '+(u.error.message||u.error), 'error'); return; }
-  const d = await sb.from('sites_client').delete().eq('id', src.id).select('id');
-  if(d.error || !(d.data||[]).length){ showToast('Interventions déplacées vers « '+cib.nom+' », mais « '+src.nom+' » n’a pas pu être supprimé'+(d.error ? ' : '+(d.error.message||d.error) : ' (droits)')+' — désactivez-le.', 'error'); }
-  else showToast(`« ${src.nom} » fusionné dans « ${cib.nom} » — ${(u.data||[]).length} intervention${(u.data||[]).length>1?'s':''} corrigée${(u.data||[]).length>1?'s':''}`);
+  const f = await siteFusionnerDans(src, cib);
+  if(f.erreur){ showToast('Fusion impossible : '+f.erreur, 'error'); return; }
+  const det = [f.nbI ? f.nbI+' intervention'+(f.nbI>1?'s':'') : '', f.nbD ? f.nbD+' devis' : '', f.nbC ? f.nbC+' projet'+(f.nbC>1?'s':'') : ''].filter(Boolean).join(', ');
+  if(!f.supprime) showToast('Tout est passé à « '+cib.nom+' », mais « '+src.nom+' » n’a pas pu être supprimé'+(f.erreurSuppr ? ' : '+f.erreurSuppr : ' (droits)')+' — désactivez-le.', 'error');
+  else showToast(`« ${src.nom} » fusionné dans « ${cib.nom} »${det ? ' — '+det+' corrigé(s)' : ''}`);
   await clSitesRendre(clientId);
 }
 function prefillClientIntervention(){
