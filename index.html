@@ -2,7 +2,7 @@
 <html lang="fr" spellcheck="true">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-15-313d1c8"/>
+<meta name="lyneo-build" content="BUILD:2026-12-15-c62dd8a"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -3171,7 +3171,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-15-313d1c8';
+const APP_BUILD = 'BUILD:2026-12-15-c62dd8a';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -21545,7 +21545,9 @@ const TABLES_SAUVEGARDE = ['utilisateurs','clients','fournisseurs','codes_ressou
   // 04/12 : tables ajoutées depuis (sites, lignes d'intervention, heures saisies par l'admin, demandes de facturation, congés, encaissements)
   'sites_client','lignes_intervention','heures_saisie_admin','demandes_facturation','conges','conges_droits','encaissements','etiquettes',
   // 15/12 : module Chiffrage (migration-chiffrage-1.sql) — sans le script, ces tables sont simplement signalées « non lues »
-  'chiffrage_lignes','devis_approbations'];
+  'chiffrage_lignes','devis_approbations',
+  // 15/12 : catalogue d'articles (migration-catalogue-1.sql) — idem
+  'catalogue_articles','catalogue_prix'];
 async function telechargerSauvegarde(){
   const b = el('btn-sauvegarde'), etat = el('ctl-sauv-etat');
   if(b) b.disabled = true;
