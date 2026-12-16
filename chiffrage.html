@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="fr">
 <head>
-<meta name="lyneo-build" content="BUILD:2026-12-15-71a6829">
+<meta name="lyneo-build" content="BUILD:2026-12-16-6ccaf4a">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LYNEO — Chiffrage</title>
@@ -83,6 +83,7 @@ table.grille input.force{background:#fff7ed;border-color:#fdba74}
 .ac-it.on,.ac-it:hover{background:var(--blue-l)} .ac-it .m{color:var(--g5);font-size:11.5px}
 .vieux{color:var(--orange);font-weight:700}
 table.liste input.tp{width:70px;text-align:right}
+.mg-rouge{color:var(--red,#dc2626);font-weight:700}.mg-orange{color:var(--orange);font-weight:700}.mg-vert{color:var(--green,#16a34a)}
 kbd{background:var(--g2);border:1px solid var(--g3);border-radius:4px;padding:0 4px;font-size:11px}
 </style>
 </head>
@@ -96,7 +97,7 @@ kbd{background:var(--g2);border:1px solid var(--g3);border-radius:4px;padding:0 
 <div class="toasts" id="toasts"></div>
 <script>
 'use strict';
-const BUILD_CHIFFRAGE = '2026-12-15-71a6829';
+const BUILD_CHIFFRAGE = '2026-12-16-6ccaf4a';
 // ── Bloc de session copié de l'ERP (index.html) : même compte, même stockage, mêmes onglets ──
 const SUPA_URL = 'https://uhqbdbxfpiinihfilcpe.supabase.co';
 const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVocWJkYnhmcGlpbmloZmlsY3BlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI1MzU4ODQsImV4cCI6MjA5ODExMTg4NH0.b7seaNoLiQH9N0JyUGJJTq4Uu87VDr3aC1q4PAjUNuE';
@@ -311,7 +312,7 @@ const erreurTable = e => /does not exist|schema cache|Could not find|PGRST20[25]
 // Paramètres et calculs (mêmes formules que chiffrage_synthese côté base)
 // ═══════════════════════════════════════════════════════════════════════════════════════════════
 const PARAM_DEFAUT = {pr_horaire:30.5, majorations:{normal:0, sup:40, nuit:50, dimanche:100}, vente_horaire:60,
-  coefficients:{materiel:30, main_oeuvre:0, sous_traitance:30, location:30, frais:0}, frais_generaux:20, marge_nette_min:10, marge_brute_cible:25, approbateur_email:null};
+  coefficients:{materiel:30, main_oeuvre:0, sous_traitance:30, location:30, frais:0}, frais_generaux:20, marge_nette_min:10, marge_brute_cible:25, approbateur_email:null, cours_cuivre:null};
 const RUBRIQUES = {materiel:'Matériel', main_oeuvre:'Main-d\'œuvre', sous_traitance:'Sous-traitance', location:'Location', frais:'Frais'};
 const RUBRIQUES_COEF = ['materiel','sous_traitance','location','frais'];     // la main-d'œuvre se vend à l'heure (pas de coefficient sur un achat)
 const HEURES = {normal:'Normale', sup:'Supp.', nuit:'Nuit', dimanche:'Dimanche'};
@@ -323,6 +324,7 @@ function fusionParam(v){
   ['majorations','coefficients'].forEach(k=>{ Object.keys(o[k]).forEach(c=>{ const x = v[k] && v[k][c]; if(x!==undefined && x!==null && x!=='' && isFinite(Number(x))) o[k][c] = Number(x); }); });
   o.approbateur_email = v.approbateur_email ? String(v.approbateur_email).toLowerCase() : null;
   o.approbation_depuis = v.approbation_depuis || null;
+  o.cours_cuivre = (v.cours_cuivre!==null && v.cours_cuivre!=='' && v.cours_cuivre!==undefined && isFinite(Number(v.cours_cuivre)) && Number(v.cours_cuivre)>0) ? Number(v.cours_cuivre) : null;
   return o;
 }
 function majoration(th){ return num((P.majorations||{})[th]); }
@@ -476,11 +478,29 @@ async function chargerListe(){
   const t = String(_listeFiltre.q||'').toLowerCase().trim();
   const rows = (data||[]).filter(d=>!t || [d.numero, d.objet, d.affaire, d.clients && d.clients.nom].some(x=>String(x||'').toLowerCase().includes(t)));
   if(!rows.length){ box.innerHTML = '<p class="muted">Aucun devis.</p>'; return; }
-  box.innerHTML = `<table class="liste" id="table-devis"><thead><tr><th>N°</th><th>Client</th><th>Objet</th><th>Statut</th><th>Chiffrage</th><th style="text-align:right">Total HT</th></tr></thead><tbody>
+  // marges des devis chiffrés (calculées comme la feuille d'arrêté, avec les paramètres actuels)
+  const ids = rows.filter(d=>d.chiffre).map(d=>String(d.id)), parDevis = {};
+  for(let i=0; i<ids.length; i+=100){
+    const lot = ids.slice(i, i+100);
+    for(let de=0; ; de+=1000){
+      const {data:cl, error:e2} = await sb.from('chiffrage_lignes').select('*').in('devis_id', lot).order('ordre').range(de, de+999);
+      if(e2 || !cl) break;
+      cl.forEach(r=>{ (parDevis[String(r.devis_id)] = parDevis[String(r.devis_id)] || []).push(r); });
+      if(cl.length < 1000) break;
+    }
+  }
+  const S = {}; Object.keys(parDevis).forEach(k=>{ const x = synthese(parDevis[k]); if(x.nbArticles) S[k] = x; });
+  const pc = x => x==null || !isFinite(x) ? '—' : fmtN(x,1) + ' %';
+  const cls = x => x==null ? '' : x.margeNette < num(P.marge_nette_min) ? 'mg-rouge' : x.margeBrute < num(P.marge_brute_cible) ? 'mg-orange' : 'mg-vert';
+  const ch = rows.filter(d=>S[String(d.id)]), tHT = ch.reduce((a,d)=>a+S[String(d.id)].ht,0), tPR = ch.reduce((a,d)=>a+S[String(d.id)].pr,0);
+  const tot = tHT>0 ? {margeBrute:(tHT-tPR)/tHT*100, margeNette:(tHT-tPR*(1+num(P.frais_generaux)/100))/tHT*100} : null;
+  box.innerHTML = `<table class="liste" id="table-devis"><thead><tr><th>N°</th><th>Client</th><th>Objet</th><th>Statut</th><th>Chiffrage</th><th style="text-align:right">Total HT</th><th style="text-align:right">Prix de revient</th><th style="text-align:right" title="(PV − prix de revient) / PV">Marge brute</th><th style="text-align:right" title="Après frais généraux">Marge nette</th></tr></thead><tbody>
     ${rows.map(d=>`<tr class="clic" data-id="${escHtml(d.id)}" onclick="location.hash='#/devis/${escHtml(d.id)}'">
       <td><strong>${escHtml(d.numero||'—')}</strong></td><td>${escHtml(d.clients && d.clients.nom || '—')}</td><td>${escHtml(d.objet||'')}</td>
       <td>${badgeStatut(d.statut)}</td><td>${d.chiffre?'<span class="badge b-bleu">Chiffré</span> ':''}${badgeApprobation(d)}</td>
-      <td style="text-align:right">${fmtE(d.montant_ht)}</td></tr>`).join('')}</tbody></table>`;
+      <td style="text-align:right">${fmtE(d.montant_ht)}</td>
+      ${(x=>x ? `<td style="text-align:right">${fmtE(x.pr)}</td><td style="text-align:right" class="${cls(x)}">${pc(x.margeBrute)}</td><td style="text-align:right" class="${cls(x)}" data-mn="${x.margeNette==null?'':x.margeNette.toFixed(3)}"><strong>${pc(x.margeNette)}</strong>${d.approuve_marge_nette!=null && x.margeNette!=null && Math.abs(Number(d.approuve_marge_nette)-x.margeNette)>=0.05 ? ` <span class="muted" title="Marge nette au moment de l'approbation">(appr. ${pc(Number(d.approuve_marge_nette))})</span>` : ''}</td>` : '<td></td><td></td><td></td>')(S[String(d.id)])}</tr>`).join('')}</tbody>
+    ${ch.length ? `<tfoot><tr id="liste-total"><td colspan="5"><strong>${ch.length} devis chiffré${ch.length>1?'s':''}</strong> <span class="muted">(marges recalculées avec les paramètres actuels)</span></td><td style="text-align:right"><strong>${fmtE(tHT)}</strong></td><td style="text-align:right"><strong>${fmtE(tPR)}</strong></td><td style="text-align:right">${pc(tot&&tot.margeBrute)}</td><td style="text-align:right"><strong>${pc(tot&&tot.margeNette)}</strong></td></tr></tfoot>` : ''}</table>`;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════════════════════
@@ -1045,17 +1065,32 @@ async function acChercher(inp, r){
   const box = document.createElement('div'); box.className = 'ac-box'; box.id = 'ac-box';
   const rc = inp.getBoundingClientRect(); box.style.left = Math.round(rc.left)+'px'; box.style.top = Math.round(rc.bottom+2)+'px';
   box.innerHTML = data.map((a,i)=>`<div class="ac-it" data-i="${i}"><div><strong>${escHtml(a.designation)}</strong></div>
-    <div class="m">${a.prix_achat!=null ? `${escHtml(fmtN(a.prix_achat))} € / ${escHtml(a.unite||'u')}` : 'sans prix'}${a.fournisseur ? ' · '+escHtml(a.fournisseur) : ''}${a.ref_fournisseur ? ' · réf. '+escHtml(a.ref_fournisseur) : ''}${a.date_prix ? ` · <span class="${prixVieux(a.date_prix)?'vieux':''}">prix du ${escHtml(new Date(a.date_prix).toLocaleDateString('fr-LU'))}</span>` : ''}${a.temps_pose_h!=null ? ' · pose '+escHtml(fmtN(a.temps_pose_h))+' h' : ''}${a.nb_fournisseurs>1 ? ' · '+a.nb_fournisseurs+' fournisseurs' : ''}</div></div>`).join('');
+    <div class="m">${a.tarif ? '<span class="badge b-gris">tarif</span> ' : ''}${a.prix_achat!=null ? `${escHtml(fmtN(prixAvecCuivre(a)))} € / ${escHtml(a.unite||'u')}` : 'sans prix'}${a.cu_kg_unite!=null && num(a.cu_kg_unite)>0 ? (P.cours_cuivre==null ? ' <span class="vieux">+ cuivre</span>' : ' (cuivre compris)') : ''}${a.metal_variable ? ' <span class="vieux">+ métal</span>' : ''}${a.fournisseur ? ' · '+escHtml(a.fournisseur) : ''}${a.ref_fournisseur ? ' · réf. '+escHtml(a.ref_fournisseur) : ''}${a.date_prix ? ` · <span class="${prixVieux(a.date_prix)?'vieux':''}">prix du ${escHtml(new Date(a.date_prix).toLocaleDateString('fr-LU'))}</span>` : ''}${a.temps_pose_h!=null ? ' · pose '+escHtml(fmtN(a.temps_pose_h))+' h' : ''}${a.nb_fournisseurs>1 ? ' · '+a.nb_fournisseurs+' fournisseurs' : ''}</div></div>`).join('');
   box.addEventListener('mousedown', e=>{ const it = e.target.closest('.ac-it'); if(!it) return; e.preventDefault(); acChoisir(Number(it.dataset.i)); });
   document.body.appendChild(box);
   _ac = {inp, k: r._k, items: data, idx: -1, box};
 }
 function acDeplacer(d){ if(!_ac) return; const n = _ac.items.length; _ac.idx = (_ac.idx + d + n + (_ac.idx<0 && d<0 ? 1 : 0)) % n;
   _ac.box.querySelectorAll('.ac-it').forEach((x,i)=>x.classList.toggle('on', i===_ac.idx)); const on = _ac.box.querySelector('.ac-it.on'); if(on && on.scrollIntoView) on.scrollIntoView({block:'nearest'}); }
-function acChoisir(i){
-  if(!_ac) return; const a = _ac.items[i]; const r = trouver(_ac.k); acFermer(); if(!a || !r) return;
+// supplément cuivre (tarifs Datanorm) : (cours DEL − base incluse) / 100 × kg de cuivre par unité
+function supplementCuivre(a){
+  if(!a || a.cu_kg_unite==null || !(num(a.cu_kg_unite)>0)) return {montant:0, manque:false};
+  if(P.cours_cuivre==null) return {montant:0, manque:true};
+  return {montant: Math.max(0, (num(P.cours_cuivre) - num(a.cu_base)) / 100 * num(a.cu_kg_unite)), manque:false};
+}
+const prixAvecCuivre = a => a.prix_achat==null ? null : Math.round((num(a.prix_achat) + supplementCuivre(a).montant)*10000)/10000;
+async function acChoisir(i){
+  if(!_ac) return; const a = Object.assign({}, _ac.items[i]); const r = trouver(_ac.k); acFermer(); if(!a || !r) return;
+  if(!a.article_id && a.tarif){                       // article du tarif fournisseur : il entre dans votre catalogue
+    const {data, error} = await sb.rpc('catalogue_activer', {p_fournisseur: a.fournisseur_id, p_ref: a.ref_fournisseur});
+    if(error){ showToast('Article non ajouté au catalogue : ' + error.message, 'error'); return; }
+    a.article_id = data;
+  }
   r.designation = a.designation; r.unite = a.unite || r.unite || 'u'; r.article_id = a.article_id;
-  if(a.prix_achat!=null) r.prix_achat = a.prix_achat;
+  if(a.prix_achat!=null) r.prix_achat = prixAvecCuivre(a);
+  const cu = supplementCuivre(a);
+  if(cu.manque) showToast('Câble : prix SANS le supplément cuivre — renseignez le cours du cuivre (Paramètres).', 'warn');
+  else if(a.metal_variable) showToast('Prix hors supplément métal variable (argent, laiton…) : à confirmer avec le fournisseur.', 'warn');
   if(a.temps_pose_h!=null) r.temps_h = a.temps_pose_h;
   if(r.rubrique==='main_oeuvre') r.rubrique = 'materiel';
   marquerSale(); rerendreBloc(r.bloc, r._k, 'quantite');
@@ -1069,6 +1104,7 @@ async function pageCatalogue(){
       <input id="cat-q" placeholder="Rechercher désignation, référence, marque…" style="min-width:280px" value="${escHtml(_catQ)}">
       <button class="btn sm" id="btn-cat-achats" onclick="catalogueAlimenter()" title="Crée ou met à jour les articles et leurs prix à partir des bons de commande et des factures fournisseurs de l'ERP">🔄 Alimenter depuis les achats</button>
       <button class="btn sm" id="btn-cat-import" onclick="catalogueDialogueImport()">📥 Importer un fichier de prix</button>
+      <button class="btn sm" id="btn-cat-datanorm" onclick="datanormDialogue()" title="Tarif complet d'un fournisseur : Datanorm (.zip, Carl Mettler…) ou liste de prix Excel Minusines">📦 Importer un tarif fournisseur</button>
     </div>
     <p class="muted">Prix d'achat par fournisseur (le plus récent ; le moins cher est proposé dans le chiffrage). <span class="vieux">En orange</span> : prix de plus de 6 mois, à vérifier. Le temps de pose se saisit ici une fois et se reprend dans chaque chiffrage.</p>
     <div id="cat-bilan"></div><div id="cat-res">Chargement…</div></div>`;
@@ -1081,19 +1117,24 @@ async function chargerCatalogue(){
   const LIM = 200;
   const {data, error} = await sb.rpc('catalogue_rechercher', {p_q: _catQ||'', p_limite: LIM});
   if(error){
-    if(erreurCatalogue(error)){ _catOk = false; el('cat-bandeau').innerHTML = bandeauCatalogue(); box.innerHTML = ''; ['btn-cat-achats','btn-cat-import'].forEach(i=>{ const b = el(i); if(b) b.disabled = true; }); return; }
+    if(erreurCatalogue(error)){ _catOk = false; el('cat-bandeau').innerHTML = bandeauCatalogue(); box.innerHTML = ''; ['btn-cat-achats','btn-cat-import','btn-cat-datanorm'].forEach(i=>{ const b = el(i); if(b) b.disabled = true; }); return; }
     box.innerHTML = `<p class="al-rouge alerte-box">Lecture impossible : ${escHtml(error.message)}</p>`; return; }
   _catOk = true;
   if(!data || !data.length){ box.innerHTML = `<p class="muted" id="cat-vide">${_catQ ? 'Aucun article trouvé.' : 'Catalogue vide : cliquez sur « Alimenter depuis les achats » pour le créer à partir de vos commandes et factures fournisseurs.'}</p>`; return; }
   box.innerHTML = `<table class="liste" id="table-catalogue"><thead><tr><th>Désignation</th><th>Réf. fournisseur</th><th>Fournisseur</th><th>Unité</th><th style="text-align:right">Prix d'achat</th><th>Date du prix</th><th>Origine</th><th style="text-align:right" title="Temps de pose LYNEO pour une unité, en heures">Temps de pose (h)</th></tr></thead><tbody>
-    ${data.map(a=>`<tr data-art="${escHtml(a.article_id)}"><td>${escHtml(a.designation)}${a.nb_fournisseurs>1 ? ` <span class="badge b-bleu">${a.nb_fournisseurs} fournisseurs</span>` : ''}</td>
+    ${data.map(a=>`<tr data-art="${escHtml(a.article_id||'')}" ${a.tarif ? `data-tarif="${escHtml(a.ref_fournisseur)}"` : ''}><td>${a.tarif ? '<span class="badge b-gris">tarif</span> ' : ''}${escHtml(a.designation)}${a.nb_fournisseurs>1 ? ` <span class="badge b-bleu">${a.nb_fournisseurs} fournisseurs</span>` : ''}${a.cu_kg_unite!=null && num(a.cu_kg_unite)>0 ? ' <span class="badge b-orange" title="Prix hors supplément cuivre">+ cuivre</span>' : ''}</td>
       <td>${escHtml(a.ref_fournisseur||'')}</td><td>${escHtml(a.fournisseur||'')}</td><td>${escHtml(a.unite||'')}</td>
       <td style="text-align:right">${a.prix_achat!=null ? escHtml(fmtN(a.prix_achat))+' €' : '—'}</td>
       <td class="${a.date_prix && prixVieux(a.date_prix) ? 'vieux' : ''}">${a.date_prix ? escHtml(new Date(a.date_prix).toLocaleDateString('fr-LU')) : ''}</td>
       <td>${escHtml(ORIGINE[a.source]||a.source||'')}</td>
-      <td style="text-align:right"><input class="tp n" data-art="${escHtml(a.article_id)}" value="${a.temps_pose_h==null ? '' : escHtml(String(a.temps_pose_h).replace('.', ','))}" inputmode="decimal" placeholder="—"></td></tr>`).join('')}</tbody></table>
+      <td style="text-align:right">${a.tarif ? `<button class="btn sm" data-activer="${escHtml(a.ref_fournisseur)}" data-fourn="${escHtml(a.fournisseur_id)}" title="Ajouter à votre catalogue (pour saisir son temps de pose)">＋ Catalogue</button>` : `<input class="tp n" data-art="${escHtml(a.article_id)}" value="${a.temps_pose_h==null ? '' : escHtml(String(a.temps_pose_h).replace('.', ','))}" inputmode="decimal" placeholder="—">`}</td></tr>`).join('')}</tbody></table>
+    ${data.some(a=>a.tarif) ? '<p class="muted">« tarif » : article du tarif complet d\'un fournisseur, pas encore dans votre catalogue (il y entre dès qu\'il est utilisé dans un chiffrage). Tarifs en allemand : « prise » cherche aussi « Steckdose », « interrupteur » « Schalter », « câble » « Kabel / Leitung »…</p>' : ''}
     ${data.length>=LIM ? `<p class="muted">Affichage limité à ${LIM} articles : affinez la recherche.</p>` : ''}`;
   box.querySelectorAll('input.tp').forEach(i=>i.addEventListener('change', ()=>catalogueTempsPose(i)));
+  box.querySelectorAll('button[data-activer]').forEach(b=>b.addEventListener('click', async ()=>{ b.disabled = true;
+    const {error} = await sb.rpc('catalogue_activer', {p_fournisseur: b.dataset.fourn, p_ref: b.dataset.activer});
+    if(error){ b.disabled = false; showToast('Non ajouté : ' + error.message, 'error'); return; }
+    showToast('Ajouté à votre catalogue.'); chargerCatalogue(); }));
 }
 async function catalogueTempsPose(inp){
   const v = String(inp.value||'').trim(); const n = v==='' ? null : lireNombre(v);
@@ -1110,6 +1151,192 @@ async function catalogueAlimenter(){
   const r = data || {};
   el('cat-bilan').innerHTML = `<div class="alerte-box al-vert" id="cat-bilan-achats">Achats de l'ERP lus : <strong>${r.nouveaux||0}</strong> nouvel(s) article(s), <strong>${r.mis_a_jour||0}</strong> prix mis à jour, ${r.inchanges||0} inchangé(s). Éco-contributions, frais de port et remises ne sont pas repris.</div>`;
   chargerCatalogue();
+}
+
+// — import d'un tarif DATANORM 4 (fichier .zip du fournisseur : DATANORM.001 + DATPREIS.001) —
+const JSZIP_URL = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js', JSZIP_SRI = 'sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG';
+function chargerJSZip(){
+  if(typeof JSZip!=='undefined') return Promise.resolve();
+  return new Promise((ok, ko)=>{ const sc = document.createElement('script'); sc.src = JSZIP_URL; sc.integrity = JSZIP_SRI; sc.crossOrigin = 'anonymous'; sc.referrerPolicy = 'no-referrer';
+    sc.onload = ()=>ok(); sc.onerror = ()=>ko(new Error('bibliothèque ZIP non chargée (connexion ?)')); document.head.appendChild(sc); });
+}
+// Datanorm = page de code 850 (DOS) ; certains fournisseurs écrivent « Ø » en 0xD8
+const CP850 = 'ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜø£Ø×ƒáíóúñÑªº¿®¬½¼¡«»░▒▓│┤ÁÂÀ©╣║╗╝¢¥┐└┴┬├─┼ãÃ╚╔╩╦╠═╬¤ðÐÊËÈıÍÎÏ┘┌█▄¦Ì▀ÓßÔÒõÕµþÞÚÛÙýÝ¯´­±‗¾¶§÷¸°¨·¹³²■ ';
+function dnTexte(b, d, f){ let s = ''; for(let i=d; i<f; i++){ const c = b[i]; s += c < 128 ? String.fromCharCode(c) : (c===0xD8 ? 'Ø' : CP850[c-128]); } return s; }
+function* dnLignes(b){ let d = 0; const n = b.length; while(d < n){ let f = b.indexOf(10, d); if(f < 0) f = n; let e = f; if(e > d && b[e-1]===13) e--; if(e > d) yield dnTexte(b, d, e); d = f + 1; } }
+const DN_FAC = {'0':1,'1':10,'2':100,'3':1000};
+const DN_UNITES = {STK:'u', MTR:'m', PAK:'paquet', ROL:'rouleau', PR:'paire', SET:'set', KAR:'carton', BTL:'sachet', VPE:'emballage', BLI:'blister', KG:'kg', LTR:'l'};
+const dnInt = s => { const t = String(s==null?'':s).trim(); return /^-?\d+$/.test(t) ? parseInt(t,10) : null; };
+function dnPrix(bP){
+  const m = new Map();
+  for(const l of dnLignes(bP)){ if(l[0]==='V') continue; const p = l.split(';');
+    for(let k=2; k+2<p.length; k+=9){ const ref = p[k]; if(!ref) continue; const v = dnInt(p[k+2]); if(v==null) continue;
+      let x = m.get(ref); if(!x){ x = [null,null]; m.set(ref, x); } if(p[k+1]==='1') x[0] = v; else if(p[k+1]==='2') x[1] = v; } }
+  return m;
+}
+function dnEntete(bA){ const f = bA.indexOf(10); const l = dnTexte(bA, 0, f<0 ? Math.min(bA.length,200) : f); if(l[0]!=='V') return null;
+  const dd = l.slice(2,4), mm = l.slice(4,6), aa = l.slice(6,8); const date = /^\d{6}$/.test(dd+mm+aa) ? `20${aa}-${mm}-${dd}` : null;
+  return {date, fournisseur: l.slice(48,88).trim(), version: l.slice(123,125)}; }
+function* dnArticles(bA, prix, stats){
+  let cur = null;
+  const sortir = () => { if(!cur) return null; const pr = prix.get(cur.ref); if(!pr || pr[1]==null){ stats.sansPrix++; return null; }
+    const f = cur.fac, r4 = x => Math.round(x*10000)/10000;
+    return {ref: cur.ref, designation: cur.des, ean: cur.ean||'', unite: cur.unite, groupe: cur.hg, prix_brut: pr[0]==null ? null : r4(pr[0]/100/f),
+      prix_net: r4((pr[1] + cur.fixe)/100/f), supplement_fixe: r4(cur.fixe/100/f), cu_kg_unite: cur.cu==null ? null : cur.cu, cu_base: cur.cub==null ? null : cur.cub, metal_variable: cur.mv}; };
+  for(const l of dnLignes(bA)){
+    const t = l[0]; if(t==='V') continue; const p = l.split(';');
+    if(t==='A'){ const o = sortir(); if(o) yield o;
+      const me = String(p[8]||'').trim().toUpperCase();
+      cur = {ref: String(p[2]||'').trim(), des: [p[4],p[5]].map(x=>String(x||'').trim()).filter(Boolean).join(' '), fac: DN_FAC[String(p[7]||'').trim()]||1,
+             unite: DN_UNITES[me] || (me ? me.toLowerCase() : 'u'), hg: String(p[11]||'').trim(), fixe: 0, mv: false};
+      stats.articles++; continue; }
+    if(!cur || String(p[2]||'').trim()!==cur.ref) continue;
+    if(t==='B'){ const e = String(p[9]||'').trim(); if(e && e!=='0') cur.ean = e; }
+    else if(t==='Z' && p.length > 5){ const ty = String(p[4]).trim();
+      if(ty==='4' && p.length > 9 && String(p[5]).trim().toUpperCase()==='CU'){ const b = dnInt(p[6]), dv = dnInt(p[7])||10, w = dnInt(p[8]), per = dnInt(p[9])||1000;
+        if(w!=null){ cur.cu = Math.round(w/dv/per*1e6)/1e6; cur.cub = b; } }
+      else if(ty==='4' || ty==='3') cur.mv = true;
+      else if(ty==='5' && p.length > 7){ if(String(p[6]).trim()==='3' && dnInt(p[7])!=null) cur.fixe += dnInt(p[7]); else cur.mv = true; } }
+  }
+  const o = sortir(); if(o) yield o;
+}
+function dnCompterA(b){ let n = (b[0]===65 && b[1]===59) ? 1 : 0; for(let i = b.indexOf(10); i >= 0 && i < b.length-2; i = b.indexOf(10, i+1)) if(b[i+1]===65 && b[i+2]===59) n++; return n; }
+const lireMemo = k => { try{ return JSON.parse(localStorage.getItem(k)||'null'); }catch(e){ return null; } };
+const ecrireMemo = (k, v) => { try{ v==null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); }catch(e){} };
+let _dn = null;
+async function datanormDialogue(){
+  const {data:fs} = await sb.from('fournisseurs').select('id,nom,actif').order('nom');
+  const liste = (fs||[]).filter(f=>f.actif!==false);
+  const v = document.createElement('div'); v.className = 'voile'; v.id = 'dialogue-datanorm';
+  v.innerHTML = `<div class="boite"><h2>Importer un tarif fournisseur</h2>
+    <p class="aide"><strong>Datanorm</strong> : fichier .zip du fournisseur (DATANORM.001 + DATPREIS.001), ex. Carl Mettler. <strong>Liste de prix Excel Minusines</strong> (« PREISLISTE MINUSINES », .xlsx). Le module lit <strong>votre prix net</strong>, l'EAN, l'unité, les suppléments fixes et le poids de cuivre des câbles, puis envoie le tarif à la base par lots de 1 000. Un tarif complet (≈ 1 million d'articles) prend une vingtaine de minutes : laissez la page ouverte. En cas de coupure, relancez avec le même fichier : l'import reprend où il s'était arrêté.</p>
+    <label style="font-size:12px;font-weight:700">Fournisseur</label><select id="dn-fourn" style="width:100%;margin:4px 0 10px"><option value="">— choisir —</option>${liste.map(f=>`<option value="${escHtml(f.id)}">${escHtml(f.nom)}</option>`).join('')}</select>
+    <input type="file" id="dn-fichier" accept=".zip,.001,.002,.003,.xlsx,.xls" multiple>
+    <div id="dn-etat" class="aide" style="margin-top:8px"></div>
+    <div style="height:8px;background:var(--g2);border-radius:4px;margin-top:8px;overflow:hidden"><div id="dn-barre" style="height:100%;width:0;background:var(--blue,#2563eb)"></div></div>
+    <div class="barre" style="margin-top:12px;justify-content:flex-end"><button class="btn" id="dn-fermer" onclick="datanormFermer()">Fermer</button><button class="btn pri" id="dn-go" disabled onclick="datanormImporter()">Importer</button></div></div>`;
+  document.body.appendChild(v);
+  _dn = {liste};
+  el('dn-fichier').addEventListener('change', ()=>datanormLire(Array.from(el('dn-fichier').files||[])));
+}
+function datanormFermer(){ if(_dn && _dn.enCours){ _dn.arret = true; return; } const d = el('dialogue-datanorm'); if(d) d.remove(); _dn = null; }
+// Liste de prix Excel MINUSINES (16/12/2026) : Code (fabricant) | Code Minusines | Bezeichnung | Gebinde | Brutto | Netto | Einheit (EIN/HDT/TSD) | Herstellernummer | Hersteller | EAN
+const MINUS_FAC = {EIN:1, ZEH:10, HDT:100, TSD:1000};
+const MINUS_UNITES = {ST:'u', STK:'u', M:'m', MTR:'m', SET:'set', BOX:'boîte', KG:'kg', L:'l', PAA:'paire', PR:'paire', ROL:'rouleau', PAK:'paquet'};
+function lireTarifMinusines(rows){
+  let h = -1;
+  for(let i=0; i<Math.min(rows.length, 30); i++){ const t = (rows[i]||[]).map(normTete); if(t.includes('bezeichnung') && t.includes('netto') && t.includes('einheit')){ h = i; break; } }
+  if(h < 0) return null;
+  const t = rows[h].map(normTete), c = {fab: t.indexOf('code'), ref: t.indexOf('code', t.indexOf('code')+1), des: t.indexOf('bezeichnung'), geb: t.indexOf('gebinde'), brut: t.indexOf('brutto'), net: t.indexOf('netto'), pe: t.indexOf('einheit'), ean: t.indexOf('ean')};
+  if(c.ref < 0) c.ref = c.fab;
+  const lignes = []; let malformees = 0, sansPrix = 0;
+  for(let i=h+1; i<rows.length; i++){
+    const r = rows[i]; if(!r) continue;
+    const ref = r[c.ref]==null ? '' : String(r[c.ref]).trim(), des = r[c.des]==null ? '' : String(r[c.des]).trim();
+    if(!ref || !des || /^minusines$/i.test(ref)) continue;                       // lignes vides, 2e ligne d'en-tête
+    const pe = String(r[c.pe]==null ? '' : r[c.pe]).trim().toUpperCase(), fac = MINUS_FAC[pe];
+    if(!fac){ malformees++; continue; }                                         // ligne décalée dans le fichier du fournisseur (désignation coupée en deux)
+    const net = nombreFichier(r[c.net]), brut = nombreFichier(r[c.brut]);
+    if(net==null || !(net >= 0)){ sansPrix++; continue; }
+    const geb = String(r[c.geb]==null ? '' : r[c.geb]).trim(), ug = (geb.match(/[A-Za-zÄÖÜäöü]+\s*$/)||[''])[0].trim().toUpperCase();
+    const fab = c.fab >= 0 && r[c.fab]!=null ? String(r[c.fab]).trim() : '';
+    const ean = c.ean >= 0 && r[c.ean]!=null ? String(typeof r[c.ean]==='number' ? Math.round(r[c.ean]) : r[c.ean]).trim() : '';
+    const r4 = x => Math.round(x*10000)/10000;
+    lignes.push({ref, designation: fab && !cleNorm(des).includes(cleNorm(fab)) ? des + ' [' + fab + ']' : des, ean: /^\d{8,14}$/.test(ean) ? ean : '', unite: MINUS_UNITES[ug] || (ug ? ug.toLowerCase() : 'u'), groupe: '',
+                 prix_brut: brut==null ? null : r4(brut/fac), prix_net: r4(net/fac), supplement_fixe: 0, cu_kg_unite: null, cu_base: null, metal_variable: false});
+  }
+  return {lignes, malformees, sansPrix};
+}
+const cleNorm = t => String(t||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+async function datanormLire(fichiers){
+  const etat = el('dn-etat'); el('dn-go').disabled = true; if(!fichiers.length) return;
+  etat.textContent = 'Lecture du fichier…';
+  try{
+    const xl = fichiers.find(f=>/\.xlsx?$/i.test(f.name));
+    if(xl){
+      if(typeof XLSX==='undefined'){ etat.innerHTML = '<span class="vieux">La bibliothèque Excel n\'a pas pu être chargée : vérifiez la connexion.</span>'; return; }
+      const wb = XLSX.read(await xl.arrayBuffer(), {type:'array', dense:true});
+      const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header:1, defval:null, raw:true});
+      const lu = lireTarifMinusines(rows);
+      if(!lu || !lu.lignes.length){ etat.innerHTML = '<span class="vieux">Format non reconnu : ni Datanorm, ni liste de prix Minusines (colonnes « Bezeichnung », « Netto », « Einheit »).</span>'; return; }
+      const m = /_(\d{2})(\d{2})(\d{2})\.xlsx?$/i.exec(xl.name), date = m ? `20${m[1]}-${m[2]}-${m[3]}` : new Date().toISOString().slice(0,10);
+      _dn = Object.assign(_dn||{}, {liste:(_dn||{}).liste, lignesListe: lu.lignes, bA:null, bP:null, ent:{date, fournisseur:'Minusines', version:'xlsx'}, total: lu.lignes.length, nom: xl.name, taille: xl.size, sansPrixListe: lu.sansPrix});
+      if(!el('dn-fourn').value){ const f = (_dn.liste||[]).find(x=>/minusines/i.test(x.nom||'')); if(f) el('dn-fourn').value = f.id; }
+      const memo = lireMemo('lyneo-datanorm'); const reprise = memo && memo.nom===_dn.nom && memo.taille===_dn.taille && memo.fait>0 && memo.fait<_dn.total;
+      _dn.reprise = reprise ? memo : null;
+      etat.innerHTML = `<div id="dn-resume">Liste de prix <strong>Minusines</strong> du ${escHtml(new Date(date).toLocaleDateString('fr-LU'))} : <strong>${lu.lignes.length.toLocaleString('fr-LU')}</strong> articles avec votre prix net.${lu.malformees ? ` <span class="vieux" id="dn-malformees">${lu.malformees.toLocaleString('fr-LU')} ligne(s) mal formée(s) dans le fichier du fournisseur ignorée(s).</span>` : ''}</div>${reprise ? `<div id="dn-reprise">Import interrompu : il reprendra à l'article ${memo.fait.toLocaleString('fr-LU')}.</div>` : ''}`;
+      el('dn-go').disabled = false; return;
+    }
+    if(_dn) _dn.lignesListe = null;
+    let bA = null, bP = null, nom = fichiers.map(f=>f.name).join('+'), taille = fichiers.reduce((a,f)=>a+f.size,0);
+    const prendre = (n, b) => { if(/datanorm\.\d{3}$/i.test(n)) bA = bA ? concatOctets(bA, b) : b; else if(/datpreis\.\d{3}$/i.test(n)) bP = bP ? concatOctets(bP, b) : b; };
+    for(const f of fichiers){
+      if(/\.zip$/i.test(f.name)){ await chargerJSZip(); const z = await JSZip.loadAsync(await f.arrayBuffer());
+        const noms = Object.keys(z.files).filter(n=>!z.files[n].dir).sort();
+        for(const n of noms) if(/(datanorm|datpreis)\.\d{3}$/i.test(n)) prendre(n.split('/').pop(), await z.files[n].async('uint8array')); }
+      else prendre(f.name, new Uint8Array(await f.arrayBuffer()));
+    }
+    if(!bA || !bP){ etat.innerHTML = '<span class="vieux">Fichier incomplet : il faut DATANORM.001 (articles) et DATPREIS.001 (prix). Ce n\'est peut-être pas un fichier Datanorm.</span>'; return; }
+    const ent = dnEntete(bA);
+    if(!ent){ etat.innerHTML = '<span class="vieux">Format non reconnu (pas d\'en-tête Datanorm « V »).</span>'; return; }
+    if(ent.version && ent.version!=='04') { etat.innerHTML = `<span class="vieux">Datanorm version ${escHtml(ent.version)} : seule la version 4 est prise en charge. Demandez la version 4 au fournisseur.</span>`; return; }
+    const total = dnCompterA(bA);
+    _dn = Object.assign(_dn||{}, {bA, bP, ent, total, nom, taille});
+    if(!el('dn-fourn').value){ const mots = ent.fournisseur.toLowerCase().split(/[^a-zà-ÿ]+/).filter(w=>w.length>=4 && !['sarl','gmbh'].includes(w));
+      const m = (_dn.liste||[]).find(f=>mots.some(w=>String(f.nom||'').toLowerCase().includes(w))); if(m) el('dn-fourn').value = m.id; }
+    const memo = lireMemo('lyneo-datanorm');
+    const reprise = memo && memo.nom===nom && memo.taille===taille && memo.fait>0 && memo.fait<total;
+    _dn.reprise = reprise ? memo : null;
+    etat.innerHTML = `<div id="dn-resume">Tarif <strong>${escHtml(ent.fournisseur||'?')}</strong> du ${escHtml(ent.date ? new Date(ent.date).toLocaleDateString('fr-LU') : '?')} : <strong>${total.toLocaleString('fr-LU')}</strong> articles.</div>${reprise ? `<div id="dn-reprise">Import interrompu : il reprendra à l'article ${memo.fait.toLocaleString('fr-LU')}.</div>` : ''}`;
+    el('dn-go').disabled = false;
+  }catch(e){ etat.innerHTML = `<span class="vieux">Lecture impossible : ${escHtml(e.message||String(e))}</span>`; }
+}
+function concatOctets(a, b){ const c = new Uint8Array(a.length + b.length); c.set(a, 0); c.set(b, a.length); return c; }
+async function datanormImporter(){
+  const fid = el('dn-fourn').value; if(!fid){ showToast('Choisissez le fournisseur.', 'error'); return; }
+  if(!_dn || (!_dn.bA && !_dn.lignesListe)) return;
+  const date = _dn.ent.date || new Date().toISOString().slice(0,10);
+  const reprise = _dn.reprise && _dn.reprise.fournisseur===fid ? _dn.reprise : null;
+  const imp = reprise ? reprise.import : ('dn-' + Date.now());
+  const LOT = 1000, etat = el('dn-etat'), barre = el('dn-barre');
+  el('dn-go').disabled = true; el('dn-fourn').disabled = true; el('dn-fichier').disabled = true; el('dn-fermer').textContent = 'Arrêter';
+  _dn.enCours = true; _dn.arret = false;
+  const stats = {articles:0, sansPrix:0}; let envoyes = 0, vus = 0, lot = [];
+  const depart = reprise ? reprise.fait : 0;
+  const envoyer = async () => {
+    for(let essai = 1; ; essai++){
+      const {error} = await sb.rpc('catalogue_fournisseur_charger', {p_fournisseur: fid, p_import: imp, p_date: date, p_lignes: lot});
+      if(!error) break;
+      if(essai >= 3) throw new Error(error.message);
+      await new Promise(r=>setTimeout(r, 1500*essai));
+    }
+    envoyes += lot.length; lot = [];
+    ecrireMemo('lyneo-datanorm', {nom:_dn.nom, taille:_dn.taille, fournisseur:fid, import:imp, fait:vus});
+    barre.style.width = Math.round(vus/Math.max(1,_dn.total)*100) + '%';
+    etat.innerHTML = `<div id="dn-progres">Envoi du tarif : ${vus.toLocaleString('fr-LU')} / ${_dn.total.toLocaleString('fr-LU')} articles…</div>`;
+  };
+  try{
+    const source = _dn.lignesListe ? (function*(){ for(const x of _dn.lignesListe){ stats.articles++; yield x; } })() : dnArticles(_dn.bA, dnPrix(_dn.bP), stats);
+    if(_dn.lignesListe) stats.sansPrix = _dn.sansPrixListe || 0;
+    for(const a of source){
+      if(_dn.arret) break;
+      vus = stats.articles; if(vus <= depart) continue;
+      lot.push(a); if(lot.length >= LOT){ await envoyer(); }
+    }
+    vus = stats.articles;
+    if(_dn.arret){ _dn.enCours = false; el('dn-fermer').textContent = 'Fermer'; etat.innerHTML = `<div id="dn-arrete" class="vieux">Import arrêté à ${vus.toLocaleString('fr-LU')} articles. Relancez avec le même fichier pour reprendre.</div>`; return; }
+    if(lot.length) await envoyer();
+    const {data, error} = await sb.rpc('catalogue_fournisseur_terminer', {p_fournisseur: fid, p_import: imp, p_date: date});
+    if(error) throw new Error(error.message);
+    ecrireMemo('lyneo-datanorm', null);
+    _dn.enCours = false; const d = el('dialogue-datanorm'); if(d) d.remove();
+    const r = data || {};
+    el('cat-bilan').innerHTML = `<div class="alerte-box al-vert" id="cat-bilan-datanorm">Tarif ${_dn && _dn.lignesListe ? 'Minusines' : 'Datanorm'} du ${escHtml(new Date(date).toLocaleDateString('fr-LU'))} chargé : <strong>${Number(r.articles||0).toLocaleString('fr-LU')}</strong> articles avec votre prix net${stats.sansPrix ? ` (${stats.sansPrix.toLocaleString('fr-LU')} sans prix ignorés)` : ''}, ${Number(r.retires||0).toLocaleString('fr-LU')} retiré(s) de l'ancien tarif, <strong>${Number(r.prix_mis_a_jour||0).toLocaleString('fr-LU')}</strong> prix de votre catalogue mis à jour. Les articles du tarif apparaissent dans la recherche (badge « tarif »).</div>`;
+    _dn = null; chargerCatalogue();
+  }catch(e){
+    _dn.enCours = false; el('dn-fermer').textContent = 'Fermer';
+    etat.innerHTML = `<div id="dn-erreur" class="vieux">Import interrompu à ${envoyes ? (depart + envoyes).toLocaleString('fr-LU') : depart.toLocaleString('fr-LU')} articles : ${escHtml(e.message||String(e))}. Relancez avec le même fichier : l'import reprendra.</div>`;
+  }
 }
 // — import d'un fichier de prix fournisseur —
 const UNITES_DE = {meter:'m', metre:'m', 'mètre':'m', m:'m', 'stück':'u', stuck:'u', stk:'u', st:'u', piece:'u', 'pièce':'u', u:'u', kilogramm:'kg', kg:'kg', liter:'l', l:'l', rolle:'rouleau', paar:'paire'};
@@ -1216,6 +1443,7 @@ async function pageParametres(){
       ${n('p-fg', P.frais_generaux, 'Frais généraux (% du prix de revient)')}
       ${n('p-mn', P.marge_nette_min, 'Marge nette minimale (%)', 'En dessous : motif obligatoire pour approuver')}
       ${n('p-mb', P.marge_brute_cible, 'Objectif de marge brute (%)')}
+      ${n('p-cu', P.cours_cuivre==null ? '' : P.cours_cuivre, 'Cours du cuivre DEL (€/100 kg)', 'Pour le supplément cuivre des câbles des tarifs Datanorm. Vide = supplément non calculé (alerte).')}
       <div><label for="p-appro">Approbateur des devis</label><select id="p-appro" ${ro?'disabled':''}><option value="">— à choisir —</option>
         ${us.map(u=>`<option value="${escHtml(String(u.email||'').toLowerCase())}" ${String(u.email||'').toLowerCase()===P.approbateur_email?'selected':''}>${escHtml([u.prenom,u.nom].filter(Boolean).join(' '))} (${escHtml(u.email||'')})</option>`).join('')}</select></div>
     </div>
@@ -1232,7 +1460,8 @@ async function enregistrerParametres(){
       majorations:{normal:0, sup:lire('p-sup','Majoration supp.',0,300), nuit:lire('p-nuit','Majoration nuit',0,300), dimanche:lire('p-dim','Majoration dimanche',0,300)},
       coefficients: Object.assign({main_oeuvre:0}, Object.fromEntries(RUBRIQUES_COEF.map(k=>[k, lire('p-coef-'+k, 'Coefficient '+RUBRIQUES[k], -50, 500)]))),
       frais_generaux: lire('p-fg','Frais généraux',0,200), marge_nette_min: lire('p-mn','Marge nette minimale',-100,90), marge_brute_cible: lire('p-mb','Objectif de marge brute',0,95),
-      approbateur_email: el('p-appro').value || null};
+      approbateur_email: el('p-appro').value || null,
+      cours_cuivre: String(el('p-cu').value||'').trim()==='' ? null : lire('p-cu','Cours du cuivre',100,5000)};
   }catch(e){ showToast(e.message, 'error'); return; }
   const {data:cur} = await sb.from('parametres_app').select('valeur_json').eq('cle','chiffrage');
   const base = (cur && cur[0] && cur[0].valeur_json) || {};
