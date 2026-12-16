@@ -2,7 +2,7 @@
 <html lang="fr" spellcheck="true">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-16-895da73"/>
+<meta name="lyneo-build" content="BUILD:2026-12-16-1fdeb9d"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -852,6 +852,8 @@ button.frm-pill:hover{filter:brightness(.96)}
       <div class="nav-section">Ventes</div>
       <a class="nav-item" href="#/clients" onclick="return navLien(event,'clients')" id="nav-clients"><i class="ti ti-building-store"></i> Clients</a>
       <a class="nav-item" href="#/devis" onclick="return navLien(event,'devis')" id="nav-devis"><i class="ti ti-file-description"></i> Devis</a>
+      <a class="nav-item" href="chiffrage.html#/" onclick="return menuChiffrage(event,'#/')" id="nav-chiffrage" title="Module Chiffrage : chiffrages des devis, marges, approbations"><i class="ti ti-calculator"></i> Chiffrage</a>
+      <a class="nav-item" href="chiffrage.html#/catalogue" onclick="return menuChiffrage(event,'#/catalogue')" id="nav-catalogue" title="Catalogue d'articles et tarifs fournisseurs (Datanorm, listes de prix)"><i class="ti ti-packages"></i> Catalogue articles</a>
       <a class="nav-item" href="#/factures_vente" onclick="return navLien(event,'factures_vente')" id="nav-factures_vente"><i class="ti ti-receipt"></i> Factures clients</a>
       <a class="nav-item hidden" href="#/demandes_facturation" onclick="return navLien(event,'demandes_facturation')" id="nav-demandes_facturation"><i class="ti ti-receipt-2"></i> Demandes de facturation<span id="df-badge" style="display:none"></span></a>
 
@@ -3171,7 +3173,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-16-895da73';
+const APP_BUILD = 'BUILD:2026-12-16-1fdeb9d';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -5581,6 +5583,126 @@ const uniteEstHeure = u => /^(h|hr|hrs|heure|heures)\.?$/i.test(String(u||'').tr
 // 576 → « 576 », 65.5 → « 65,5 », 1129 → « 1 129 »
 const fmtHeures = h => (Math.round((parseFloat(h)||0)*10)/10).toLocaleString('fr-FR');
 
+// ── PRÉVU / RÉEL d'un chantier (16/12/2026) — budget = chiffrage des devis acceptés ; réel = factures fournisseurs, commandes, heures validées ──
+// Calcul pur (testable) : aucun appel réseau ici.
+const pc1 = v => (Math.round(v*10)/10).toFixed(1).replace('.', ',');
+const PR_RUBRIQUES = {materiel:'Matériel', sous_traitance:'Sous-traitance', location:'Location', frais:'Frais'};
+function calculerPrevuReel(o){
+  const P = o.param || {}, PR = Number(P.pr_horaire) > 0 ? Number(P.pr_horaire) : 30.5, MAJ = P.majorations || {};
+  const FG = isFinite(Number(P.frais_generaux)) && P.frais_generaux !== null ? Number(P.frais_generaux) : 20;
+  const cibleBrute = isFinite(Number(P.marge_brute_cible)) && P.marge_brute_cible !== null ? Number(P.marge_brute_cible) : 25;
+  const minNette = isFinite(Number(P.marge_nette_min)) && P.marge_nette_min !== null ? Number(P.marge_nette_min) : 10;
+  const n = x => { const v = parseFloat(x); return isFinite(v) ? v : 0; }, r2 = x => Math.round(x*100)/100;
+  const acceptes = (o.devisAcceptes || []);
+  const chiffres = new Set(acceptes.filter(d => d.chiffre).map(d => String(d.id)));
+  const lignes = (o.lignesChiffrage || []).filter(l => chiffres.has(String(l.devis_id)) && (l.bloc || 'principal') === 'principal' && (l.type || 'article') === 'article');
+  const avecLignes = new Set(lignes.map(l => String(l.devis_id)));
+  const devisBudget = acceptes.filter(d => avecLignes.has(String(d.id))), devisSansBudget = acceptes.filter(d => !avecLignes.has(String(d.id)));
+  const achatsPrevus = {materiel:0, sous_traitance:0, location:0, frais:0};
+  let hPrevues = 0, moPrevue = 0;
+  lignes.forEach(l => { const q = n(l.quantite), rub = achatsPrevus.hasOwnProperty(l.rubrique) ? l.rubrique : 'materiel';
+    achatsPrevus[rub] += q * n(l.prix_achat);
+    const h = q * n(l.temps_h); hPrevues += h; moPrevue += h * PR * (1 + n(MAJ[l.type_heure||'normal']) / 100); });
+  let sourceHeures = 'chiffrage';
+  if(!lignes.length && n(o.heuresPrevuesChantier) > 0){ hPrevues = n(o.heuresPrevuesChantier); moPrevue = hPrevues * PR; sourceHeures = 'chantier'; }
+  const achatsPrevuTotal = Object.values(achatsPrevus).reduce((a,b)=>a+b, 0);
+  const aBudget = lignes.length > 0 || hPrevues > 0;
+  const termine = !!o.termine;
+  const achatsReel = n(o.achatsReel), engage = Math.max(0, n(o.engage));
+  const hReel = o.heuresReel == null ? null : n(o.heuresReel);
+  const moReel = hReel == null ? null : hReel * PR;                       // au coût standard du chiffrage (comparable au prévu)
+  const fin = (prevu, reel) => termine ? reel : Math.max(prevu, reel);
+  const achatsFin = lignes.length ? fin(achatsPrevuTotal, achatsReel + engage) : achatsReel + engage;
+  const hFin = hReel == null ? hPrevues : fin(hPrevues, hReel), moFin = moReel == null ? moPrevue : fin(moPrevue, moReel);
+  const caBudget = devisBudget.reduce((a,d)=>a+n(d.montant_ht), 0), caAcceptes = acceptes.reduce((a,d)=>a+n(d.montant_ht), 0);
+  const caFacture = n(o.caFacture), caFin = Math.max(caAcceptes, caFacture);
+  const prPrevu = achatsPrevuTotal + moPrevue, prFin = achatsFin + moFin;
+  const marges = (ca, pr) => ca > 0 ? {brute: (ca - pr) / ca * 100, nette: (ca - pr * (1 + FG/100)) / ca * 100, montant: ca - pr} : null;
+  const margePrevue = lignes.length ? marges(caBudget, prPrevu) : null;
+  const margeEstimee = (aBudget || caFin > 0) ? marges(caFin, prFin) : null;
+  const coutReelTotal = achatsReel + (moReel || 0);
+  const avancement = prFin > 0 ? Math.min(100, coutReelTotal / prFin * 100) : null;
+  const aFacturer = (avancement != null && caFin > 0) ? r2(avancement / 100 * caFin - caFacture) : null;
+  const pct = (reel, prevu) => prevu > 0 ? reel / prevu * 100 : null;
+  const alertes = [];
+  if(lignes.length && achatsReel + engage > achatsPrevuTotal + 0.01) alertes.push({niveau: achatsReel > achatsPrevuTotal ? 'rouge' : 'orange', code:'achats',
+    texte: `Achats ${achatsReel > achatsPrevuTotal ? 'au-dessus du' : 'bientôt au-dessus du'} budget : ${fmt(achatsReel + engage)} réalisés + engagés pour ${fmt(achatsPrevuTotal)} prévus (${fmt(achatsReel + engage - achatsPrevuTotal)} de plus).`});
+  if(hReel != null && hPrevues > 0){ const p = hReel / hPrevues * 100;
+    if(p > 100) alertes.push({niveau:'rouge', code:'heures', texte:`Heures dépassées : ${fmtHeures(hReel)} h pour ${fmtHeures(hPrevues)} h prévues (+${fmtHeures(hReel - hPrevues)} h).`});
+    else if(p >= 80 && !termine) alertes.push({niveau:'orange', code:'heures', texte:`${Math.round(p)} % des heures prévues déjà consommées (${fmtHeures(hReel)} / ${fmtHeures(hPrevues)} h).`}); }
+  if(margeEstimee && margePrevue && margeEstimee.nette < margePrevue.nette - 2) alertes.push({niveau: margeEstimee.nette < minNette ? 'rouge' : 'orange', code:'marge',
+    texte:`Marge nette estimée ${pc1(margeEstimee.nette)} % contre ${pc1(margePrevue.nette)} % au devis.`});
+  if(aFacturer != null && caFin > 0 && aFacturer > Math.max(500, caFin * 0.05) && !termine) alertes.push({niveau:'bleu', code:'facturer',
+    texte:`Facturation en retard sur l'avancement : environ ${fmt(aFacturer)} HT pourraient être facturés (situation de travaux).`});
+  if(termine && caAcceptes > caFacture + 0.01) alertes.push({niveau:'orange', code:'reste', texte:`Chantier terminé : ${fmt(caAcceptes - caFacture)} HT des devis acceptés pas encore facturés.`});
+  let coutHoraireReel = null;
+  if(o.coutMOSalaires != null && hReel > 0){ coutHoraireReel = n(o.coutMOSalaires) / hReel;
+    if(coutHoraireReel > PR * 1.05) alertes.push({niveau:'orange', code:'taux', texte:`Coût horaire réel de l'équipe sur ce chantier : ${coutHoraireReel.toFixed(2).replace('.', ',')} €/h, au-dessus des ${PR.toFixed(2).replace('.', ',')} €/h du chiffrage : les devis sous-estiment la main-d'œuvre.`}); }
+  return {PR, FG, cibleBrute, minNette, aBudget, sourceHeures, termine, achatsPrevus, achatsPrevuTotal, achatsReel, engage, achatsFin,
+    hPrevues, hReel, hFin, moPrevue, moReel, moFin, prPrevu, prFin, caBudget, caAcceptes, caFacture, caFin, margePrevue, margeEstimee,
+    avancement, aFacturer, devisBudget, devisSansBudget, alertes, coutHoraireReel,
+    pctAchats: pct(achatsReel + engage, achatsPrevuTotal), pctHeures: hReel == null ? null : pct(hReel, hPrevues)};
+}
+async function chargerPrevuReel(chantier, devisChantier, facsFourn){
+  const acceptes = (devisChantier || []).filter(d => d.statut === 'accepte');
+  let lignes = [], chiffrageOk = true, param = {};
+  const ids = acceptes.filter(d => d.chiffre).map(d => d.id);
+  for(let i = 0; i < ids.length; i += 40){               // lecture par lots ; une erreur (script du module absent) est signalée, jamais des zéros silencieux
+    const {data, error} = await sb.from('chiffrage_lignes').select('devis_id,bloc,type,quantite,rubrique,prix_achat,temps_h,type_heure').in('devis_id', ids.slice(i, i+40));
+    if(error){ chiffrageOk = false; lignes = []; break; } lignes.push(...(data || [])); }
+  try{ const {data} = await sb.from('parametres_app').select('valeur_json').eq('cle', 'chiffrage').maybeSingle(); param = (data && data.valeur_json) || {}; }catch(e){}
+  // engagé : commandes envoyées, pas encore entièrement facturées (montant HT − factures reliées à la commande)
+  let engage = 0, nbEngage = 0, posOk = true;
+  try{
+    const {data:pos, error} = await sb.from('purchase_orders_lyneo').select('id,numero,statut,total_ht').eq('chantier_id', chantier.id);
+    if(error) throw error;
+    const factParPo = {};
+    (facsFourn || []).forEach(f => { if(f.po_id && !['annulee','brouillon','avoir'].includes(f.statut)) factParPo[String(f.po_id)] = (factParPo[String(f.po_id)] || 0) + (parseFloat(f.montant_ht) || 0); });   // un avoir corrige le réalisé, pas la commande
+    (pos || []).filter(p => !['brouillon','annulee','facturee'].includes(p.statut)).forEach(p => {
+      const reste = (parseFloat(p.total_ht) || 0) - (factParPo[String(p.id)] || 0); if(reste > 0.005){ engage += reste; nbEngage++; } });
+  }catch(e){ posOk = false; }
+  return {acceptes, lignes, chiffrageOk, param, engage, nbEngage, posOk};
+}
+function htmlPrevuReel(r, ctx){
+  if(!r) return '';
+  const pc = v => v == null ? '—' : Math.round(v) + ' %';
+  const coul = (reel, prevu) => !(prevu > 0) ? '' : (reel > prevu + 0.01 ? 'color:var(--red);font-weight:700' : (reel >= prevu * 0.8 ? 'color:var(--orange);font-weight:700' : ''));
+  const th = (t, al) => `<th style="padding:8px 10px;text-align:${al||'right'};font-size:11px;font-weight:700;color:var(--gray-5);text-transform:uppercase;border-bottom:1px solid var(--gray-3)">${t}</th>`;
+  const td = (t, st) => `<td style="padding:8px 10px;border-bottom:1px solid var(--gray-2);text-align:right;white-space:nowrap;${st||''}">${t}</td>`;
+  if(!r.aBudget) return `<div class="alert alert-info" id="pr-sans-budget" style="margin-bottom:16px"><i class="ti ti-target"></i><span><strong>Prévu / réel :</strong> pas encore de budget pour ce chantier. Chiffrez le devis accepté (bouton « Chiffrer ») ou indiquez les heures prévues : l'ERP comparera alors le prévu au réel en direct.</span></div>`;
+  const detailAchats = Object.entries(r.achatsPrevus).filter(([,v]) => v > 0.005).map(([k,v]) => escHtml(PR_RUBRIQUES[k]) + ' ' + fmt(v)).join(' · ');
+  const ecart = (fin, prevu) => { const e = fin - prevu; return Math.abs(e) < 0.5 ? '<span style="color:var(--gray-5)">=</span>' : `<span style="color:${e > 0 ? 'var(--red)' : 'var(--green)'};font-weight:700">${e > 0 ? '+' : '−'}${fmt(Math.abs(e))}</span>`; };
+  const ecartH = (fin, prevu) => { const e = fin - prevu; return Math.abs(e) < 0.05 ? '<span style="color:var(--gray-5)">=</span>' : `<span style="color:${e > 0 ? 'var(--red)' : 'var(--green)'};font-weight:700">${e > 0 ? '+' : '−'}${fmtHeures(Math.abs(e))} h</span>`; };
+  const ligneAchats = r.achatsPrevuTotal > 0 || r.achatsReel || r.engage ? `<tr id="pr-l-achats"><td style="padding:8px 10px;border-bottom:1px solid var(--gray-2)"><strong>Achats</strong>${detailAchats ? `<div style="font-size:11px;color:var(--gray-5)">${detailAchats}</div>` : ''}</td>
+      ${td(r.achatsPrevuTotal > 0 ? fmt(r.achatsPrevuTotal) : '—')}${td(r.engage ? fmt(r.engage) : '—', 'color:var(--gray-6)')}${td(fmt(r.achatsReel))}${td(pc(r.pctAchats), coul(r.achatsReel + r.engage, r.achatsPrevuTotal))}${td(fmt(r.achatsFin))}${td(r.achatsPrevuTotal > 0 ? ecart(r.achatsFin, r.achatsPrevuTotal) : '—')}</tr>` : '';
+  const ligneH = `<tr id="pr-l-heures"><td style="padding:8px 10px;border-bottom:1px solid var(--gray-2)"><strong>Heures</strong><div style="font-size:11px;color:var(--gray-5)">${r.sourceHeures === 'chantier' ? 'prévu : heures prévues du chantier' : 'prévu : temps de pose du chiffrage'}</div></td>
+      ${td(r.hPrevues > 0 ? fmtHeures(r.hPrevues) + ' h' : '—')}${td('—', 'color:var(--gray-5)')}${td(r.hReel == null ? '—' : fmtHeures(r.hReel) + ' h')}${td(pc(r.pctHeures), r.hReel == null ? '' : coul(r.hReel, r.hPrevues))}${td(fmtHeures(r.hFin) + ' h')}${td(r.hPrevues > 0 && r.hReel != null ? ecartH(r.hFin, r.hPrevues) : '—')}</tr>`;
+  const ligneMO = `<tr id="pr-l-mo"><td style="padding:8px 10px;border-bottom:1px solid var(--gray-2)"><strong>Main-d'œuvre</strong><div style="font-size:11px;color:var(--gray-5)">au coût du chiffrage (${r.PR.toFixed(2).replace('.', ',')} €/h${r.sourceHeures === 'chiffrage' ? ', majorations comprises' : ''})</div></td>
+      ${td(r.moPrevue > 0 ? fmt(r.moPrevue) : '—')}${td('—', 'color:var(--gray-5)')}${td(r.moReel == null ? '—' : fmt(r.moReel))}${td(r.moReel == null ? '—' : pc(r.moPrevue > 0 ? r.moReel / r.moPrevue * 100 : null), r.moReel == null ? '' : coul(r.moReel, r.moPrevue))}${td(fmt(r.moFin))}${td(r.moPrevue > 0 && r.moReel != null ? ecart(r.moFin, r.moPrevue) : '—')}</tr>`;
+  const ligneTot = `<tr id="pr-l-total" style="background:var(--gray-1)"><td style="padding:8px 10px"><strong>Prix de revient</strong></td>${td('<strong>' + (r.prPrevu > 0 ? fmt(r.prPrevu) : '—') + '</strong>')}${td(r.engage ? fmt(r.engage) : '—', 'color:var(--gray-6)')}${td('<strong>' + fmt(r.achatsReel + (r.moReel || 0)) + '</strong>')}${td(r.avancement == null ? '—' : pc(r.avancement), 'color:var(--gray-6)')}${td('<strong>' + fmt(r.prFin) + '</strong>')}${td(r.prPrevu > 0 ? ecart(r.prFin, r.prPrevu) : '—')}</tr>`;
+  const mBox = (titre, m, sous, id) => { if(!m) return `<div id="${id}" style="border:1px solid var(--gray-3);border-radius:var(--radius);padding:14px"><div style="font-size:11px;font-weight:700;color:var(--gray-5);text-transform:uppercase">${titre}</div><div style="font-size:20px;font-weight:700;color:var(--gray-5)">—</div><div style="font-size:11.5px;color:var(--gray-5)">${sous}</div></div>`;
+    const c = m.nette < r.minNette ? 'var(--red)' : (m.brute < r.cibleBrute ? 'var(--orange)' : 'var(--green)');
+    return `<div id="${id}" style="background:${c}11;border:1px solid ${c}44;border-radius:var(--radius);padding:14px"><div style="font-size:11px;font-weight:700;color:${c};text-transform:uppercase">${titre}</div>
+      <div style="font-size:22px;font-weight:700;color:var(--gray-8)">${fmt(m.montant)}</div><div style="font-size:13px;font-weight:600;color:${c}">brute ${pc1(m.brute)} % · nette ${pc1(m.nette)} %</div><div style="font-size:11.5px;color:var(--gray-5);margin-top:2px">${sous}</div></div>`; };
+  const coulA = {rouge:'var(--red)', orange:'var(--orange)', bleu:'var(--blue)'};
+  const alertes = r.alertes.length ? `<div id="pr-alertes" style="margin-top:12px;display:grid;gap:6px">${r.alertes.map(a => `<div data-alerte="${a.code}" style="border-left:4px solid ${coulA[a.niveau]};background:${coulA[a.niveau]}0f;padding:8px 12px;border-radius:6px;font-size:13px">${escHtml(a.texte)}</div>`).join('')}</div>` : '';
+  const sansBudget = r.devisSansBudget.length ? `<div class="alert alert-warning" id="pr-devis-sans-chiffrage" style="margin-top:12px"><i class="ti ti-alert-triangle"></i><span>${r.devisSansBudget.length} devis accepté${r.devisSansBudget.length > 1 ? 's' : ''} sans chiffrage (${escHtml(r.devisSansBudget.map(d => d.numero).join(', '))}, ${fmt(r.devisSansBudget.reduce((a,d)=>a+(parseFloat(d.montant_ht)||0),0))} HT) : leur coût n'est pas dans le prévu, la marge estimée est donc optimiste.</span></div>` : '';
+  const notes = [ctx && ctx.chiffrageOk === false ? 'chiffrage illisible (script du module Chiffrage ?)' : '', ctx && ctx.posOk === false ? 'commandes illisibles : « engagé » non compté' : '',
+    r.hReel == null ? 'heures : chantier non relié aux pointages' : ''].filter(Boolean);
+  return `<div id="prevu-reel" style="margin-bottom:22px">
+    <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px"><h3 style="margin:0;font-size:15px">Prévu / réel <span style="font-weight:400;color:var(--gray-5);font-size:12px">— ${r.termine ? 'chantier terminé : coûts définitifs' : 'estimation à terminaison, mise à jour en direct'}</span></h3>
+      <span style="font-size:12px;color:var(--gray-5)">${r.devisBudget.length ? 'Budget : ' + escHtml(r.devisBudget.map(d => d.numero).join(', ')) : 'Budget : heures prévues du chantier'}</span></div>
+    <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;min-width:640px" id="pr-table"><thead><tr style="background:var(--gray-1)">${th('Poste','left')}${th('Prévu')}${th('Engagé')}${th('Réalisé')}${th('Consommé')}${th('Estimé à terminaison')}${th('Écart')}</tr></thead>
+      <tbody>${ligneAchats}${ligneH}${ligneMO}${ligneTot}</tbody></table></div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-top:12px">
+      ${mBox('Marge prévue au devis', r.margePrevue, r.margePrevue ? 'sur ' + fmt(r.caBudget) + ' HT chiffrés' : 'pas de devis chiffré', 'pr-marge-prevue')}
+      ${mBox(r.termine ? 'Marge finale' : 'Marge estimée à terminaison', r.margeEstimee, 'sur ' + fmt(r.caFin) + ' HT' + (r.caFacture > r.caAcceptes + 0.01 ? ' (facturé)' : ' (devis acceptés)') + ' · frais généraux ' + r.FG + ' %', 'pr-marge-estimee')}
+      <div id="pr-avancement" style="border:1px solid var(--gray-3);border-radius:var(--radius);padding:14px"><div style="font-size:11px;font-weight:700;color:var(--gray-5);text-transform:uppercase">Avancement estimé (coûts)</div>
+        <div style="font-size:22px;font-weight:700">${r.avancement == null ? '—' : Math.round(r.avancement) + ' %'}</div><div style="font-size:11.5px;color:var(--gray-5)">facturé : ${r.caFin > 0 ? Math.round(r.caFacture / r.caFin * 100) + ' %' : '—'}${r.coutHoraireReel != null ? ` · coût horaire réel ${r.coutHoraireReel.toFixed(2).replace('.', ',')} €/h` : ''}</div></div>
+    </div>${alertes}${sansBudget}
+    <div style="font-size:11.5px;color:var(--gray-5);margin-top:8px">Estimé à terminaison = le plus grand du prévu et du réel (+ engagé)${r.termine ? ' ; chantier terminé : le réel' : ''}. Main-d'œuvre au coût horaire du chiffrage pour comparer au devis${notes.length ? ' · ' + escHtml(notes.join(' · ')) : ''}.</div>
+  </div>`;
+}
 async function openChantierDetail(chantierId, tab){
   tab = tab || 'info';
   _heuresMode = 'valide';
@@ -5696,6 +5818,10 @@ async function openChantierDetail(chantierId, tab){
   }
   const heuresPrevues = parseFloat(chantier.heures_prevues);
   const aHeuresPrevues = !isNaN(heuresPrevues) && heuresPrevues>0;
+  let prevuReel = null, prevuReelCtx = null;
+  if(!estSav){
+    try{ prevuReelCtx = await chargerPrevuReel(chantier, devisChantier, facsFourn); }catch(e){ prevuReelCtx = null; }
+  }
 
   const tabs = [
     {id:'info', label:'Informations', icon:'ti-info-circle'},
@@ -5924,7 +6050,14 @@ async function openChantierDetail(chantierId, tab){
       ${sub?`<div style="font-size:11.5px;color:var(--gray-5);margin-top:4px">${sub}</div>`:''}
     </div>`;
 
+  if(prevuReelCtx){
+    try{
+      prevuReel = calculerPrevuReel({devisAcceptes: prevuReelCtx.acceptes, lignesChiffrage: prevuReelCtx.lignes, param: prevuReelCtx.param, heuresPrevuesChantier: aHeuresPrevues ? heuresPrevues : 0,
+        achatsReel: coutsAchats, engage: prevuReelCtx.engage, heuresReel: statsHeures ? heuresCumul : null, coutMOSalaires: coutMO, caFacture, termine: ['termine','archive'].includes(chantier.statut)});
+    }catch(e){ prevuReel = null; }
+  }
   const tabRentabilite = `
+    ${htmlPrevuReel(prevuReel, prevuReelCtx)}
     ${devisAcceptes.length===0?`<div class="alert alert-info" style="margin-bottom:16px"><i class="ti ti-info-circle"></i> Aucun devis accepté lié à ce chantier — le "CA Devis (prévu)" et le % d'avancement ne peuvent pas être calculés.</div>`:''}
 
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:16px">
@@ -16906,6 +17039,14 @@ function messageApprobation(msg){
 }
 // 15/12 : le Chiffrage s'ouvre DANS l'ERP (panneau plein écran) — plus de second onglet
 let _chiffrageDevis = null;
+// 16/12 : menu « Chiffrage » / « Catalogue articles » — ouvre le module sans passer par un devis (Ctrl+clic : nouvel onglet)
+function menuChiffrage(e, cible){
+  if(e && (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button===1)) return true;
+  if(e) e.preventDefault();
+  const sb2 = document.querySelector('.sidebar'); if(sb2) sb2.classList.remove('open');
+  ouvrirChiffrage(null, cible);
+  return false;
+}
 function ouvrirChiffrage(devisId, cible){
   const ex = el('chiffrage-panneau'); if(ex) ex.remove();
   _chiffrageDevis = devisId ? String(devisId) : null;
