@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="fr">
 <head>
-<meta name="lyneo-build" content="BUILD:2026-12-16-623f7fe">
+<meta name="lyneo-build" content="BUILD:2026-12-16-e40af01">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LYNEO — Chiffrage</title>
@@ -97,7 +97,7 @@ kbd{background:var(--g2);border:1px solid var(--g3);border-radius:4px;padding:0 
 <div class="toasts" id="toasts"></div>
 <script>
 'use strict';
-const BUILD_CHIFFRAGE = '2026-12-16-623f7fe';
+const BUILD_CHIFFRAGE = '2026-12-16-e40af01';
 // ── Bloc de session copié de l'ERP (index.html) : même compte, même stockage, mêmes onglets ──
 const SUPA_URL = 'https://uhqbdbxfpiinihfilcpe.supabase.co';
 const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVocWJkYnhmcGlpbmloZmlsY3BlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI1MzU4ODQsImV4cCI6MjA5ODExMTg4NH0.b7seaNoLiQH9N0JyUGJJTq4Uu87VDr3aC1q4PAjUNuE';
@@ -1304,22 +1304,32 @@ async function datanormImporter(){
   const date = _dn.ent.date || new Date().toISOString().slice(0,10);
   const reprise = _dn.reprise && _dn.reprise.fournisseur===fid ? _dn.reprise : null;
   const imp = reprise ? reprise.import : ('dn-' + Date.now());
-  const LOT = 1000, etat = el('dn-etat'), barre = el('dn-barre');
+  // lots adaptatifs : 500 lignes ; si la base est lente (« statement timeout »), on réessaie avec des lots plus petits (jusqu'à 50)
+  const LOT_MAX = 500, LOT_MIN = 50, etat = el('dn-etat'), barre = el('dn-barre');
+  let taille = LOT_MAX, reussites = 0;
+  const lent = m => /statement timeout|canceling statement|timed out|timeout/i.test(String(m||''));
   el('dn-go').disabled = true; el('dn-fourn').disabled = true; el('dn-fichier').disabled = true; el('dn-fermer').textContent = 'Arrêter';
   _dn.enCours = true; _dn.arret = false;
-  const stats = {articles:0, sansPrix:0}; let envoyes = 0, vus = 0, lot = [];
+  const stats = {articles:0, sansPrix:0}; let envoyes = 0, vus = 0, lot = [], fait = reprise ? reprise.fait : 0;
   const depart = reprise ? reprise.fait : 0;
-  const envoyer = async () => {
-    for(let essai = 1; ; essai++){
-      const {error} = await sb.rpc('catalogue_fournisseur_charger', {p_fournisseur: fid, p_import: imp, p_date: date, p_lignes: lot});
-      if(!error) break;
-      if(essai >= 3) throw new Error(error.message);
-      await new Promise(r=>setTimeout(r, 1500*essai));
+  const pause = ms => new Promise(r=>setTimeout(r, ms));
+  const envoyer = async (tout) => {                    // envoie le tampon par tranches de « taille » ; garde le reste si pas « tout »
+    while(lot.length && (tout || lot.length >= taille)){
+      const tranche = lot.slice(0, taille);
+      for(let essai = 1; ; essai++){
+        const {error} = await sb.rpc('catalogue_fournisseur_charger', {p_fournisseur: fid, p_import: imp, p_date: date, p_lignes: tranche.map(x=>x.a)});
+        if(!error) break;
+        if(lent(error.message) && taille > LOT_MIN){ taille = Math.max(LOT_MIN, Math.floor(taille/2)); reussites = 0; await pause(3000); break; }
+        if(essai >= (lent(error.message) ? 6 : 3)) throw new Error(error.message);
+        await pause((lent(error.message) ? 5000 : 1500) * essai);
+      }
+      if(tranche.length > taille){ continue; }        // taille réduite : on renvoie une tranche plus petite
+      lot = lot.slice(tranche.length); envoyes += tranche.length; fait = tranche[tranche.length-1].i;
+      if(++reussites >= 20 && taille < LOT_MAX){ taille = Math.min(LOT_MAX, taille*2); reussites = 0; }
+      ecrireMemo('lyneo-datanorm', {nom:_dn.nom, taille:_dn.taille, fournisseur:fid, import:imp, fait});
+      barre.style.width = Math.round(fait/Math.max(1,_dn.total)*100) + '%';
+      etat.innerHTML = `<div id="dn-progres">Envoi du tarif : ${fait.toLocaleString('fr-LU')} / ${_dn.total.toLocaleString('fr-LU')} articles…${taille < LOT_MAX ? ` <span class="muted">(base lente : lots de ${taille})</span>` : ''}</div>`;
     }
-    envoyes += lot.length; lot = [];
-    ecrireMemo('lyneo-datanorm', {nom:_dn.nom, taille:_dn.taille, fournisseur:fid, import:imp, fait:vus});
-    barre.style.width = Math.round(vus/Math.max(1,_dn.total)*100) + '%';
-    etat.innerHTML = `<div id="dn-progres">Envoi du tarif : ${vus.toLocaleString('fr-LU')} / ${_dn.total.toLocaleString('fr-LU')} articles…</div>`;
   };
   try{
     const source = _dn.lignesListe ? (function*(){ for(const x of _dn.lignesListe){ stats.articles++; yield x; } })() : dnArticles(_dn.bA, dnPrix(_dn.bP), stats);
@@ -1327,12 +1337,17 @@ async function datanormImporter(){
     for(const a of source){
       if(_dn.arret) break;
       vus = stats.articles; if(vus <= depart) continue;
-      lot.push(a); if(lot.length >= LOT){ await envoyer(); }
+      lot.push({a, i: vus}); if(lot.length >= taille){ await envoyer(false); }
     }
     vus = stats.articles;
-    if(_dn.arret){ _dn.enCours = false; el('dn-fermer').textContent = 'Fermer'; etat.innerHTML = `<div id="dn-arrete" class="vieux">Import arrêté à ${vus.toLocaleString('fr-LU')} articles. Relancez avec le même fichier pour reprendre.</div>`; return; }
-    if(lot.length) await envoyer();
-    const {data, error} = await sb.rpc('catalogue_fournisseur_terminer', {p_fournisseur: fid, p_import: imp, p_date: date});
+    if(_dn.arret){ _dn.enCours = false; el('dn-fermer').textContent = 'Fermer'; etat.innerHTML = `<div id="dn-arrete" class="vieux">Import arrêté à ${fait.toLocaleString('fr-LU')} articles. Relancez avec le même fichier pour reprendre.</div>`; return; }
+    if(lot.length) await envoyer(true);
+    let data = null, error = null;
+    for(let essai = 1; essai <= 4; essai++){
+      ({data, error} = await sb.rpc('catalogue_fournisseur_terminer', {p_fournisseur: fid, p_import: imp, p_date: date}));
+      if(!error || !lent(error.message)) break;
+      await pause(5000 * essai);
+    }
     if(error) throw new Error(error.message);
     ecrireMemo('lyneo-datanorm', null);
     _dn.enCours = false; const d = el('dialogue-datanorm'); if(d) d.remove();
@@ -1341,7 +1356,7 @@ async function datanormImporter(){
     _dn = null; chargerCatalogue();
   }catch(e){
     _dn.enCours = false; el('dn-fermer').textContent = 'Fermer';
-    etat.innerHTML = `<div id="dn-erreur" class="vieux">Import interrompu à ${envoyes ? (depart + envoyes).toLocaleString('fr-LU') : depart.toLocaleString('fr-LU')} articles : ${escHtml(e.message||String(e))}. Relancez avec le même fichier : l'import reprendra.</div>`;
+    etat.innerHTML = `<div id="dn-erreur" class="vieux">Import interrompu à ${fait.toLocaleString('fr-LU')} articles : ${escHtml(e.message||String(e))}. Relancez avec le même fichier : l'import reprendra.</div>`;
   }
 }
 // — import d'un fichier de prix fournisseur —
