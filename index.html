@@ -2,7 +2,7 @@
 <html lang="fr" spellcheck="true">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-16-1fdeb9d"/>
+<meta name="lyneo-build" content="BUILD:2026-12-16-6d9676d"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -3173,7 +3173,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-16-1fdeb9d';
+const APP_BUILD = 'BUILD:2026-12-16-6d9676d';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -17056,7 +17056,8 @@ function ouvrirChiffrage(devisId, cible){
   p.innerHTML = '<div style="display:flex;align-items:center;gap:10px;padding:8px 14px;background:#0b4f76;color:#fff;flex:0 0 auto">'
     + '<button class="btn btn-secondary btn-sm" id="chiffrage-retour" onclick="fermerChiffrage()"><i class="ti ti-arrow-left"></i> ' + (devisId ? 'Retour au devis' : 'Retour à l\'ERP') + '</button>'
     + '<strong style="font-size:14px"><i class="ti ti-calculator"></i> Chiffrage</strong>'
-    + '<span style="margin-left:auto;font-size:12px;opacity:.85">Enregistrez votre chiffrage avant de revenir.</span></div>'
+    + '<span style="margin-left:auto;font-size:12px;opacity:.85">Enregistrez votre chiffrage avant de revenir.</span>'
+    + '<button id="chiffrage-fermer-x" onclick="fermerChiffrage()" title="Fermer le chiffrage et revenir à l\'ERP (l\'ERP reste ouvert)" style="margin-left:8px;background:#fff;color:#0b4f76;border:0;border-radius:6px;padding:5px 12px;font-weight:700;font-size:13px;cursor:pointer">Fermer ✕</button></div>'
     + '<iframe id="chiffrage-cadre" title="Chiffrage" src="' + escHtml(src) + '" style="flex:1 1 auto;border:0;width:100%;background:#f1f5f9"></iframe>';
   document.body.appendChild(p);
   document.body.style.overflow = 'hidden';
@@ -17071,6 +17072,7 @@ async function fermerChiffrage(force){
   try{ if(typeof rafraichirPage === 'function') rafraichirPage(); }catch(e){}
   if(id){ closeModal(); await openDevisDetail(id); }                // la fiche montre les lignes, le total et l'approbation à jour
 }
+window.addEventListener('beforeunload', e=>{ if(el('chiffrage-panneau')){ e.preventDefault(); e.returnValue = ''; } });
 window.addEventListener('message', ev=>{ const f = el('chiffrage-cadre'); if(f && ev.source === f.contentWindow && ev.data && ev.data.t === 'chiffrage-fermer') fermerChiffrage(true); });
 async function enregistrerEtChiffrer(id){
   window._dvApresSauvegarde = 'chiffrer';
