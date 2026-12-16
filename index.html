@@ -2,7 +2,7 @@
 <html lang="fr" spellcheck="true">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-15-c62dd8a"/>
+<meta name="lyneo-build" content="BUILD:2026-12-16-895da73"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -3171,7 +3171,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-15-c62dd8a';
+const APP_BUILD = 'BUILD:2026-12-16-895da73';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -9290,6 +9290,61 @@ function pdfAnalyserYesss(pages){
   if(isFinite(tot.ht) && isFinite(tot.tva)) res.totaux = {ht:tot.ht, tva:tot.tva, ttc:isFinite(tot.ttc) ? tot.ttc : arr2(tot.ht + tot.tva)};
   return pdfFinirTaux(res);
 }
+// YESSS Electro — FACTURE en français (16/12/2026) : « No. Facture » | ligne : Quantité | Numéro d'article | (marque) | Prix | Par | unité | (Rabatt %) | Prix Net | Montant
+// La désignation est sur la ligne suivante ; « Montant » est parfois tronqué par le PDF (« 240,0 ») : on le vérifie avec quantité × prix net.
+function pdfAnalyserYesssFacture(pages){
+  const res = {fournisseur:'Yesss', libDoc:'Facture', lignes:[], erreurs:[], avert:[], doc:'', date:'', ref:'', bls:[], totaux:null};
+  let cur = null, fin = false, tot = {}, cmd = '';
+  const fermer = () => { if(cur){ cur.desc = cur.suite.length ? cur.suite.shift() : cur.desc; res.lignes.push(cur); cur = null; } };
+  const num = t => /^-?[\d.]+(,\d+)?$/.test(String(t||'').trim());
+  const euro = t => pdfMontant(String(t||'').replace(/€/g,'').trim());
+  pages.forEach(lignes=>{
+    if(fin) return;
+    const kE = lignes.findIndex(l=>l.it.some(i=>/^No\. Facture/i.test(i.s)) && l.it.some(i=>/^Date de Facturation/i.test(i.s)));
+    if(kE >= 0 && lignes[kE+1] && !res.doc){
+      const e = lignes[kE].it, v = lignes[kE+1].it;
+      const col = re => { const k = e.findIndex(i=>re.test(i.s)); if(k < 0) return ''; const a = e[k].x - 20, z = e[k+1] ? e[k+1].x - 20 : 1e9; return pdfJoindre(v.filter(i=>i.x >= a && i.x < z)).trim(); };
+      res.doc = col(/^No\. Facture/i); res.date = col(/^Date de Facturation/i); res.ref = col(/^Référence/i); cmd = col(/^Numéro de commande/i);
+    }
+    const k0 = lignes.findIndex(l=>l.it.some(i=>/^Quantité/i.test(i.s)) && l.it.some(i=>/^Numéro d'article/i.test(i.s)) && l.it.some(i=>/^Montant/i.test(i.s)));
+    if(k0 < 0) return;
+    const h = lignes[k0].it, xArt = (h.find(i=>/^Numéro d'article/i.test(i.s))||{x:99}).x, xPrix = (h.find(i=>/^Prix:?$/i.test(i.s))||{x:369}).x - 30;
+    const xRab = (h.find(i=>/^Rabatt/i.test(i.s))||{x:477}).x - 10, xNet = (h.find(i=>/^Prix Net/i.test(i.s))||{x:513}).x - 5;
+    for(let k = k0 + 1; k < lignes.length && !fin; k++){
+      const it = lignes[k].it, txt = pdfTexteLigne(lignes[k]), der = it[it.length-1], t0 = it[0];
+      if(/THIS IS A COPY/i.test(txt)) continue;                                                           // filigrane
+      if(/^Montant HT\s*:/i.test(txt)){ fermer(); tot.ht = euro(der.s); continue; }
+      if(/^[\d,.]+\s*%\s*(MwSt|TVA)\.?\s*:/i.test(txt)){ fermer(); tot.nbTva = (tot.nbTva||0) + 1; tot.tva = euro(der.s); continue; }
+      if(/^Montant TTC\s*:/i.test(txt)){ fermer(); tot.ttc = euro(der.s); fin = true; continue; }
+      if(/^Bon de Livraison\s*:/i.test(txt)){ fermer(); const m = /Bon de Livraison:?\s*(\S+)/i.exec(txt); if(m && !res.bls.some(b=>b.bl===m[1])) res.bls.push({bl:m[1], date:''}); continue; }
+      if(t0.x < 70 && !num(t0.s)){ fermer(); continue; }                                                 // pied de page (banque, adresse…)
+      if(t0.x < xArt - 5 && num(t0.s) && it[1] && Math.abs(it[1].x - xArt) < 8){
+        fermer();
+        const droite = it.filter(i=>i.x >= xPrix), marque = pdfJoindre(it.filter(i=>i.x > xArt + 40 && i.x < xPrix)).trim();
+        const lib = `Article ${it[1].s}`;
+        const nums = droite.filter(i=>num(i.s)), unites = droite.filter(i=>!num(i.s));
+        const rabI = droite.find(i=>num(i.s) && i.x >= xRab && i.x < xNet);
+        if(unites.length !== 1 || nums.length !== (rabI ? 5 : 4)){ res.erreurs.push(`${lib} : colonnes illisibles (${droite.map(i=>i.s).join(' ')})`); continue; }
+        const prixB = pdfMontant(nums[0].s), pe = pdfMontant(nums[1].s), pm = PDF_YESSS_PE[pe], rab = rabI ? pdfMontant(rabI.s) : 0, montant = pdfMontant(der.s);
+        if(!pm){ res.erreurs.push(`${lib} : unité de prix « ${nums[1].s} » inconnue (1, 100, 1.000)`); continue; }
+        if(!(rab >= 0 && rab < 100)){ res.erreurs.push(`${lib} : remise « ${rabI.s} » illisible`); continue; }
+        const q = pdfMontant(t0.s), net = prixB * (1 - rab / 100), calc = arr2(q * net / pe);
+        if(Math.abs(calc - montant) > 0.051){ res.erreurs.push(`${lib} : montant ${fmt(montant)} ≠ ${fmt(q)} × ${fmt(net)} / ${pe} = ${fmt(calc)} — lecture du PDF douteuse`); continue; }
+        cur = {pos: String(res.lignes.length + 1), code: it[1].s, desc: marque ? marque + ' ' + it[1].s : it[1].s, suite: [], han: '', q, ua: unites[0].s, prix: net, pm, eff: net, total: calc, tva: NaN, remise: rab > 0, marque};
+        continue;
+      }
+      if(cur && t0.x >= xArt - 5 && t0.x < xPrix && !it.some(i=>i.x >= xPrix)){                          // désignation (ligne suivante)
+        cur.suite.push((cur.marque && cur.suite.length === 0 ? cur.marque + ' ' : '') + txt); continue; }
+    }
+  });
+  fermer();
+  if(cmd) res.ref = (res.ref ? res.ref + ' — ' : '') + 'commande Yesss ' + cmd;
+  if(res.bls.length) res.ref += (res.ref ? ', ' : '') + res.bls.map(b=>'BL '+b.bl).join(', ');
+  if(tot.nbTva > 1){ res.erreurs.push('Plusieurs taux de TVA sur ce PDF : utilisez « Importer Excel »'); return res; }
+  if(isFinite(tot.ht) && isFinite(tot.tva)) res.totaux = {ht:tot.ht, tva:tot.tva, ttc:isFinite(tot.ttc) ? tot.ttc : arr2(tot.ht + tot.tva)};
+  if(res.totaux){ const somme = arr2(res.lignes.reduce((t,l)=>t + l.total, 0)); if(Math.abs(somme - res.totaux.ht) > 0.05) res.erreurs.push(`Somme des lignes ${fmt(somme)} ≠ Montant HT ${fmt(res.totaux.ht)} — une ligne n'a pas été lue`); }
+  return pdfFinirTaux(res);
+}
 // CARL METTLER (groupe Bruder) — facture et bon de livraison (26/11/2026)
 const METTLER_COMPTE = '028259';                 // n° de client de LYNEO chez Carl Mettler (le PDF de la facture ne nomme pas le fournisseur)
 const pdfBlNorm = t => String(t||'').replace(/\s+/g,'');
@@ -9741,6 +9796,7 @@ const PDF_FORMATS = [
   {nom:'Carl Mettler', four:/mettler/i, reconnait: txt => /bruder-gruppe/i.test(txt) && /N° document/.test(txt) && /Montant net/.test(txt) && /N° de livraison/.test(txt) && !/MINUSINES/i.test(txt), analyser: pdfAnalyserMettlerFacture},
   {nom:'Carl Mettler', four:/mettler/i, reconnait: txt => /carl-mettler/i.test(txt) && /Bordereau de/.test(txt) && /N° de livraison/.test(txt) && /Livr/.test(txt), analyser: pdfAnalyserMettlerBL},
   {nom:'Yesss', four:/yesss/i, reconnait: txt => /YESSS/i.test(txt) && /Artikelnummer/i.test(txt) && /(Auftragsnummer|Angebotsnummer)/i.test(txt) && /Netto\s*:/i.test(txt), analyser: pdfAnalyserYesss},
+  {nom:'Yesss', four:/yesss/i, reconnait: txt => /YESSS/i.test(txt) && /No\. Facture/i.test(txt) && /Numéro d'article/i.test(txt) && /Montant HT\s*:/i.test(txt), analyser: pdfAnalyserYesssFacture},
   {nom:'Berner', four:/berner/i, reconnait: txt => /Berner/i.test(txt) && /berner\.lu/i.test(txt) && /Code Article/.test(txt) && /Montant Net HT/.test(txt), analyser: pdfAnalyserBerner},
   {nom:'DSL', four:/\bdsl\b/i, reconnait: txt => /FACTURE\s+N[r°o]\.?\s*:/i.test(txt) && /bp\s*1371\s*L-1013\s*Luxembourg/i.test(txt) && /Total hors TVA/i.test(txt) && /Ecotrel/i.test(txt), analyser: pdfAnalyserDsl},
   {nom:'Luxfleet', four:/lux\s*-?\s*fleet/i, reconnait: txt => /LUXFLEET SARL/i.test(txt) && /luxfleet\.lu/i.test(txt) && /Désignation/.test(txt) && /Montant net/.test(txt) && /N°\s*Doc/.test(txt), analyser: pdfAnalyserLuxfleet},
@@ -16993,6 +17049,34 @@ async function dvAfficherApprobation(d){
   const h = (document.querySelector('#modal-container .modal-header h3')); if(!h || el('dv-appro-etat')) return;
   const html = (d.chiffre ? '<span class="badge badge-envoye" id="dv-chiffre-etat" style="margin-left:8px"><i class="ti ti-calculator"></i> Chiffré</span>' : '') + (e ? ' '+badgeApprobationDevisHtml(e) : '');
   if(html.trim()) h.insertAdjacentHTML('beforeend', ' <span id="dv-badges-chiffrage" style="font-size:12px;font-weight:600">'+html+'</span>');
+  if(d.chiffre) await dvAfficherMargeInterne(d);
+}
+// 16/12 : marge du chiffrage, INTERNE — affichée seulement dans la fiche (écran) ; jamais dans le PDF, l'Excel ou l'e-mail du client
+async function dvAfficherMargeInterne(d){
+  if(el('dv-marge-interne')) return;
+  let s = null, seuils = {mn:10, mb:25};
+  try{
+    const r = await sb.rpc('chiffrage_synthese', {p_devis: d.id});
+    if(r.error) return;
+    s = Array.isArray(r.data) ? r.data[0] : r.data;
+    const pr = await sb.from('parametres_app').select('valeur_json').eq('cle','chiffrage').maybeSingle();
+    const v = pr && pr.data && pr.data.valeur_json || {};
+    if(isFinite(Number(v.marge_nette_min))) seuils.mn = Number(v.marge_nette_min); if(isFinite(Number(v.marge_brute_cible))) seuils.mb = Number(v.marge_brute_cible);
+  }catch(e){ return; }
+  if(!s || !Number(s.nb_lignes)) return;
+  const pct = x => x==null || !isFinite(Number(x)) ? '—' : Number(x).toLocaleString('fr-LU',{minimumFractionDigits:1, maximumFractionDigits:1}) + ' %';
+  const mn = Number(s.marge_nette), mb = Number(s.marge_brute);
+  const coul = !isFinite(mn) ? 'var(--gray-5)' : mn < seuils.mn ? 'var(--red)' : mb < seuils.mb ? 'var(--orange)' : 'var(--green)';
+  const app = d.approbation_statut==='approuve' && d.approuve_marge_nette!=null ? Number(d.approuve_marge_nette) : null;
+  const ecart = app!=null && isFinite(mn) && Math.abs(app - mn) >= 0.05;
+  const zone = document.querySelector('#modal-container .modal-body'); if(!zone) return;
+  zone.insertAdjacentHTML('afterbegin', `<div id="dv-marge-interne" class="no-print" data-interne="1" style="display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;border:1px dashed var(--gray-3);border-radius:var(--radius);padding:8px 12px;margin-bottom:12px;font-size:12.5px;background:var(--gray-1,#f8fafc)">
+    <span title="Information interne : n'apparaît jamais sur le PDF, l'Excel ni l'e-mail envoyés au client"><i class="ti ti-lock"></i> <strong>Interne</strong></span>
+    <span>Prix de revient <strong>${escHtml(fmt(Number(s.prix_revient)||0))} €</strong></span>
+    <span>Marge brute <strong>${escHtml(pct(mb))}</strong></span>
+    <span>Marge nette <strong id="dv-marge-nette" style="color:${coul}">${escHtml(pct(mn))}</strong></span>
+    ${app!=null ? `<span style="color:var(--gray-5)">approuvée à ${escHtml(pct(app))}${ecart ? ' <strong style="color:var(--orange)">(a changé depuis)</strong>' : ''}</span>` : ''}
+    <button class="btn btn-ghost btn-sm" style="margin-left:auto" onclick="closeModal();ouvrirChiffrage('${escHtml(String(d.id))}')"><i class="ti ti-calculator"></i> Détail</button></div>`);
 }
 async function openDevisModal(d=null, copie=null){
   _dvCopieDe = copie ? (copie.numero || '—') : null;
