@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="fr">
 <head>
-<meta name="lyneo-build" content="BUILD:2026-12-16-6ccaf4a">
+<meta name="lyneo-build" content="BUILD:2026-12-16-623f7fe">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LYNEO — Chiffrage</title>
@@ -97,7 +97,7 @@ kbd{background:var(--g2);border:1px solid var(--g3);border-radius:4px;padding:0 
 <div class="toasts" id="toasts"></div>
 <script>
 'use strict';
-const BUILD_CHIFFRAGE = '2026-12-16-6ccaf4a';
+const BUILD_CHIFFRAGE = '2026-12-16-623f7fe';
 // ── Bloc de session copié de l'ERP (index.html) : même compte, même stockage, mêmes onglets ──
 const SUPA_URL = 'https://uhqbdbxfpiinihfilcpe.supabase.co';
 const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVocWJkYnhmcGlpbmloZmlsY3BlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI1MzU4ODQsImV4cCI6MjA5ODExMTg4NH0.b7seaNoLiQH9N0JyUGJJTq4Uu87VDr3aC1q4PAjUNuE';
@@ -1153,6 +1153,12 @@ async function catalogueAlimenter(){
   chargerCatalogue();
 }
 
+// fournisseurs de matériel : ni inactifs, ni collaborateurs (fournisseurs créés pour les notes de frais)
+async function fournisseursMateriel(){
+  let r = await sb.from('fournisseurs').select('id,nom,actif,employe_id').order('nom');
+  if(r.error) r = await sb.from('fournisseurs').select('id,nom,actif').order('nom');
+  return (r.data||[]).filter(f=>f.actif!==false && !f.employe_id);
+}
 // — import d'un tarif DATANORM 4 (fichier .zip du fournisseur : DATANORM.001 + DATPREIS.001) —
 const JSZIP_URL = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js', JSZIP_SRI = 'sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG';
 function chargerJSZip(){
@@ -1205,8 +1211,8 @@ const lireMemo = k => { try{ return JSON.parse(localStorage.getItem(k)||'null');
 const ecrireMemo = (k, v) => { try{ v==null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); }catch(e){} };
 let _dn = null;
 async function datanormDialogue(){
-  const {data:fs} = await sb.from('fournisseurs').select('id,nom,actif').order('nom');
-  const liste = (fs||[]).filter(f=>f.actif!==false);
+  const fs = await fournisseursMateriel();
+  const liste = fs;
   const v = document.createElement('div'); v.className = 'voile'; v.id = 'dialogue-datanorm';
   v.innerHTML = `<div class="boite"><h2>Importer un tarif fournisseur</h2>
     <p class="aide"><strong>Datanorm</strong> : fichier .zip du fournisseur (DATANORM.001 + DATPREIS.001), ex. Carl Mettler. <strong>Liste de prix Excel Minusines</strong> (« PREISLISTE MINUSINES », .xlsx). Le module lit <strong>votre prix net</strong>, l'EAN, l'unité, les suppléments fixes et le poids de cuivre des câbles, puis envoie le tarif à la base par lots de 1 000. Un tarif complet (≈ 1 million d'articles) prend une vingtaine de minutes : laissez la page ouverte. En cas de coupure, relancez avec le même fichier : l'import reprend où il s'était arrêté.</p>
@@ -1374,8 +1380,8 @@ function lireFichierPrix(rows){
   return null;
 }
 async function catalogueDialogueImport(){
-  const {data:fs} = await sb.from('fournisseurs').select('id,nom,actif').order('nom');
-  const liste = (fs||[]).filter(f=>f.actif!==false);
+  const fs = await fournisseursMateriel();
+  const liste = fs;
   const v = document.createElement('div'); v.className = 'voile'; v.id = 'dialogue-import-cat';
   v.innerHTML = `<div class="boite"><h2>Importer un fichier de prix</h2>
     <p class="aide">Formats reconnus : « Historique des articles » Minusines (Excel) ; Excel simple avec au moins les colonnes <em>Désignation</em> et <em>Prix</em> (et si possible <em>Référence</em>, <em>Unité</em>). Les prix « pour 100 / pour 1000 » sont ramenés à l'unité. Un prix saisi à la main n'est jamais écrasé ; un fichier plus ancien n'écrase pas un prix plus récent.</p>
