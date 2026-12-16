@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="fr">
 <head>
-<meta name="lyneo-build" content="BUILD:2026-12-16-e40af01">
+<meta name="lyneo-build" content="BUILD:2026-12-16-fcfbbb4">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LYNEO — Chiffrage</title>
@@ -97,7 +97,7 @@ kbd{background:var(--g2);border:1px solid var(--g3);border-radius:4px;padding:0 
 <div class="toasts" id="toasts"></div>
 <script>
 'use strict';
-const BUILD_CHIFFRAGE = '2026-12-16-e40af01';
+const BUILD_CHIFFRAGE = '2026-12-16-fcfbbb4';
 // ── Bloc de session copié de l'ERP (index.html) : même compte, même stockage, mêmes onglets ──
 const SUPA_URL = 'https://uhqbdbxfpiinihfilcpe.supabase.co';
 const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVocWJkYnhmcGlpbmloZmlsY3BlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI1MzU4ODQsImV4cCI6MjA5ODExMTg4NH0.b7seaNoLiQH9N0JyUGJJTq4Uu87VDr3aC1q4PAjUNuE';
@@ -324,6 +324,7 @@ function fusionParam(v){
   ['majorations','coefficients'].forEach(k=>{ Object.keys(o[k]).forEach(c=>{ const x = v[k] && v[k][c]; if(x!==undefined && x!==null && x!=='' && isFinite(Number(x))) o[k][c] = Number(x); }); });
   o.approbateur_email = v.approbateur_email ? String(v.approbateur_email).toLowerCase() : null;
   o.approbation_depuis = v.approbation_depuis || null;
+  o.marques_preferees = Array.isArray(v.marques_preferees) ? v.marques_preferees.map(x=>String(x||'').trim().toUpperCase()).filter(Boolean) : [];
   o.cours_cuivre = (v.cours_cuivre!==null && v.cours_cuivre!=='' && v.cours_cuivre!==undefined && isFinite(Number(v.cours_cuivre)) && Number(v.cours_cuivre)>0) ? Number(v.cours_cuivre) : null;
   return o;
 }
@@ -1046,6 +1047,46 @@ const prixVieux = d => { const t = new Date(d); return !isNaN(t) && (Date.now() 
 const ORIGINE = {commande:'Commande', facture:'Facture', import:'Fichier fournisseur', manuel:'Saisi'};
 function bandeauCatalogue(){ return `<div class="carte al-orange" id="bandeau-catalogue" style="border-color:#fdba74"><strong>Script à exécuter.</strong>
   Le catalogue a besoin de <code>migration-catalogue-1.sql</code> (Supabase → projet ERP → SQL Editor). Le chiffrage fonctionne sans lui, mais sans propositions d'articles.</div>`; }
+
+// ══ Familles LYNEO (16/12) — mêmes règles que public.catalogue_famille_auto (SQL), testées ensemble ══
+const FAMILLES = [['PRISES','Prises & interrupteurs'],['ECLAIRAGE','Éclairage'],['CABLES','Câbles & fils'],['PROTECTION','Protection (disjoncteurs, différentiels…)'],
+  ['TABLEAUX','Tableaux & coffrets'],['GAINES','Gaines, boîtes & cheminements'],['RACCORDEMENT','Raccordement (bornes, cosses…)'],['RESEAU','Réseau & data'],
+  ['INCENDIE','Éclairage de sécurité & incendie (BAES, détecteurs de fumée)'],['SECURITE','Alarme & vidéosurveillance'],['DOMOTIQUE','Domotique, détecteurs & KNX'],['IRVE','Bornes de recharge'],['PV','Photovoltaïque'],
+  ['CHAUFFAGE','Chauffage & ventilation'],['SAT','TV / SAT'],['INDUSTRIE','Industrie & automatisme'],['DIVERS','Divers'],
+  ['OUTILLAGE','Outillage'],['ELECTROMENAGER','Électroménager'],['MULTIMEDIA','Multimédia grand public'],['FRAIS','Frais & prestations']];
+const FAMILLE_LIB = Object.fromEntries(FAMILLES);
+const FAMILLES_EXCLUES_DEFAUT = ['OUTILLAGE','ELECTROMENAGER','MULTIMEDIA','FRAIS','PV','SECURITE','SAT'];   // réponse de Jonathan (16/12/2026) : PV, alarme, TV/SAT non ; industrie et bornes de recharge oui
+const normCat = t => String(t||'').toLowerCase().replace(/ø/g,'o').replace(/ß/g,'s').replace(/œ/g,'o').replace(/æ/g,'a').normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/\s+/g,' ').trim();
+const FAM_REGLES = [
+  ['IRVE', /(wallbox|ladestation|ladekabel|ladesaule|e-mobil|borne de recharge|recharge vehicule)/],
+  ['PV', /(photovolta|solarmodul|wechselrichter|onduleur|stringbox|dachhaken|solarleitung|(^|[^a-z0-9_])pv-)/],
+  ['SAT', /((^|[^a-z0-9_])sat($|[^a-z0-9_])|antenne|koax|multischalter|(^|[^a-z0-9_])lnb($|[^a-z0-9_])|tv-dose)/],
+  ['INCENDIE', /(notleuchte|sicherheitsleuchte|rettungszeichen|notlicht|fluchtweg|(^|[^a-z0-9_])baes($|[^a-z0-9_])|rauchmelder|rauchwarnmelder|brandmelder|detecteur de fumee|eclairage de securite)/],
+  ['SECURITE', /(alarm|kamera|camera|einbruch|videouberwachung|zutrittskontroll)/],
+  ['DOMOTIQUE', /((^|[^a-z0-9_])knx($|[^a-z0-9_])|(^|[^a-z0-9_])eib($|[^a-z0-9_])|aktor|tastsensor|bewegungsmelder|prasenzmelder|smart home|(^|[^a-z0-9_])dali($|[^a-z0-9_])|zigbee|domotique|detecteur de (mouvement|presence))/],
+  ['RESEAU', /(rj45|netzwerk|patchkabel|patchpanel|(^|[^a-z0-9_])switch($|[^a-z0-9_])|(^|[^a-z0-9_])lwl($|[^a-z0-9_])|glasfaser|cat\.? ?[5-8]|keystone|datendose|serverschrank|netzwerkschrank|(^|[^a-z0-9_])router($|[^a-z0-9_])|access point|fibre optique)/],
+  ['PROTECTION', /(ls-schalter|leitungsschutz|fi-schalter|fi\/ls|fehlerstrom|(^|[^a-z0-9_])rcbo($|[^a-z0-9_])|uberspannung|blitzstrom|sicherung|schmelzeinsatz|neozed|diazed|schutzschalter|motorschutz|installationsschutz|lasttrennschalter|lastumschalter|leistungsschalter|lastschalter|hauptschalter|(^|[^a-z0-9_])schutz($|[^a-z0-9_])|treppenlicht|stromstoss|zeitschaltuhr|disjoncteur|differentiel|parafoudre|fusible|contacteur|telerupteur|minuterie)/],
+  ['PRISES', /(steckdose|schuko|wechselschalter|kreuzschalter|serienschalter|ausschalter|taster|dimmer|wippe|rahmen|abdeckung|zentralplatte|schalter|(^|[^a-z0-9_])jung($|[^a-z0-9_])|(^|[^a-z0-9_])gira($|[^a-z0-9_])|berker|merten|(^|[^a-z0-9_])niko($|[^a-z0-9_])|busch-jaeger|(^|[^a-z0-9_])peha($|[^a-z0-9_])|(^|[^a-z0-9_])prise|interrupteur|poussoir|variateur|enjoliveur|va-et-vient)/],
+  ['TABLEAUX', /(sammelschiene|phasenschiene|hutschiene|jeu de barres|(^|[^a-z0-9_])peigne|rail din)/],
+  ['RACCORDEMENT', /(klemme|kabelschuh|aderendhulse|verbinder|(^|[^a-z0-9_])wago($|[^a-z0-9_])|presshulse|quetsch|(^|[^a-z0-9_])borne|(^|[^a-z0-9_])cosse|(^|[^a-z0-9_])embout|domino)/],
+  ['GAINES', /(rohr|(^|[^a-z0-9_])dose($|[^a-z0-9_])|dose |kanal|rinne|schelle|kabelbinder|verschraubung|(^|[^a-z0-9_])gaine|(^|[^a-z0-9_])boite|goulotte|chemin de cable|collier|abzweig|(^|[^a-z0-9_])tube irl)/],
+  ['TABLEAUX', /(verteiler|zahlerschrank|schaltschrank|gehause|sammelschiene|phasenschiene|hutschiene|coffret|tableau|armoire|jeu de barres|(^|[^a-z0-9_])peigne|rail din)/],
+  ['ECLAIRAGE', /(leuchte|lampe|(^|[^a-z0-9_])led|strahler|downlight|(^|[^a-z0-9_])spot|leuchtmittel|leuchtstoff|led-panel|led panel|panneau led|luminaire|ampoule|projecteur|hublot|reglette|eclairage|lichtband)/],
+  ['CABLES', /(leitung|kabel|(^|[^a-z0-9_])nym|(^|[^a-z0-9_])nyy|(^|[^a-z0-9_])h07|(^|[^a-z0-9_])h05|nhxmh|n2xh|litze|(^|[^a-z0-9_])cable|fil rigide|fil souple|(^|[^a-z0-9_])xvb|(^|[^a-z0-9_])exvb)/],
+  ['CHAUFFAGE', /(heiz|thermostat|konvektor|warmwasser|boiler|lufter|ventilator|chauffage|radiateur|ventilation|(^|[^a-z0-9_])vmc($|[^a-z0-9_])|raumregler)/]];
+const FAM_GROUPE = {'02':'CABLES','03':'ECLAIRAGE','04':'INDUSTRIE','05':'SAT','07':'PV','08':'SECURITE','09':'RESEAU','12':'IRVE'};
+function familleAuto(des, groupe){
+  const g = String(groupe||'').trim(), t = ' ' + normCat(des) + ' ';
+  if(g==='11') return 'OUTILLAGE'; if(g==='06') return 'ELECTROMENAGER'; if(g==='10') return 'MULTIMEDIA'; if(g==='13' || g==='99') return 'FRAIS';
+  for(const [f, re] of FAM_REGLES){
+    if(f==='PRISES' && g==='04' && !/(steckdose|schuko|(^|[^a-z0-9_])prise|interrupteur)/.test(t) && /(schalter|taster|wippe|rahmen|abdeckung)/.test(t)) return 'INDUSTRIE';  // groupe 04 : appareillage industriel
+    if(re.test(t)) return f; }
+  return FAM_GROUPE[g] || 'DIVERS';
+}
+// Désignation LYNEO proposée en français à partir du texte allemand du fournisseur (modifiable ensuite)
+const DICO_FR = [['SCHUKO-Steckdose','prise SCHUKO',false],['Steckdosen?','prise',false],['Wechselschalter','interrupteur va-et-vient',false],['Kreuzschalter','interrupteur permutateur',false],['Serienschalter','interrupteur double',false],['Ausschalter','interrupteur simple',false],['Taster','poussoir',false],['Dimmer','variateur',false],['Schalter','interrupteur',false],['Abdeckrahmen','plaque',false],['Rahmen','plaque',false],['Abdeckung','enjoliveur',false],['Wippe','enjoliveur',false],['Einsatz','mécanisme',false],['Leitungsschutzschalter','disjoncteur',false],['LS-Schalter','disjoncteur',false],['FI-Schalter','interrupteur différentiel',false],['Fehlerstromschutzschalter','interrupteur différentiel',false],['Überspannungsschutz','parafoudre',false],['Sicherung','fusible',false],['Schütz','contacteur',false],['Kleinverteiler','coffret',false],['Verteiler','tableau',false],['Abzweigdose','boîte de dérivation',false],['Unterputzdose','boîte d\'encastrement',false],['Hohlwanddose','boîte cloison creuse',false],['Dose','boîte',false],['Kabelkanal','goulotte',false],['Kabelrinne','chemin de câbles',false],['Kabelbinder','collier',false],['Rohr','gaine',false],['Kabelschuh','cosse',false],['Presskabelschuh','cosse à sertir',false],['Aderendhülse','embout',false],['Verbindungsklemme','borne de connexion',false],['Klemme','borne',false],['Mantelleitung','câble',false],['Aderleitung','fil',false],['Leitung','câble',false],['Kabel','câble',false],['Leuchte','luminaire',false],['Einbaustrahler','spot encastré',false],['Strahler','projecteur',false],['Leuchtmittel','ampoule',false],['Lampe','lampe',false],['Notleuchte','BAES',false],['Sicherheitsleuchte','BAES',false],['Bewegungsmelder','détecteur de mouvement',false],['Präsenzmelder','détecteur de présence',false],['Rauchwarnmelder','détecteur de fumée',false],['Rauchmelder','détecteur de fumée',false],['Melder','détecteur',false],['Unterputz','encastré',false],['Aufputz','apparent',false],['UP','encastré',true],['AP','apparent',true],['weiß','blanc',false],['WS','blanc',true],['schwarz','noir',false],['SW','noir',true],['grau','gris',false],['GR','gris',true],['verz','zingué',false]].sort((x,y)=>y[0].length-x[0].length).map(([m, fr, casse])=>[new RegExp('(?<![\\p{L}\\p{N}])' + m + '(?![\\p{L}\\p{N}])', casse ? 'gu' : 'giu'), fr]);
+function designationFr(t){ let s = String(t||''); for(const [re, fr] of DICO_FR) s = s.replace(re, fr); s = s.replace(/(\d)\s?qmm(?![a-z])/gi, '$1 mm²').replace(/(\d)f(?![\p{L}\p{N}])/gu, '$1 postes'); return s.replace(/\s+/g,' ').trim(); }
+function optionsFamilles(sel, vide){ return (vide ? `<option value="">${escHtml(vide)}</option>` : '') + FAMILLES.map(([c,l])=>`<option value="${c}" ${c===sel?'selected':''}>${escHtml(l)}</option>`).join(''); }
 // — recherche pendant la saisie d'une désignation —
 let _ac = null, _acJeton = 0, _acTimer = null;
 function acFermer(){ if(_ac && _ac.box) _ac.box.remove(); _ac = null; }
@@ -1068,7 +1109,7 @@ async function acChercher(inp, r){
     <div class="m">${a.tarif ? '<span class="badge b-gris">tarif</span> ' : ''}${a.prix_achat!=null ? `${escHtml(fmtN(prixAvecCuivre(a)))} € / ${escHtml(a.unite||'u')}` : 'sans prix'}${a.cu_kg_unite!=null && num(a.cu_kg_unite)>0 ? (P.cours_cuivre==null ? ' <span class="vieux">+ cuivre</span>' : ' (cuivre compris)') : ''}${a.metal_variable ? ' <span class="vieux">+ métal</span>' : ''}${a.fournisseur ? ' · '+escHtml(a.fournisseur) : ''}${a.ref_fournisseur ? ' · réf. '+escHtml(a.ref_fournisseur) : ''}${a.date_prix ? ` · <span class="${prixVieux(a.date_prix)?'vieux':''}">prix du ${escHtml(new Date(a.date_prix).toLocaleDateString('fr-LU'))}</span>` : ''}${a.temps_pose_h!=null ? ' · pose '+escHtml(fmtN(a.temps_pose_h))+' h' : ''}${a.nb_fournisseurs>1 ? ' · '+a.nb_fournisseurs+' fournisseurs' : ''}</div></div>`).join('');
   box.addEventListener('mousedown', e=>{ const it = e.target.closest('.ac-it'); if(!it) return; e.preventDefault(); acChoisir(Number(it.dataset.i)); });
   document.body.appendChild(box);
-  _ac = {inp, k: r._k, items: data, idx: -1, box};
+  _ac = {inp, k: r._k, items: data, idx: -1, box, q};
 }
 function acDeplacer(d){ if(!_ac) return; const n = _ac.items.length; _ac.idx = (_ac.idx + d + n + (_ac.idx<0 && d<0 ? 1 : 0)) % n;
   _ac.box.querySelectorAll('.ac-it').forEach((x,i)=>x.classList.toggle('on', i===_ac.idx)); const on = _ac.box.querySelector('.ac-it.on'); if(on && on.scrollIntoView) on.scrollIntoView({block:'nearest'}); }
@@ -1080,12 +1121,15 @@ function supplementCuivre(a){
 }
 const prixAvecCuivre = a => a.prix_achat==null ? null : Math.round((num(a.prix_achat) + supplementCuivre(a).montant)*10000)/10000;
 async function acChoisir(i){
-  if(!_ac) return; const a = Object.assign({}, _ac.items[i]); const r = trouver(_ac.k); acFermer(); if(!a || !r) return;
-  if(!a.article_id && a.tarif){                       // article du tarif fournisseur : il entre dans votre catalogue
-    const {data, error} = await sb.rpc('catalogue_activer', {p_fournisseur: a.fournisseur_id, p_ref: a.ref_fournisseur});
-    if(error){ showToast('Article non ajouté au catalogue : ' + error.message, 'error'); return; }
-    a.article_id = data;
+  if(!_ac) return; const a = Object.assign({}, _ac.items[i]); const r = trouver(_ac.k); const q = _ac.q; acFermer(); if(!a || !r) return;
+  if(!a.article_id && a.tarif){                       // article du tarif fournisseur : il entre dans votre catalogue, avec un nom LYNEO en français
+    const nomFr = designationFr(a.designation);
+    let res = await sb.rpc('catalogue_activer', {p_fournisseur: a.fournisseur_id, p_ref: a.ref_fournisseur, p_designation: nomFr, p_famille: a.famille || familleAuto(a.designation, '')});
+    if(res.error && /catalogue_activer|function/i.test(res.error.message)) res = await sb.rpc('catalogue_activer', {p_fournisseur: a.fournisseur_id, p_ref: a.ref_fournisseur});   // sans migration-catalogue-7
+    if(res.error){ showToast('Article non ajouté au catalogue : ' + res.error.message, 'error'); return; }
+    a.article_id = res.data; a.designation = nomFr;
   }
+  if(a.article_id && q) sb.rpc('catalogue_apprendre', {p_q: q, p_article: a.article_id}).then(()=>{}, ()=>{});   // la recherche apprend (sans bloquer)
   r.designation = a.designation; r.unite = a.unite || r.unite || 'u'; r.article_id = a.article_id;
   if(a.prix_achat!=null) r.prix_achat = prixAvecCuivre(a);
   const cu = supplementCuivre(a);
@@ -1097,7 +1141,7 @@ async function acChoisir(i){
   if(a.date_prix && prixVieux(a.date_prix)) showToast('Prix d\'achat du ' + new Date(a.date_prix).toLocaleDateString('fr-LU') + ' : à vérifier (plus de 6 mois).', 'warn');
 }
 // — page Catalogue —
-let _catQ = '';
+let _catQ = '', _catF = {famille:'', fournisseur:'', origine:'', tri:''}, _catV7 = true;
 async function pageCatalogue(){
   el('app').innerHTML = `<div id="cat-bandeau"></div><div class="carte">
     <div class="barre"><h1 style="margin-right:auto">Catalogue d'articles</h1>
@@ -1106,23 +1150,37 @@ async function pageCatalogue(){
       <button class="btn sm" id="btn-cat-import" onclick="catalogueDialogueImport()">📥 Importer un fichier de prix</button>
       <button class="btn sm" id="btn-cat-datanorm" onclick="datanormDialogue()" title="Tarif complet d'un fournisseur : Datanorm (.zip, Carl Mettler…) ou liste de prix Excel Minusines">📦 Importer un tarif fournisseur</button>
     </div>
+    <div class="barre" id="cat-filtres" style="gap:8px;flex-wrap:wrap;margin:-4px 0 8px">
+      <select id="cat-f-famille" title="Famille">${optionsFamilles(_catF.famille, 'Toutes les familles')}</select>
+      <select id="cat-f-fournisseur" title="Fournisseur"><option value="">Tous les fournisseurs</option></select>
+      <select id="cat-f-origine" title="Origine"><option value="">Mes articles + tarifs</option><option value="mes" ${_catF.origine==='mes'?'selected':''}>Mes articles seulement</option><option value="tarif" ${_catF.origine==='tarif'?'selected':''}>Tarifs fournisseurs seulement</option></select>
+      <select id="cat-f-tri" title="Ordre"><option value="">Pertinence</option><option value="prix" ${_catF.tri==='prix'?'selected':''}>Prix croissant</option><option value="designation" ${_catF.tri==='designation'?'selected':''}>Désignation</option><option value="date" ${_catF.tri==='date'?'selected':''}>Prix les plus récents</option></select>
+      <span id="cat-v7"></span></div>
     <p class="muted">Prix d'achat par fournisseur (le plus récent ; le moins cher est proposé dans le chiffrage). <span class="vieux">En orange</span> : prix de plus de 6 mois, à vérifier. Le temps de pose se saisit ici une fois et se reprend dans chaque chiffrage.</p>
     <div id="cat-bilan"></div><div id="cat-res">Chargement…</div></div>`;
   let tm = null;
   el('cat-q').addEventListener('input', ()=>{ clearTimeout(tm); tm = setTimeout(()=>{ _catQ = el('cat-q').value; chargerCatalogue(); }, 250); });
+  ['famille','fournisseur','origine','tri'].forEach(k=>el('cat-f-'+k).addEventListener('change', ()=>{ _catF[k] = el('cat-f-'+k).value; chargerCatalogue(); }));
+  fournisseursMateriel().then(fs=>{ const s = el('cat-f-fournisseur'); if(!s) return;
+    s.innerHTML = '<option value="">Tous les fournisseurs</option>' + fs.map(f=>`<option value="${escHtml(f.id)}" ${String(f.id)===_catF.fournisseur?'selected':''}>${escHtml(f.nom)}</option>`).join(''); });
   chargerCatalogue();
 }
 async function chargerCatalogue(){
   const box = el('cat-res'); if(!box) return;
   const LIM = 200;
-  const {data, error} = await sb.rpc('catalogue_rechercher', {p_q: _catQ||'', p_limite: LIM});
+  const filtre = _catF.famille || _catF.fournisseur || _catF.origine || _catF.tri;
+  let {data, error} = await sb.rpc('catalogue_rechercher', filtre ? {p_q: _catQ||'', p_limite: LIM, p_famille: _catF.famille||null, p_fournisseur: _catF.fournisseur||null, p_origine: _catF.origine||null, p_tri: _catF.tri||null} : {p_q: _catQ||'', p_limite: LIM});
+  if(error && filtre && /catalogue_rechercher|function|schema cache/i.test(error.message)){         // migration-catalogue-7 pas encore exécutée
+    _catV7 = false; ({data, error} = await sb.rpc('catalogue_rechercher', {p_q: _catQ||'', p_limite: LIM})); }
+  const v7 = el('cat-v7'); if(v7) v7.innerHTML = _catV7 ? '' : '<span class="badge b-orange" id="cat-v7-manque" title="Exécutez migration-catalogue-7.sql dans Supabase (projet ERP)">Filtres et familles : script migration-catalogue-7 à exécuter</span>';
   if(error){
     if(erreurCatalogue(error)){ _catOk = false; el('cat-bandeau').innerHTML = bandeauCatalogue(); box.innerHTML = ''; ['btn-cat-achats','btn-cat-import','btn-cat-datanorm'].forEach(i=>{ const b = el(i); if(b) b.disabled = true; }); return; }
     box.innerHTML = `<p class="al-rouge alerte-box">Lecture impossible : ${escHtml(error.message)}</p>`; return; }
   _catOk = true;
-  if(!data || !data.length){ box.innerHTML = `<p class="muted" id="cat-vide">${_catQ ? 'Aucun article trouvé.' : 'Catalogue vide : cliquez sur « Alimenter depuis les achats » pour le créer à partir de vos commandes et factures fournisseurs.'}</p>`; return; }
-  box.innerHTML = `<table class="liste" id="table-catalogue"><thead><tr><th>Désignation</th><th>Réf. fournisseur</th><th>Fournisseur</th><th>Unité</th><th style="text-align:right">Prix d'achat</th><th>Date du prix</th><th>Origine</th><th style="text-align:right" title="Temps de pose LYNEO pour une unité, en heures">Temps de pose (h)</th></tr></thead><tbody>
-    ${data.map(a=>`<tr data-art="${escHtml(a.article_id||'')}" ${a.tarif ? `data-tarif="${escHtml(a.ref_fournisseur)}"` : ''}><td>${a.tarif ? '<span class="badge b-gris">tarif</span> ' : ''}${escHtml(a.designation)}${a.nb_fournisseurs>1 ? ` <span class="badge b-bleu">${a.nb_fournisseurs} fournisseurs</span>` : ''}${a.cu_kg_unite!=null && num(a.cu_kg_unite)>0 ? ' <span class="badge b-orange" title="Prix hors supplément cuivre">+ cuivre</span>' : ''}</td>
+  if(!data || !data.length){ box.innerHTML = `<p class="muted" id="cat-vide">${_catQ || filtre ? 'Aucun article trouvé.' + (_catF.origine==='tarif' && !_catQ && !_catF.famille ? ' Pour parcourir un tarif, choisissez une famille ou tapez un mot.' : '') : 'Catalogue vide : cliquez sur « Alimenter depuis les achats » pour le créer à partir de vos commandes et factures fournisseurs.'}</p>`; return; }
+  box.innerHTML = `<table class="liste" id="table-catalogue"><thead><tr><th>Désignation</th><th>Famille</th><th>Réf. fournisseur</th><th>Fournisseur</th><th>Unité</th><th style="text-align:right">Prix d'achat</th><th>Date du prix</th><th>Origine</th><th style="text-align:right" title="Temps de pose LYNEO pour une unité, en heures">Temps de pose (h)</th></tr></thead><tbody>
+    ${data.map(a=>`<tr data-art="${escHtml(a.article_id||'')}" ${a.tarif ? `data-tarif="${escHtml(a.ref_fournisseur)}"` : ''}><td>${a.tarif ? '<span class="badge b-gris">tarif</span> ' : ''}${escHtml(a.designation)}${!a.tarif && a.article_id ? ` <button class="btn sm" style="padding:0 5px" data-renommer="${escHtml(a.article_id)}" data-nom="${escHtml(a.designation)}" title="Renommer (nom LYNEO, en français)">✎</button>` : ''}${a.nb_utilisations>0 ? ` <span class="badge b-vert" title="Utilisé dans ${a.nb_utilisations} chiffrage(s)">★ ${a.nb_utilisations}</span>` : ''}${a.designation_fournisseur && cleNorm(a.designation_fournisseur)!==cleNorm(a.designation) ? `<div class="muted" style="font-size:11px">${escHtml(a.designation_fournisseur)}</div>` : ''}${a.nb_fournisseurs>1 ? ` <span class="badge b-bleu">${a.nb_fournisseurs} fournisseurs</span>` : ''}${a.cu_kg_unite!=null && num(a.cu_kg_unite)>0 ? ' <span class="badge b-orange" title="Prix hors supplément cuivre">+ cuivre</span>' : ''}</td>
+      <td>${a.tarif ? `<span class="muted">${escHtml(FAMILLE_LIB[a.famille]||a.famille||'')}</span>` : `<select class="cat-fam" data-art="${escHtml(a.article_id)}" style="max-width:170px">${optionsFamilles(a.famille||'', '—')}</select>`}</td>
       <td>${escHtml(a.ref_fournisseur||'')}</td><td>${escHtml(a.fournisseur||'')}</td><td>${escHtml(a.unite||'')}</td>
       <td style="text-align:right">${a.prix_achat!=null ? escHtml(fmtN(a.prix_achat))+' €' : '—'}</td>
       <td class="${a.date_prix && prixVieux(a.date_prix) ? 'vieux' : ''}">${a.date_prix ? escHtml(new Date(a.date_prix).toLocaleDateString('fr-LU')) : ''}</td>
@@ -1131,10 +1189,30 @@ async function chargerCatalogue(){
     ${data.some(a=>a.tarif) ? '<p class="muted">« tarif » : article du tarif complet d\'un fournisseur, pas encore dans votre catalogue (il y entre dès qu\'il est utilisé dans un chiffrage). Tarifs en allemand : « prise » cherche aussi « Steckdose », « interrupteur » « Schalter », « câble » « Kabel / Leitung »…</p>' : ''}
     ${data.length>=LIM ? `<p class="muted">Affichage limité à ${LIM} articles : affinez la recherche.</p>` : ''}`;
   box.querySelectorAll('input.tp').forEach(i=>i.addEventListener('change', ()=>catalogueTempsPose(i)));
+  box.querySelectorAll('select.cat-fam').forEach(s=>s.addEventListener('change', async ()=>{
+    const {error} = await sb.from('catalogue_articles').update({famille: s.value||null}).eq('id', s.dataset.art);
+    if(error){ showToast(/famille/i.test(error.message) ? 'Familles : exécutez d\'abord migration-catalogue-7.sql.' : 'Non enregistré : ' + error.message, 'error'); return; }
+    showToast('Famille enregistrée.'); }));
+  box.querySelectorAll('button[data-renommer]').forEach(b=>b.addEventListener('click', ()=>catalogueRenommer(b.dataset.renommer, b.dataset.nom)));
   box.querySelectorAll('button[data-activer]').forEach(b=>b.addEventListener('click', async ()=>{ b.disabled = true;
-    const {error} = await sb.rpc('catalogue_activer', {p_fournisseur: b.dataset.fourn, p_ref: b.dataset.activer});
+    const tr = b.closest('tr'), l = (data||[]).find(x=>x.tarif && x.ref_fournisseur===b.dataset.activer && String(x.fournisseur_id)===b.dataset.fourn) || {};
+    let {error} = await sb.rpc('catalogue_activer', {p_fournisseur: b.dataset.fourn, p_ref: b.dataset.activer, p_designation: designationFr(l.designation||''), p_famille: l.famille || familleAuto(l.designation||'', '')});
+    if(error && /catalogue_activer|function|schema cache/i.test(error.message)) ({error} = await sb.rpc('catalogue_activer', {p_fournisseur: b.dataset.fourn, p_ref: b.dataset.activer}));
     if(error){ b.disabled = false; showToast('Non ajouté : ' + error.message, 'error'); return; }
     showToast('Ajouté à votre catalogue.'); chargerCatalogue(); }));
+}
+async function catalogueRenommer(id, nom){
+  const v = document.createElement('div'); v.className = 'voile'; v.id = 'dialogue-renommer';
+  v.innerHTML = `<div class="boite" style="max-width:520px"><h2>Nom LYNEO de l'article</h2>
+    <p class="aide">Le nom que l'équipe cherche et qui apparaît dans les devis (en français). Le texte du fournisseur reste cherchable.</p>
+    <input id="ren-nom" style="width:100%" maxlength="200" value="${escHtml(nom)}">
+    <div class="barre" style="margin-top:12px;justify-content:flex-end"><button class="btn" onclick="el('dialogue-renommer').remove()">Annuler</button><button class="btn pri" id="ren-ok">Enregistrer</button></div></div>`;
+  document.body.appendChild(v); el('ren-nom').focus(); el('ren-nom').select();
+  el('ren-ok').addEventListener('click', async ()=>{ const t = String(el('ren-nom').value||'').replace(/\s+/g,' ').trim();
+    if(t.length < 3){ showToast('Nom trop court.', 'error'); return; }
+    const {error} = await sb.from('catalogue_articles').update({designation: t}).eq('id', id);
+    if(error){ showToast('Non enregistré : ' + error.message, 'error'); return; }
+    v.remove(); showToast('Nom enregistré.'); chargerCatalogue(); });
 }
 async function catalogueTempsPose(inp){
   const v = String(inp.value||'').trim(); const n = v==='' ? null : lireNombre(v);
@@ -1188,7 +1266,7 @@ function* dnArticles(bA, prix, stats){
   const sortir = () => { if(!cur) return null; const pr = prix.get(cur.ref); if(!pr || pr[1]==null){ stats.sansPrix++; return null; }
     const f = cur.fac, r4 = x => Math.round(x*10000)/10000;
     return {ref: cur.ref, designation: cur.des, ean: cur.ean||'', unite: cur.unite, groupe: cur.hg, prix_brut: pr[0]==null ? null : r4(pr[0]/100/f),
-      prix_net: r4((pr[1] + cur.fixe)/100/f), supplement_fixe: r4(cur.fixe/100/f), cu_kg_unite: cur.cu==null ? null : cur.cu, cu_base: cur.cub==null ? null : cur.cub, metal_variable: cur.mv}; };
+      prix_net: r4((pr[1] + cur.fixe)/100/f), supplement_fixe: r4(cur.fixe/100/f), famille: familleAuto(cur.des, cur.hg), cu_kg_unite: cur.cu==null ? null : cur.cu, cu_base: cur.cub==null ? null : cur.cub, metal_variable: cur.mv}; };
   for(const l of dnLignes(bA)){
     const t = l[0]; if(t==='V') continue; const p = l.split(';');
     if(t==='A'){ const o = sortir(); if(o) yield o;
@@ -1218,12 +1296,44 @@ async function datanormDialogue(){
     <p class="aide"><strong>Datanorm</strong> : fichier .zip du fournisseur (DATANORM.001 + DATPREIS.001), ex. Carl Mettler. <strong>Liste de prix Excel Minusines</strong> (« PREISLISTE MINUSINES », .xlsx). Le module lit <strong>votre prix net</strong>, l'EAN, l'unité, les suppléments fixes et le poids de cuivre des câbles, puis envoie le tarif à la base par lots de 1 000. Un tarif complet (≈ 1 million d'articles) prend une vingtaine de minutes : laissez la page ouverte. En cas de coupure, relancez avec le même fichier : l'import reprend où il s'était arrêté.</p>
     <label style="font-size:12px;font-weight:700">Fournisseur</label><select id="dn-fourn" style="width:100%;margin:4px 0 10px"><option value="">— choisir —</option>${liste.map(f=>`<option value="${escHtml(f.id)}">${escHtml(f.nom)}</option>`).join('')}</select>
     <input type="file" id="dn-fichier" accept=".zip,.001,.002,.003,.xlsx,.xls" multiple>
-    <div id="dn-etat" class="aide" style="margin-top:8px"></div>
+    <div id="dn-etat" class="aide" style="margin-top:8px"></div><div id="dn-familles"></div>
     <div style="height:8px;background:var(--g2);border-radius:4px;margin-top:8px;overflow:hidden"><div id="dn-barre" style="height:100%;width:0;background:var(--blue,#2563eb)"></div></div>
     <div class="barre" style="margin-top:12px;justify-content:flex-end"><button class="btn" id="dn-fermer" onclick="datanormFermer()">Fermer</button><button class="btn pri" id="dn-go" disabled onclick="datanormImporter()">Importer</button></div></div>`;
   document.body.appendChild(v);
   _dn = {liste};
   el('dn-fichier').addEventListener('change', ()=>datanormLire(Array.from(el('dn-fichier').files||[])));
+  el('dn-fourn').addEventListener('change', ()=>dnAfficherFamilles());
+}
+// familles du tarif : comptage (Datanorm : lecture rapide des seuls articles « A »), cases à cocher, choix mémorisé par fournisseur
+async function dnComptesFamilles(){
+  const c = {};
+  if(_dn.lignesListe){ for(const x of _dn.lignesListe) c[x.famille] = (c[x.famille]||0) + 1; return c; }
+  let n = 0;
+  for(const l of dnLignes(_dn.bA)){
+    if(l[0]!=='A') continue; const p = l.split(';');
+    const f = familleAuto([p[4],p[5]].map(x=>String(x||'').trim()).filter(Boolean).join(' '), String(p[11]||'').trim()); c[f] = (c[f]||0) + 1;
+    if(++n % 50000 === 0){ const e = el('dn-etat-fam'); if(e) e.textContent = `Analyse des familles… ${n.toLocaleString('fr-LU')} / ${_dn.total.toLocaleString('fr-LU')}`; await new Promise(r=>setTimeout(r, 0)); }
+  }
+  return c;
+}
+const cleFamillesDn = fid => 'lyneo-dn-familles-' + fid;
+function dnExclues(){ return new Set(Array.from(document.querySelectorAll('#dn-familles input[data-fam]')).filter(i=>!i.checked).map(i=>i.dataset.fam)); }
+function dnAfficherFamilles(){
+  const box = el('dn-familles'); if(!box || !_dn || !_dn.comptes) return;
+  const fid = el('dn-fourn').value, memo = fid ? lireMemo(cleFamillesDn(fid)) : null;
+  const exclues = new Set(Array.isArray(memo) ? memo : FAMILLES_EXCLUES_DEFAUT);
+  const fams = Object.keys(_dn.comptes).sort((a,b)=>_dn.comptes[b]-_dn.comptes[a]);
+  box.innerHTML = `<div style="font-size:12px;font-weight:700;margin:8px 0 4px">Familles à importer <span class="muted" style="font-weight:400">— décochez ce qui ne sert pas aux devis (moins d'articles, import plus rapide)</span></div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:2px 12px;max-height:220px;overflow:auto">${fams.map(f=>`<label style="font-size:12px;display:flex;gap:6px;align-items:center"><input type="checkbox" data-fam="${escHtml(f)}" ${exclues.has(f)?'':'checked'}> ${escHtml(FAMILLE_LIB[f]||f)} <span class="muted">${_dn.comptes[f].toLocaleString('fr-LU')}</span></label>`).join('')}</div>
+    <div class="aide" id="dn-familles-total"></div>`;
+  const maj = () => { const ex = dnExclues(); const n = fams.filter(f=>!ex.has(f)).reduce((a,f)=>a+_dn.comptes[f],0);
+    el('dn-familles-total').innerHTML = `<strong>${n.toLocaleString('fr-LU')}</strong> article(s) retenu(s) sur ${_dn.total.toLocaleString('fr-LU')}. Les familles décochées sont retirées du tarif déjà chargé.`; };
+  box.querySelectorAll('input[data-fam]').forEach(i=>i.addEventListener('change', maj)); maj();
+}
+async function dnPreparerFamilles(){
+  const box = el('dn-familles'); if(!box) return;
+  box.innerHTML = '<div class="aide" id="dn-etat-fam">Analyse des familles…</div>';
+  _dn.comptes = await dnComptesFamilles(); dnAfficherFamilles();
 }
 function datanormFermer(){ if(_dn && _dn.enCours){ _dn.arret = true; return; } const d = el('dialogue-datanorm'); if(d) d.remove(); _dn = null; }
 // Liste de prix Excel MINUSINES (16/12/2026) : Code (fabricant) | Code Minusines | Bezeichnung | Gebinde | Brutto | Netto | Einheit (EIN/HDT/TSD) | Herstellernummer | Hersteller | EAN
@@ -1248,7 +1358,7 @@ function lireTarifMinusines(rows){
     const fab = c.fab >= 0 && r[c.fab]!=null ? String(r[c.fab]).trim() : '';
     const ean = c.ean >= 0 && r[c.ean]!=null ? String(typeof r[c.ean]==='number' ? Math.round(r[c.ean]) : r[c.ean]).trim() : '';
     const r4 = x => Math.round(x*10000)/10000;
-    lignes.push({ref, designation: fab && !cleNorm(des).includes(cleNorm(fab)) ? des + ' [' + fab + ']' : des, ean: /^\d{8,14}$/.test(ean) ? ean : '', unite: MINUS_UNITES[ug] || (ug ? ug.toLowerCase() : 'u'), groupe: '',
+    lignes.push({ref, designation: fab && !cleNorm(des).includes(cleNorm(fab)) ? des + ' [' + fab + ']' : des, ean: /^\d{8,14}$/.test(ean) ? ean : '', unite: MINUS_UNITES[ug] || (ug ? ug.toLowerCase() : 'u'), groupe: '', famille: familleAuto(des, ''),
                  prix_brut: brut==null ? null : r4(brut/fac), prix_net: r4(net/fac), supplement_fixe: 0, cu_kg_unite: null, cu_base: null, metal_variable: false});
   }
   return {lignes, malformees, sansPrix};
@@ -1271,7 +1381,7 @@ async function datanormLire(fichiers){
       const memo = lireMemo('lyneo-datanorm'); const reprise = memo && memo.nom===_dn.nom && memo.taille===_dn.taille && memo.fait>0 && memo.fait<_dn.total;
       _dn.reprise = reprise ? memo : null;
       etat.innerHTML = `<div id="dn-resume">Liste de prix <strong>Minusines</strong> du ${escHtml(new Date(date).toLocaleDateString('fr-LU'))} : <strong>${lu.lignes.length.toLocaleString('fr-LU')}</strong> articles avec votre prix net.${lu.malformees ? ` <span class="vieux" id="dn-malformees">${lu.malformees.toLocaleString('fr-LU')} ligne(s) mal formée(s) dans le fichier du fournisseur ignorée(s).</span>` : ''}</div>${reprise ? `<div id="dn-reprise">Import interrompu : il reprendra à l'article ${memo.fait.toLocaleString('fr-LU')}.</div>` : ''}`;
-      el('dn-go').disabled = false; return;
+      await dnPreparerFamilles(); el('dn-go').disabled = false; return;
     }
     if(_dn) _dn.lignesListe = null;
     let bA = null, bP = null, nom = fichiers.map(f=>f.name).join('+'), taille = fichiers.reduce((a,f)=>a+f.size,0);
@@ -1293,6 +1403,7 @@ async function datanormLire(fichiers){
     const memo = lireMemo('lyneo-datanorm');
     const reprise = memo && memo.nom===nom && memo.taille===taille && memo.fait>0 && memo.fait<total;
     _dn.reprise = reprise ? memo : null;
+    await dnPreparerFamilles();
     etat.innerHTML = `<div id="dn-resume">Tarif <strong>${escHtml(ent.fournisseur||'?')}</strong> du ${escHtml(ent.date ? new Date(ent.date).toLocaleDateString('fr-LU') : '?')} : <strong>${total.toLocaleString('fr-LU')}</strong> articles.</div>${reprise ? `<div id="dn-reprise">Import interrompu : il reprendra à l'article ${memo.fait.toLocaleString('fr-LU')}.</div>` : ''}`;
     el('dn-go').disabled = false;
   }catch(e){ etat.innerHTML = `<span class="vieux">Lecture impossible : ${escHtml(e.message||String(e))}</span>`; }
@@ -1308,7 +1419,11 @@ async function datanormImporter(){
   const LOT_MAX = 500, LOT_MIN = 50, etat = el('dn-etat'), barre = el('dn-barre');
   let taille = LOT_MAX, reussites = 0;
   const lent = m => /statement timeout|canceling statement|timed out|timeout/i.test(String(m||''));
+  const exclues = dnExclues(); if(_dn.comptes) ecrireMemo(cleFamillesDn(fid), Array.from(exclues));
+  if(_dn.comptes && Object.keys(_dn.comptes).every(f=>exclues.has(f))){ showToast('Cochez au moins une famille.', 'error'); return; }
+  let nExclus = 0;
   el('dn-go').disabled = true; el('dn-fourn').disabled = true; el('dn-fichier').disabled = true; el('dn-fermer').textContent = 'Arrêter';
+  document.querySelectorAll('#dn-familles input').forEach(i=>i.disabled = true);
   _dn.enCours = true; _dn.arret = false;
   const stats = {articles:0, sansPrix:0}; let envoyes = 0, vus = 0, lot = [], fait = reprise ? reprise.fait : 0;
   const depart = reprise ? reprise.fait : 0;
@@ -1337,11 +1452,13 @@ async function datanormImporter(){
     for(const a of source){
       if(_dn.arret) break;
       vus = stats.articles; if(vus <= depart) continue;
+      if(exclues.has(a.famille)){ nExclus++; continue; }
       lot.push({a, i: vus}); if(lot.length >= taille){ await envoyer(false); }
     }
     vus = stats.articles;
     if(_dn.arret){ _dn.enCours = false; el('dn-fermer').textContent = 'Fermer'; etat.innerHTML = `<div id="dn-arrete" class="vieux">Import arrêté à ${fait.toLocaleString('fr-LU')} articles. Relancez avec le même fichier pour reprendre.</div>`; return; }
     if(lot.length) await envoyer(true);
+    if(!envoyes && !reprise) throw new Error('aucun article retenu (familles toutes décochées ou tarif vide)');
     let data = null, error = null;
     for(let essai = 1; essai <= 4; essai++){
       ({data, error} = await sb.rpc('catalogue_fournisseur_terminer', {p_fournisseur: fid, p_import: imp, p_date: date}));
@@ -1352,7 +1469,7 @@ async function datanormImporter(){
     ecrireMemo('lyneo-datanorm', null);
     _dn.enCours = false; const d = el('dialogue-datanorm'); if(d) d.remove();
     const r = data || {};
-    el('cat-bilan').innerHTML = `<div class="alerte-box al-vert" id="cat-bilan-datanorm">Tarif ${_dn && _dn.lignesListe ? 'Minusines' : 'Datanorm'} du ${escHtml(new Date(date).toLocaleDateString('fr-LU'))} chargé : <strong>${Number(r.articles||0).toLocaleString('fr-LU')}</strong> articles avec votre prix net${stats.sansPrix ? ` (${stats.sansPrix.toLocaleString('fr-LU')} sans prix ignorés)` : ''}, ${Number(r.retires||0).toLocaleString('fr-LU')} retiré(s) de l'ancien tarif, <strong>${Number(r.prix_mis_a_jour||0).toLocaleString('fr-LU')}</strong> prix de votre catalogue mis à jour. Les articles du tarif apparaissent dans la recherche (badge « tarif »).</div>`;
+    el('cat-bilan').innerHTML = `<div class="alerte-box al-vert" id="cat-bilan-datanorm">Tarif ${_dn && _dn.lignesListe ? 'Minusines' : 'Datanorm'} du ${escHtml(new Date(date).toLocaleDateString('fr-LU'))} chargé : <strong>${Number(r.articles||0).toLocaleString('fr-LU')}</strong> articles avec votre prix net${stats.sansPrix ? ` (${stats.sansPrix.toLocaleString('fr-LU')} sans prix ignorés)` : ''}${nExclus ? `, <span id="dn-bilan-exclus">${nExclus.toLocaleString('fr-LU')} non importé(s) (familles décochées)</span>` : ''}, ${Number(r.retires||0).toLocaleString('fr-LU')} retiré(s) de l'ancien tarif, <strong>${Number(r.prix_mis_a_jour||0).toLocaleString('fr-LU')}</strong> prix de votre catalogue mis à jour. Les articles du tarif apparaissent dans la recherche (badge « tarif »).</div>`;
     _dn = null; chargerCatalogue();
   }catch(e){
     _dn.enCours = false; el('dn-fermer').textContent = 'Fermer';
@@ -1464,7 +1581,9 @@ async function pageParametres(){
       ${n('p-fg', P.frais_generaux, 'Frais généraux (% du prix de revient)')}
       ${n('p-mn', P.marge_nette_min, 'Marge nette minimale (%)', 'En dessous : motif obligatoire pour approuver')}
       ${n('p-mb', P.marge_brute_cible, 'Objectif de marge brute (%)')}
-      ${n('p-cu', P.cours_cuivre==null ? '' : P.cours_cuivre, 'Cours du cuivre DEL (€/100 kg)', 'Pour le supplément cuivre des câbles des tarifs Datanorm. Vide = supplément non calculé (alerte).')}
+      <div style="grid-column:1/-1"><label style="font-size:12px;font-weight:700;display:block">Marques préférées <span class="muted" style="font-weight:400">(séparées par des virgules — elles passent en tête dans les tarifs)</span></label>
+      <input id="p-marques" style="width:100%" value="${escHtml((P.marques_preferees||[]).join(', '))}" placeholder="JUNG, SCHNEIDER, LEGRAND, HAGER"></div>
+      ${n('p-cu', P.cours_cuivre==null ? '' : P.cours_cuivre, 'Cours du cuivre (€/100 kg)', 'Pour le supplément cuivre des câbles des tarifs Datanorm. Vide = supplément non calculé (alerte).')}
       <div><label for="p-appro">Approbateur des devis</label><select id="p-appro" ${ro?'disabled':''}><option value="">— à choisir —</option>
         ${us.map(u=>`<option value="${escHtml(String(u.email||'').toLowerCase())}" ${String(u.email||'').toLowerCase()===P.approbateur_email?'selected':''}>${escHtml([u.prenom,u.nom].filter(Boolean).join(' '))} (${escHtml(u.email||'')})</option>`).join('')}</select></div>
     </div>
@@ -1482,7 +1601,8 @@ async function enregistrerParametres(){
       coefficients: Object.assign({main_oeuvre:0}, Object.fromEntries(RUBRIQUES_COEF.map(k=>[k, lire('p-coef-'+k, 'Coefficient '+RUBRIQUES[k], -50, 500)]))),
       frais_generaux: lire('p-fg','Frais généraux',0,200), marge_nette_min: lire('p-mn','Marge nette minimale',-100,90), marge_brute_cible: lire('p-mb','Objectif de marge brute',0,95),
       approbateur_email: el('p-appro').value || null,
-      cours_cuivre: String(el('p-cu').value||'').trim()==='' ? null : lire('p-cu','Cours du cuivre',100,5000)};
+      cours_cuivre: String(el('p-cu').value||'').trim()==='' ? null : lire('p-cu','Cours du cuivre',100,5000),
+      marques_preferees: Array.from(new Set(String(el('p-marques').value||'').split(/[,;]/).map(x=>x.trim().toUpperCase()).filter(Boolean))).slice(0,30)};
   }catch(e){ showToast(e.message, 'error'); return; }
   const {data:cur} = await sb.from('parametres_app').select('valeur_json').eq('cle','chiffrage');
   const base = (cur && cur[0] && cur[0].valeur_json) || {};
