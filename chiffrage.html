@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="fr">
 <head>
-<meta name="lyneo-build" content="BUILD:2026-12-16-fcfbbb4">
+<meta name="lyneo-build" content="BUILD:2026-12-16-dee84f4">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LYNEO — Chiffrage</title>
@@ -97,7 +97,7 @@ kbd{background:var(--g2);border:1px solid var(--g3);border-radius:4px;padding:0 
 <div class="toasts" id="toasts"></div>
 <script>
 'use strict';
-const BUILD_CHIFFRAGE = '2026-12-16-fcfbbb4';
+const BUILD_CHIFFRAGE = '2026-12-16-dee84f4';
 // ── Bloc de session copié de l'ERP (index.html) : même compte, même stockage, mêmes onglets ──
 const SUPA_URL = 'https://uhqbdbxfpiinihfilcpe.supabase.co';
 const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVocWJkYnhmcGlpbmloZmlsY3BlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI1MzU4ODQsImV4cCI6MjA5ODExMTg4NH0.b7seaNoLiQH9N0JyUGJJTq4Uu87VDr3aC1q4PAjUNuE';
@@ -1088,7 +1088,7 @@ const DICO_FR = [['SCHUKO-Steckdose','prise SCHUKO',false],['Steckdosen?','prise
 function designationFr(t){ let s = String(t||''); for(const [re, fr] of DICO_FR) s = s.replace(re, fr); s = s.replace(/(\d)\s?qmm(?![a-z])/gi, '$1 mm²').replace(/(\d)f(?![\p{L}\p{N}])/gu, '$1 postes'); return s.replace(/\s+/g,' ').trim(); }
 function optionsFamilles(sel, vide){ return (vide ? `<option value="">${escHtml(vide)}</option>` : '') + FAMILLES.map(([c,l])=>`<option value="${c}" ${c===sel?'selected':''}>${escHtml(l)}</option>`).join(''); }
 // — recherche pendant la saisie d'une désignation —
-let _ac = null, _acJeton = 0, _acTimer = null;
+let _ac = null, _acJeton = 0, _acTimer = null; const _acCache = new Map();
 function acFermer(){ if(_ac && _ac.box) _ac.box.remove(); _ac = null; }
 function acPlanifier(inp, r){
   clearTimeout(_acTimer);
@@ -1097,7 +1097,10 @@ function acPlanifier(inp, r){
 }
 async function acChercher(inp, r){
   const q = String(inp.value||'').trim(); const jeton = ++_acJeton;
-  const {data, error} = await sb.rpc('catalogue_rechercher', {p_q: q, p_limite: 8});
+  const cle = q.toLowerCase(), c = _acCache.get(cle);                 // même recherche dans la minute : réponse immédiate
+  let data, error;
+  if(c && Date.now() - c.t < 60000) data = c.data;
+  else { ({data, error} = await sb.rpc('catalogue_rechercher', {p_q: q, p_limite: 8})); if(!error){ _acCache.set(cle, {t: Date.now(), data}); if(_acCache.size > 200) _acCache.delete(_acCache.keys().next().value); } }
   if(jeton!==_acJeton) return;
   if(error){ if(erreurCatalogue(error)) _catOk = false; acFermer(); return; }
   _catOk = true;
@@ -1121,13 +1124,13 @@ function supplementCuivre(a){
 }
 const prixAvecCuivre = a => a.prix_achat==null ? null : Math.round((num(a.prix_achat) + supplementCuivre(a).montant)*10000)/10000;
 async function acChoisir(i){
-  if(!_ac) return; const a = Object.assign({}, _ac.items[i]); const r = trouver(_ac.k); const q = _ac.q; acFermer(); if(!a || !r) return;
+  if(!_ac) return; _acJeton++; const a = Object.assign({}, _ac.items[i]); const r = trouver(_ac.k); const q = _ac.q; acFermer(); if(!a || !r) return;
   if(!a.article_id && a.tarif){                       // article du tarif fournisseur : il entre dans votre catalogue, avec un nom LYNEO en français
     const nomFr = designationFr(a.designation);
     let res = await sb.rpc('catalogue_activer', {p_fournisseur: a.fournisseur_id, p_ref: a.ref_fournisseur, p_designation: nomFr, p_famille: a.famille || familleAuto(a.designation, '')});
     if(res.error && /catalogue_activer|function/i.test(res.error.message)) res = await sb.rpc('catalogue_activer', {p_fournisseur: a.fournisseur_id, p_ref: a.ref_fournisseur});   // sans migration-catalogue-7
     if(res.error){ showToast('Article non ajouté au catalogue : ' + res.error.message, 'error'); return; }
-    a.article_id = res.data; a.designation = nomFr;
+    a.article_id = res.data; a.designation = nomFr; _acCache.clear();
   }
   if(a.article_id && q) sb.rpc('catalogue_apprendre', {p_q: q, p_article: a.article_id}).then(()=>{}, ()=>{});   // la recherche apprend (sans bloquer)
   r.designation = a.designation; r.unite = a.unite || r.unite || 'u'; r.article_id = a.article_id;
@@ -1161,8 +1164,9 @@ async function pageCatalogue(){
   let tm = null;
   el('cat-q').addEventListener('input', ()=>{ clearTimeout(tm); tm = setTimeout(()=>{ _catQ = el('cat-q').value; chargerCatalogue(); }, 250); });
   ['famille','fournisseur','origine','tri'].forEach(k=>el('cat-f-'+k).addEventListener('change', ()=>{ _catF[k] = el('cat-f-'+k).value; chargerCatalogue(); }));
-  fournisseursMateriel().then(fs=>{ const s = el('cat-f-fournisseur'); if(!s) return;
-    s.innerHTML = '<option value="">Tous les fournisseurs</option>' + fs.map(f=>`<option value="${escHtml(f.id)}" ${String(f.id)===_catF.fournisseur?'selected':''}>${escHtml(f.nom)}</option>`).join(''); });
+  Promise.all([fournisseursMateriel(), idsFournisseursDuCatalogue()]).then(([fs, ids])=>{ const s = el('cat-f-fournisseur'); if(!s) return;
+    const liste = ids && ids.size ? fs.filter(f=>ids.has(String(f.id))) : fs;            // seulement ceux qui ont des articles (frais généraux, assurances… exclus)
+    s.innerHTML = '<option value="">Tous les fournisseurs</option>' + liste.map(f=>`<option value="${escHtml(f.id)}" ${String(f.id)===_catF.fournisseur?'selected':''}>${escHtml(f.nom)}</option>`).join(''); });
   chargerCatalogue();
 }
 async function chargerCatalogue(){
@@ -1231,6 +1235,32 @@ async function catalogueAlimenter(){
   chargerCatalogue();
 }
 
+// fournisseurs qui ont vraiment des articles : prix de vos articles actifs + tarifs chargés (parcours de l'index : une requête par fournisseur de tarif)
+async function idsFournisseursDuCatalogue(){
+  const ids = new Set(), actifs = new Set();
+  const page = async (table, cols, f) => { for(let from = 0; from < 200000; from += 1000){ const {data, error} = await sb.from(table).select(cols).order('id').range(from, from + 999); if(error) throw error; (data || []).forEach(f); if(!data || data.length < 1000) break; } };
+  try{
+    await page('catalogue_articles', 'id,actif', a => { if(a.actif !== false) actifs.add(String(a.id)); });
+    await page('catalogue_prix', 'id,fournisseur_id,article_id', x => { if(x.fournisseur_id && actifs.has(String(x.article_id))) ids.add(String(x.fournisseur_id)); });
+  }catch(e){ return null; }
+  try{
+    let dernier = null;
+    for(let i = 0; i < 60; i++){
+      let q = sb.from('catalogue_fournisseur_lignes').select('fournisseur_id').order('fournisseur_id').limit(1);
+      if(dernier) q = q.gt('fournisseur_id', dernier);
+      const {data, error} = await q; if(error || !data || !data.length) break;
+      dernier = data[0].fournisseur_id; ids.add(String(dernier));
+    }
+  }catch(e){}
+  return ids;
+}
+// liste à deux groupes : fournisseurs du catalogue d'abord, puis les autres fournisseurs de matériel
+function optionsFournisseurs(fs, ids){
+  const o = f => `<option value="${escHtml(f.id)}">${escHtml(f.nom)}</option>`;
+  if(!ids || !ids.size) return fs.map(o).join('');
+  const dans = fs.filter(f => ids.has(String(f.id))), autres = fs.filter(f => !ids.has(String(f.id)));
+  return `<optgroup label="Fournisseurs du catalogue">${dans.map(o).join('')}</optgroup>` + (autres.length ? `<optgroup label="Autres fournisseurs">${autres.map(o).join('')}</optgroup>` : '');
+}
 // fournisseurs de matériel : ni inactifs, ni collaborateurs (fournisseurs créés pour les notes de frais)
 async function fournisseursMateriel(){
   let r = await sb.from('fournisseurs').select('id,nom,actif,employe_id').order('nom');
@@ -1289,12 +1319,12 @@ const lireMemo = k => { try{ return JSON.parse(localStorage.getItem(k)||'null');
 const ecrireMemo = (k, v) => { try{ v==null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); }catch(e){} };
 let _dn = null;
 async function datanormDialogue(){
-  const fs = await fournisseursMateriel();
+  const [fs, idsCat] = await Promise.all([fournisseursMateriel(), idsFournisseursDuCatalogue()]);
   const liste = fs;
   const v = document.createElement('div'); v.className = 'voile'; v.id = 'dialogue-datanorm';
   v.innerHTML = `<div class="boite"><h2>Importer un tarif fournisseur</h2>
     <p class="aide"><strong>Datanorm</strong> : fichier .zip du fournisseur (DATANORM.001 + DATPREIS.001), ex. Carl Mettler. <strong>Liste de prix Excel Minusines</strong> (« PREISLISTE MINUSINES », .xlsx). Le module lit <strong>votre prix net</strong>, l'EAN, l'unité, les suppléments fixes et le poids de cuivre des câbles, puis envoie le tarif à la base par lots de 1 000. Un tarif complet (≈ 1 million d'articles) prend une vingtaine de minutes : laissez la page ouverte. En cas de coupure, relancez avec le même fichier : l'import reprend où il s'était arrêté.</p>
-    <label style="font-size:12px;font-weight:700">Fournisseur</label><select id="dn-fourn" style="width:100%;margin:4px 0 10px"><option value="">— choisir —</option>${liste.map(f=>`<option value="${escHtml(f.id)}">${escHtml(f.nom)}</option>`).join('')}</select>
+    <label style="font-size:12px;font-weight:700">Fournisseur</label><select id="dn-fourn" style="width:100%;margin:4px 0 10px"><option value="">— choisir —</option>${optionsFournisseurs(liste, idsCat)}</select>
     <input type="file" id="dn-fichier" accept=".zip,.001,.002,.003,.xlsx,.xls" multiple>
     <div id="dn-etat" class="aide" style="margin-top:8px"></div><div id="dn-familles"></div>
     <div style="height:8px;background:var(--g2);border-radius:4px;margin-top:8px;overflow:hidden"><div id="dn-barre" style="height:100%;width:0;background:var(--blue,#2563eb)"></div></div>
@@ -1512,12 +1542,12 @@ function lireFichierPrix(rows){
   return null;
 }
 async function catalogueDialogueImport(){
-  const fs = await fournisseursMateriel();
+  const [fs, idsCat] = await Promise.all([fournisseursMateriel(), idsFournisseursDuCatalogue()]);
   const liste = fs;
   const v = document.createElement('div'); v.className = 'voile'; v.id = 'dialogue-import-cat';
   v.innerHTML = `<div class="boite"><h2>Importer un fichier de prix</h2>
     <p class="aide">Formats reconnus : « Historique des articles » Minusines (Excel) ; Excel simple avec au moins les colonnes <em>Désignation</em> et <em>Prix</em> (et si possible <em>Référence</em>, <em>Unité</em>). Les prix « pour 100 / pour 1000 » sont ramenés à l'unité. Un prix saisi à la main n'est jamais écrasé ; un fichier plus ancien n'écrase pas un prix plus récent.</p>
-    <label style="font-size:12px;font-weight:700">Fournisseur</label><select id="imp-fourn" style="width:100%;margin:4px 0 10px"><option value="">— choisir —</option>${liste.map(f=>`<option value="${escHtml(f.id)}">${escHtml(f.nom)}</option>`).join('')}</select>
+    <label style="font-size:12px;font-weight:700">Fournisseur</label><select id="imp-fourn" style="width:100%;margin:4px 0 10px"><option value="">— choisir —</option>${optionsFournisseurs(liste, idsCat)}</select>
     <input type="file" id="imp-fichier" accept=".xlsx,.xls,.csv">
     <div id="imp-apercu" class="aide" style="margin-top:8px"></div>
     <div class="barre" style="margin-top:12px;justify-content:flex-end"><button class="btn" onclick="el('dialogue-import-cat').remove()">Annuler</button><button class="btn pri" id="imp-go" disabled onclick="catalogueImporter()">Importer</button></div></div>`;
