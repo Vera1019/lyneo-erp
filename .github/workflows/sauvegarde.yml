@@ -1,0 +1,100 @@
+# Sauvegarde automatique LYNEO — chaque nuit : bases ERP et Pointages ; chaque dimanche (ou à la demande) : fichiers (PDF, photos).
+# Chaque sauvegarde est RESTAURÉE dans une base de test et vérifiée (même nombre de lignes par table), puis chiffrée (AES-256)
+# et gardée dans GitHub (Actions → Sauvegarde → artefacts) : bases 35 jours, fichiers 14 jours. En cas d'échec, GitHub envoie un e-mail.
+name: Sauvegarde
+on:
+  schedule:
+    - cron: '23 2 * * *'          # 03:23 au Luxembourg (heure d'hiver)
+  workflow_dispatch:
+    inputs:
+      fichiers:
+        description: 'Copier aussi les fichiers (PDF, photos)'
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: sauvegarde
+  cancel-in-progress: false
+jobs:
+  sauvegarde:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    services:
+      verif:                       # base PostgreSQL vide, seulement pour vérifier que la sauvegarde se restaure
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: verif
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      OUT: ${{ github.workspace }}/out
+      PG: docker run --rm --network host -v ${{ github.workspace }}:${{ github.workspace }} -w ${{ github.workspace }} -e DB_URL -e PGHOST -e PGUSER -e PGPASSWORD -e PGOPTIONS postgres:17
+    steps:
+      - uses: actions/checkout@v4
+      - name: Contrôle des secrets
+        env:
+          A: ${{ secrets.ERP_DB_URL }}
+          B: ${{ secrets.POINTAGES_DB_URL }}
+          C: ${{ secrets.SAUVEGARDE_PHRASE }}
+        run: |
+          manque=""; [ -z "$A" ] && manque="$manque ERP_DB_URL"; [ -z "$B" ] && manque="$manque POINTAGES_DB_URL"; [ -z "$C" ] && manque="$manque SAUVEGARDE_PHRASE"
+          if [ -n "$manque" ]; then echo "::error::Secrets GitHub manquants :$manque (Settings → Secrets and variables → Actions)"; exit 1; fi
+          if [ ${#C} -lt 20 ]; then echo "::error::SAUVEGARDE_PHRASE trop courte (20 caractères minimum)"; exit 1; fi
+          mkdir -p "$OUT"; docker pull -q postgres:17 >/dev/null
+      - name: Base ERP
+        env:
+          DB_URL: ${{ secrets.ERP_DB_URL }}
+        run: $PG bash sauvegarde/dump_base.sh erp "$OUT"
+      - name: Base Pointages
+        env:
+          DB_URL: ${{ secrets.POINTAGES_DB_URL }}
+        run: $PG bash sauvegarde/dump_base.sh pointages "$OUT"
+      - name: Vérification — restauration complète dans une base vide
+        env:
+          PGHOST: 127.0.0.1
+          PGUSER: postgres
+          PGPASSWORD: verif
+          PGOPTIONS: -c client_min_messages=warning
+        run: |
+          $PG bash sauvegarde/verifier_restauration.sh erp "$OUT" | tee -a "$OUT/resultat.txt"
+          $PG bash sauvegarde/verifier_restauration.sh pointages "$OUT" | tee -a "$OUT/resultat.txt"
+      - name: Fichiers (PDF, photos) — le dimanche ou à la demande
+        if: ${{ github.event_name == 'schedule' || inputs.fichiers }}
+        env:
+          SUPABASE_URL: ${{ secrets.ERP_SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.ERP_SERVICE_KEY }}
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "$(TZ=Europe/Luxembourg date +%u)" != "7" ]; then echo "Fichiers : seulement le dimanche."; exit 0; fi
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SERVICE_KEY" ]; then echo "::warning::Fichiers non copiés : secrets ERP_SUPABASE_URL / ERP_SERVICE_KEY absents."; exit 0; fi
+          node sauvegarde/fichiers.mjs "$OUT" | tee -a "$OUT/resultat.txt"; exit ${PIPESTATUS[0]}
+      - name: Chiffrement (AES-256)
+        env:
+          PHRASE: ${{ secrets.SAUVEGARDE_PHRASE }}
+        run: |
+          JOUR=$(TZ=Europe/Luxembourg date +%Y-%m-%d); echo "JOUR=$JOUR" >> "$GITHUB_ENV"
+          chiffrer(){ printf '%s' "$PHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --symmetric --cipher-algo AES256 -o "$1.gpg" "$1" && rm -f "$1"; }
+          if [ -d "$OUT/fichiers" ]; then
+            tar -C "$OUT" -czf "lyneo-fichiers-$JOUR.tar.gz" fichiers fichiers-inventaire.csv && chiffrer "lyneo-fichiers-$JOUR.tar.gz"
+            rm -rf "$OUT/fichiers"; echo "FICHIERS=1" >> "$GITHUB_ENV"
+          fi
+          tar -C "$OUT" -czf "lyneo-bases-$JOUR.tar.gz" . && chiffrer "lyneo-bases-$JOUR.tar.gz"
+          rm -rf "$OUT"; ls -l lyneo-*.gpg
+      - name: Garder les bases 35 jours
+        uses: actions/upload-artifact@v4
+        with:
+          name: lyneo-bases-${{ env.JOUR }}
+          path: lyneo-bases-${{ env.JOUR }}.tar.gz.gpg
+          retention-days: 35
+          compression-level: 0
+          if-no-files-found: error
+      - name: Garder les fichiers 14 jours
+        if: ${{ env.FICHIERS == '1' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lyneo-fichiers-${{ env.JOUR }}
+          path: lyneo-fichiers-${{ env.JOUR }}.tar.gz.gpg
+          retention-days: 14
+          compression-level: 0
+          if-no-files-found: error
