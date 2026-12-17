@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="fr">
 <head>
-<meta name="lyneo-build" content="BUILD:2026-12-17-a800583">
+<meta name="lyneo-build" content="BUILD:2026-12-17-f80371d">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LYNEO — Planning</title>
@@ -114,7 +114,7 @@ tr.pl-eq td{background:var(--blue-l);color:var(--blue-d);font-weight:800;font-si
 <div class="toasts" id="toasts"></div>
 <script>
 'use strict';
-const BUILD_PLANNING = '2026-12-17-a800583';
+const BUILD_PLANNING = '2026-12-17-f80371d';
 // ── Bloc de session copié de l'ERP (index.html) : même compte, même stockage, mêmes onglets ──
 const SUPA_URL = 'https://uhqbdbxfpiinihfilcpe.supabase.co';
 const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVocWJkYnhmcGlpbmloZmlsY3BlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI1MzU4ODQsImV4cCI6MjA5ODExMTg4NH0.b7seaNoLiQH9N0JyUGJJTq4Uu87VDr3aC1q4PAjUNuE';
@@ -347,13 +347,26 @@ function hashTexte(s){ let h = 2166136261; for(const c of String(s)){ h ^= c.cha
 let _rangs = null;
 function couleurCentre(c){
   if(!c) return '#94a3b8';
-  const t = String(c.type_centre||'').toLowerCase();
+  const g = genrePlanning(c), t = g === 'sav' ? 'sav' : g === 'hors' ? 'interne' : String(c.type_centre||'').toLowerCase();
   // rang du chantier par numéro (les nouveaux chantiers arrivent à la fin : les couleurs restent stables et deux voisins diffèrent)
   if(!_rangs){ _rangs = {}; _pl.centres.slice().sort((a,b)=>String(a.numero||'').localeCompare(String(b.numero||''), 'fr', {numeric:true})).forEach((x,i)=>{ _rangs[String(x.id)] = i; }); }
   const h = _rangs[String(c.id)] != null ? _rangs[String(c.id)] : hashTexte(c.id);
   if(t === 'sav') return PAL_SAV[h % PAL_SAV.length];
   if(t === 'interne' || t === 'stock') return PAL_INTERNE[h % PAL_INTERNE.length];
   return PALETTE[h % PALETTE.length];
+}
+// Centres qu'on peut planifier (règle de Vera, 17/12) : chantiers P… / CF…, centres SAV (SAV 1, 2, 3),
+// et seulement trois centres internes : Heures improductives (HI), Formation, Visite médicale.
+// Jamais : F00001…F00013 (frais généraux), FLOTTE, SALAIRES, STOCK, FG ni les autres centres internes.
+const CODES_HORS_CHANTIER = ['HI','FORMATION','VISITEMEDICALE'];
+function codesCentre(c){ return [c.numero].concat(String(c.code_pointages||'').split(',')).map(x => String(x||'').trim().toUpperCase().replace(/[\s_-]+/g,'')).filter(Boolean); }
+function genrePlanning(c){
+  if(!c) return null;
+  if(codesCentre(c).some(x => CODES_HORS_CHANTIER.includes(x))) return 'hors';
+  const t = String(c.type_centre||'').toLowerCase();
+  if(t === 'sav') return 'sav';
+  if(t === 'interne' || t === 'stock') return null;
+  return /^(P|CF)\s*-?\s*\d/i.test(String(c.numero||'').trim()) ? 'chantier' : null;
 }
 const nomEmp = e => e ? [String(e.nom||'').toUpperCase(), e.prenom||''].filter(Boolean).join(' ') : '?';
 const nomCourt = e => e ? ((e.prenom ? e.prenom + ' ' : '') + String(e.nom||'').charAt(0).toUpperCase() + '.') : '?';
@@ -396,7 +409,9 @@ async function chargerReferentiel(){
   _pl.emps = emps.filter(e => e.actif !== false);
   _pl.res = {};
   if(_pl.sqlOk){ try{ (await toutLire('planning_ressources', '*')).forEach(r => { _pl.res[String(r.employe_id)] = r; }); }catch(e){} }
-  const cs = await toutLire('chantiers_lyneo', 'id,numero,nom,statut,type_centre,client', q => q.order('numero'));
+  let cs;
+  try{ cs = await toutLire('chantiers_lyneo', 'id,numero,nom,statut,type_centre,client,code_pointages', q => q.order('numero')); }
+  catch(e){ cs = await toutLire('chantiers_lyneo', 'id,numero,nom,statut,type_centre,client', q => q.order('numero')); }   // colonne code_pointages absente : HI / FORMATION / VISITEMEDICALE reconnus par leur numéro
   _pl.centres = cs; _rangs = null;
 }
 const periodeFin = () => plusJours(_pl.debut, _pl.nbJours);
@@ -640,9 +655,9 @@ function dessinerParChantier(){
 }
 function dessinerCote(){
   const q = norm(el('pl-cq') ? el('pl-cq').value : '');
-  const actifs = _pl.centres.filter(c => !['termine','archive','annule'].includes(String(c.statut||'').toLowerCase()));
+  const actifs = _pl.centres.filter(c => !['termine','archive','annule'].includes(String(c.statut||'').toLowerCase()) && genrePlanning(c));
   const heuresC = {}; _pl.blocs.forEach(b => { const k = String(b.chantier_id||''); heuresC[k] = (heuresC[k]||0) + dureeH(b); });
-  const groupes = [['Chantiers', c => !['sav','interne','stock'].includes(String(c.type_centre||'').toLowerCase())], ['SAV', c => String(c.type_centre||'').toLowerCase()==='sav'], ['Interne (formation, visite médicale…)', c => ['interne','stock'].includes(String(c.type_centre||'').toLowerCase())]];
+  const groupes = [['Chantiers', c => genrePlanning(c)==='chantier'], ['SAV', c => genrePlanning(c)==='sav'], ['Hors chantier (heures improductives, formation, visite médicale)', c => genrePlanning(c)==='hors']];
   const filtre = c => !q || norm(libCentre(c) + ' ' + (c.client||'')).includes(q);
   el('pl-cote').innerHTML = `<h2 style="margin-bottom:6px">${_pl.peut ? 'À planifier' : 'Chantiers'}</h2>
     <input id="pl-cq" placeholder="Filtrer…" style="width:100%;margin-bottom:8px" value="${escHtml(el('pl-cq') ? el('pl-cq').value : '')}">
@@ -745,8 +760,10 @@ async function copierSemainePrecedente(){
 
 // ── dialogue d'un bloc (création / modification) ──
 function optionsCentres(sel){
-  const actifs = _pl.centres.filter(c => !['termine','archive','annule'].includes(String(c.statut||'').toLowerCase()) || String(c.id) === String(sel||''));
-  return `<option value="">— sans chantier —</option>` + actifs.map(c => `<option value="${escHtml(c.id)}" ${String(c.id)===String(sel||'')?'selected':''}>${escHtml(libCentre(c))}</option>`).join('');
+  const actifs = _pl.centres.filter(c => (!['termine','archive','annule'].includes(String(c.statut||'').toLowerCase()) && genrePlanning(c)) || String(c.id) === String(sel||''));
+  const ordre = {chantier:0, sav:1, hors:2};
+  actifs.sort((a,b) => (ordre[genrePlanning(a)] ?? 3) - (ordre[genrePlanning(b)] ?? 3) || String(a.numero||'').localeCompare(String(b.numero||''), 'fr', {numeric:true}));
+  return (sel ? '' : `<option value="">— choisir —</option>`) + actifs.map(c => `<option value="${escHtml(c.id)}" ${String(c.id)===String(sel||'')?'selected':''}>${escHtml(libCentre(c))}</option>`).join('');
 }
 function dialogueBloc(b, nouveau){
   if(!b && !nouveau) return;
@@ -790,6 +807,7 @@ function dialogueBloc(b, nouveau){
   el('db-ok').onclick = async () => {
     const emp = el('db-emp').value, iv = intervalle(el('db-jour').value, el('db-deb').value, el('db-fin').value);
     if(!emp){ showToast('Choisissez la personne.', 'error'); return; }
+    if(!el('db-centre').value){ showToast('Choisissez le chantier, le centre SAV ou le centre hors chantier.', 'error'); return; }
     if(!iv){ showToast('Heures invalides.', 'error'); return; }
     const pause = Math.round(Number(el('db-pause').value) || 0);
     if(pause < 0 || pause > 240){ showToast('Pause entre 0 et 240 minutes.', 'error'); return; }
