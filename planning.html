@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="fr">
 <head>
-<meta name="lyneo-build" content="BUILD:2026-12-17-f80371d">
+<meta name="lyneo-build" content="BUILD:2026-12-17-a8cb91a">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LYNEO — Planning</title>
@@ -101,6 +101,8 @@ tr.pl-eq td{background:var(--blue-l);color:var(--blue-d);font-weight:800;font-si
   table.pl{min-width:0;font-size:10px} table.pl th,table.pl td.pl-p{position:static}
   .pl-bloc{-webkit-print-color-adjust:exact;print-color-adjust:exact;box-shadow:none} body{background:#fff} main{padding:0}
   @page{size:A4 landscape;margin:8mm}}
+.pl-centre.pl-iv{margin-left:16px;padding:3px 6px;font-size:12px;border-style:dashed}
+.pl-centre.pl-iv .pl-cn{font-weight:700;color:#c2410c}
 
 </style>
 </head>
@@ -114,7 +116,7 @@ tr.pl-eq td{background:var(--blue-l);color:var(--blue-d);font-weight:800;font-si
 <div class="toasts" id="toasts"></div>
 <script>
 'use strict';
-const BUILD_PLANNING = '2026-12-17-f80371d';
+const BUILD_PLANNING = '2026-12-17-a8cb91a';
 // ── Bloc de session copié de l'ERP (index.html) : même compte, même stockage, mêmes onglets ──
 const SUPA_URL = 'https://uhqbdbxfpiinihfilcpe.supabase.co';
 const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVocWJkYnhmcGlpbmloZmlsY3BlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI1MzU4ODQsImV4cCI6MjA5ODExMTg4NH0.b7seaNoLiQH9N0JyUGJJTq4Uu87VDr3aC1q4PAjUNuE';
@@ -377,7 +379,7 @@ const libCentre = c => c ? [c.numero, c.nom].filter(Boolean).join(' · ') : '—
 // ═══════════════════════════════════════════════════════════════════════════════
 const CFG_DEFAUT = {planificateurs:[], limite_jour_h:8, limite_semaine_h:40, repos_min_h:11, horaire_debut:'06:30', horaire_fin:'14:30', pause_min:30};
 let CFG = {...CFG_DEFAUT};
-const _pl = {debut:null, nbJours:7, regroup:'personne', q:'', equipe:'', weekend:true, emps:[], res:{}, centres:[], blocs:[], abs:[], feries:{}, peut:false, sqlOk:true, absOk:true, sel:new Set(), charge:false};
+const _pl = {ivs:[], ivOk:true, colIv:true, debut:null, nbJours:7, regroup:'personne', q:'', equipe:'', weekend:true, emps:[], res:{}, centres:[], blocs:[], abs:[], feries:{}, peut:false, sqlOk:true, absOk:true, sel:new Set(), charge:false};
 const estAdmin = () => !!currentUser && currentUser.role === 'admin';
 function lireMemo(k){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : null; }catch(e){ return null; } }
 function ecrireMemo(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
@@ -413,6 +415,10 @@ async function chargerReferentiel(){
   try{ cs = await toutLire('chantiers_lyneo', 'id,numero,nom,statut,type_centre,client,code_pointages', q => q.order('numero')); }
   catch(e){ cs = await toutLire('chantiers_lyneo', 'id,numero,nom,statut,type_centre,client', q => q.order('numero')); }   // colonne code_pointages absente : HI / FORMATION / VISITEMEDICALE reconnus par leur numéro
   _pl.centres = cs; _rangs = null;
+  // interventions SAV (SAV26xxx) : toutes, pour afficher les anciennes ; seules les ouvertes sont proposées
+  _pl.ivOk = true;
+  try{ _pl.ivs = await toutLire('interventions_sav', 'id,ref,statut,chantier_id,nom_site', q => q.order('ref', {ascending:false})); }
+  catch(e){ _pl.ivs = []; _pl.ivOk = false; }
 }
 const periodeFin = () => plusJours(_pl.debut, _pl.nbJours);
 async function chargerPeriode(){
@@ -430,6 +436,13 @@ async function chargerPeriode(){
     if(r.error) _pl.absOk = false; else _pl.abs = r.data || [];
   }
 }
+const IV_FERMEES = ['terminee','facturee','facturee_partiel','annulee','annule'];
+const ivDe = id => id ? (_pl.ivs.find(i => String(i.id) === String(id)) || null) : null;
+const ivOuverte = i => !!i && !IV_FERMEES.includes(String(i.statut||'').toLowerCase());
+const ivsDuCentre = (cid, garder) => _pl.ivs.filter(i => String(i.chantier_id||'') === String(cid||'') && (ivOuverte(i) || String(i.id) === String(garder||'')));
+// « SAV26047 (SAV 1) » : l'intervention précise d'abord, son centre entre parenthèses
+function libBloc(b){ const c = centreDe(b.chantier_id), i = ivDe(b.intervention_id);
+  return i ? `${i.ref || 'Intervention'} (${c ? (c.numero || c.nom) : 'SAV'})` : (c ? (c.numero || c.nom || '') : '— sans chantier —'); }
 const centreDe = id => _pl.centres.find(c => String(c.id) === String(id)) || null;
 const empDe = id => _pl.emps.find(e => String(e.id) === String(id)) || null;
 const resDe = id => _pl.res[String(id)] || null;
@@ -578,7 +591,7 @@ function personnesVisibles(){
   return _pl.emps.filter(e => { const r = resDe(e.id); if(r && r.masque) return false; if(_pl.equipe && (!r || (r.equipe||'').trim() !== _pl.equipe)) return false;
       if(!q) return true;
       if(norm(nomEmp(e)).includes(q)) return true;
-      return _pl.blocs.some(b => String(b.employe_id) === String(e.id) && norm(libCentre(centreDe(b.chantier_id)) + ' ' + (b.libelle||'')).includes(q)); })
+      return _pl.blocs.some(b => String(b.employe_id) === String(e.id) && norm(libCentre(centreDe(b.chantier_id)) + ' ' + libBloc(b) + ' ' + ((ivDe(b.intervention_id)||{}).nom_site||'') + ' ' + (b.libelle||'')).includes(q)); })
     .sort((a,b) => { const ra = resDe(a.id) || {}, rb = resDe(b.id) || {}; const ea = (ra.equipe||'~'), eb = (rb.equipe||'~');
       return ea.localeCompare(eb) || ((ra.ordre||0) - (rb.ordre||0)) || nomEmp(a).localeCompare(nomEmp(b)); });
 }
@@ -591,9 +604,10 @@ function dessiner(){
 }
 function htmlBloc(b, avert, mode){
   const c = centreDe(b.chantier_id), col = couleurCentre(c), e = empDe(b.employe_id);
-  const titre = mode === 'chantier' ? nomCourt(e) : (c ? (c.numero || c.nom || '') : '— sans chantier —');
-  const sous = mode === 'chantier' ? (b.libelle||'') : [c && c.numero ? c.nom : '', b.libelle].filter(Boolean).join(' · ');
-  const tip = [libCentre(c), nomEmp(e), `${hhmm(b.debut)}–${hhmm(b.fin)}` + (b.pause_min ? ` (pause ${b.pause_min} min)` : '') + ` = ${fmtH(dureeH(b))}`, b.libelle, b.note,
+  const iv = ivDe(b.intervention_id);
+  const titre = mode === 'chantier' ? nomCourt(e) : libBloc(b);
+  const sous = mode === 'chantier' ? [iv ? iv.ref : '', iv && iv.nom_site, b.libelle].filter(Boolean).join(' · ') : [iv ? (iv.nom_site || '') : (c && c.numero ? c.nom : ''), b.libelle].filter(Boolean).join(' · ');
+  const tip = [iv ? `${iv.ref || ''}${iv.nom_site ? ' — ' + iv.nom_site : ''} (${libCentre(c)})` : libCentre(c), nomEmp(e), `${hhmm(b.debut)}–${hhmm(b.fin)}` + (b.pause_min ? ` (pause ${b.pause_min} min)` : '') + ` = ${fmtH(dureeH(b))}`, b.libelle, b.note,
     ...(avert||[]).map(a=>'⚠ '+a), 'Créé par ' + (b.cree_par||'?') + (b.modifie_par ? ' · modifié par ' + b.modifie_par : '')].filter(Boolean).join('\n');
   return `<div class="pl-bloc${avert && avert.length ? ' pl-avert' : ''}" data-id="${escHtml(b.id)}" draggable="${_pl.peut}" style="background:${col}" title="${escHtml(tip)}">
     <span class="pl-h">${estNuit(b) ? '🌙 ' : ''}${hhmm(b.debut)}–${hhmm(b.fin)}${avert && avert.length ? ' ⚠' : ''}</span>
@@ -658,15 +672,18 @@ function dessinerCote(){
   const actifs = _pl.centres.filter(c => !['termine','archive','annule'].includes(String(c.statut||'').toLowerCase()) && genrePlanning(c));
   const heuresC = {}; _pl.blocs.forEach(b => { const k = String(b.chantier_id||''); heuresC[k] = (heuresC[k]||0) + dureeH(b); });
   const groupes = [['Chantiers', c => genrePlanning(c)==='chantier'], ['SAV', c => genrePlanning(c)==='sav'], ['Hors chantier (heures improductives, formation, visite médicale)', c => genrePlanning(c)==='hors']];
-  const filtre = c => !q || norm(libCentre(c) + ' ' + (c.client||'')).includes(q);
+  const filtre = c => !q || norm(libCentre(c) + ' ' + (c.client||'')).includes(q) || (genrePlanning(c) === 'sav' && ivsDuCentre(c.id).some(i => norm((i.ref||'') + ' ' + (i.nom_site||'')).includes(q)));
+  const heuresIv = {}; _pl.blocs.forEach(b => { if(b.intervention_id){ const k = String(b.intervention_id); heuresIv[k] = (heuresIv[k]||0) + dureeH(b); } });
+  const htmlIvs = c => genrePlanning(c) !== 'sav' ? '' : ivsDuCentre(c.id).filter(i => !q || norm(libCentre(c) + ' ' + (i.ref||'') + ' ' + (i.nom_site||'')).includes(q)).map(i => `<div class="pl-centre pl-iv" draggable="${_pl.peut}" data-c="${escHtml(c.id)}" data-iv="${escHtml(i.id)}" title="${escHtml((i.ref||'') + (i.nom_site ? ' — ' + i.nom_site : '') + ' (' + libCentre(c) + ')')}">
+      <span class="pl-cn">${escHtml(i.ref||'?')}</span> <span class="pl-cnom">${escHtml(i.nom_site||'')}</span>${heuresIv[String(i.id)] ? `<span class="pl-ch">${fmtH(heuresIv[String(i.id)])}</span>` : ''}</div>`).join('');
   el('pl-cote').innerHTML = `<h2 style="margin-bottom:6px">${_pl.peut ? 'À planifier' : 'Chantiers'}</h2>
     <input id="pl-cq" placeholder="Filtrer…" style="width:100%;margin-bottom:8px" value="${escHtml(el('pl-cq') ? el('pl-cq').value : '')}">
     ${_pl.peut ? '<div class="aide" style="margin-bottom:6px">Glissez sur une case du planning.</div>' : ''}
     <div id="pl-centres">${groupes.map(([t, f]) => { const l = actifs.filter(f).filter(filtre); return l.length ? `<div class="pl-cg">${escHtml(t)}</div>` + l.map(c => `<div class="pl-centre" draggable="${_pl.peut}" data-c="${escHtml(c.id)}" title="${escHtml(libCentre(c) + (c.client ? ' — ' + c.client : ''))}">
-      <span class="pl-pastille" style="background:${couleurCentre(c)}"></span><span class="pl-cn">${escHtml(c.numero||'')}</span> <span class="pl-cnom">${escHtml(c.nom||'')}</span>${heuresC[String(c.id)] ? `<span class="pl-ch">${fmtH(heuresC[String(c.id)])}</span>` : ''}</div>`).join('') : ''; }).join('') || '<div class="aide">Aucun chantier en cours.</div>'}</div>`;
+      <span class="pl-pastille" style="background:${couleurCentre(c)}"></span><span class="pl-cn">${escHtml(c.numero||'')}</span> <span class="pl-cnom">${escHtml(c.nom||'')}</span>${heuresC[String(c.id)] ? `<span class="pl-ch">${fmtH(heuresC[String(c.id)])}</span>` : ''}</div>` + htmlIvs(c)).join('') : ''; }).join('') || '<div class="aide">Aucun chantier en cours.</div>'}</div>`;
   el('pl-cq').oninput = () => { const v = el('pl-cq').value; dessinerCote(); const i = el('pl-cq'); i.focus(); i.setSelectionRange(v.length, v.length); };
   document.querySelectorAll('#pl-centres .pl-centre').forEach(d => {
-    d.addEventListener('dragstart', ev => { if(!_pl.peut){ ev.preventDefault(); return; } ev.dataTransfer.setData('text/plain', JSON.stringify({k:'centre', id:d.dataset.c})); ev.dataTransfer.effectAllowed = 'copy'; });
+    d.addEventListener('dragstart', ev => { if(!_pl.peut){ ev.preventDefault(); return; } ev.dataTransfer.setData('text/plain', JSON.stringify({k:'centre', id:d.dataset.c, iv:d.dataset.iv || null})); ev.dataTransfer.effectAllowed = 'copy'; });
   });
 }
 
@@ -692,9 +709,11 @@ function messageErreur(err, empId){
   const m = String((err && (err.message || err.code)) || err || '');
   if(/23P01|planning_blocs_sans_chevauchement|exclusion/i.test(m) || (err && err.code === '23P01')) return `${nomEmp(empDe(empId))} est déjà planifié(e) sur ce créneau (deux blocs ne peuvent pas se chevaucher).`;
   if(/42501|row-level security|permission|droit/i.test(m)) return 'Vous n\'avez pas le droit de modifier le planning (planificateurs et administrateurs seulement).';
+  if(/intervention_id/i.test(m) && /column|schema cache/i.test(m)){ _pl.colIv = false; return 'Non enregistré : ' + MSG_COL_IV; }
   if(/23514|check constraint|duree/i.test(m)) return 'Horaire invalide (la fin doit suivre le début, 24 h maximum).';
   return 'Non enregistré : ' + m;
 }
+const MSG_COL_IV = 'pour choisir l\'intervention SAV, exécutez à nouveau migration-planning-1.sql (Supabase → SQL Editor).';
 function chevauche(empId, debut, fin, sauf){
   return _pl.blocs.find(b => String(b.employe_id) === String(empId) && String(b.id) !== String(sauf||'') && new Date(b.debut) < fin && new Date(b.fin) > debut) || null;
 }
@@ -703,7 +722,8 @@ async function creerBlocs(lignes){
   for(const l of lignes){
     const autre = chevauche(l.employe_id, l.debut, l.fin);
     if(autre){ refus.push(`${nomEmp(empDe(l.employe_id))} (${dateCourte(isoJ(l.debut))} : déjà ${hhmm(autre.debut)}–${hhmm(autre.fin)} ${(centreDe(autre.chantier_id)||{}).numero||''})`); continue; }
-    const {data, error} = await sb.from('planning_blocs').insert({employe_id:l.employe_id, chantier_id:l.chantier_id||null, debut:l.debut.toISOString(), fin:l.fin.toISOString(),
+    if(l.intervention_id && !_pl.colIv){ refus.push(`${nomEmp(empDe(l.employe_id))} : ${MSG_COL_IV}`); continue; }
+    const {data, error} = await sb.from('planning_blocs').insert({employe_id:l.employe_id, chantier_id:l.chantier_id||null, debut:l.debut.toISOString(), fin:l.fin.toISOString(), ...(l.intervention_id ? {intervention_id:l.intervention_id} : {}),
       pause_min:l.pause_min||0, libelle:l.libelle||null, note:l.note||null}).select('*');
     if(error){ refus.push(`${nomEmp(empDe(l.employe_id))} : ${messageErreur(error, l.employe_id)}`); continue; }
     if(data && data[0]) _pl.blocs.push(data[0]); ok++;
@@ -718,7 +738,7 @@ async function lacher(d, cible, copie){
   if(d.k === 'centre'){
     if(!cible.employe_id){ showToast('Passez en vue « Par personne » pour planifier une personne.', 'warn'); return; }
     const pers = _pl.sel.has(String(cible.employe_id)) ? [..._pl.sel] : [String(cible.employe_id)];
-    const lignes = pers.map(id => { const h = horaireType(id), iv = intervalle(cible.iso, h.debut, h.fin); return iv ? {employe_id:id, chantier_id:d.id, debut:iv.debut, fin:iv.fin, pause_min:h.pause} : null; }).filter(Boolean);
+    const lignes = pers.map(id => { const h = horaireType(id), iv = intervalle(cible.iso, h.debut, h.fin); return iv ? {employe_id:id, chantier_id:d.id, intervention_id:d.iv || null, debut:iv.debut, fin:iv.fin, pause_min:h.pause} : null; }).filter(Boolean);
     const r = await creerBlocs(lignes); annoncer(r, 'blocs créés'); dessiner();
     const wd = jourDe(cible.iso).getDay(); if(r.ok && (wd === 0 || wd === 6 || _pl.feries[cible.iso])) showToast('Attention : ' + (_pl.feries[cible.iso] ? 'jour férié (' + _pl.feries[cible.iso] + ')' : 'week-end') + '.', 'warn');
     return;
@@ -728,11 +748,12 @@ async function lacher(d, cible, copie){
     const decal = Math.round((jourDe(cible.iso) - jourDe(isoJ(new Date(b.debut))))/86400000);
     const deb = new Date(b.debut), fin = new Date(b.fin); deb.setDate(deb.getDate()+decal); fin.setDate(fin.getDate()+decal);
     const emp = cible.employe_id || b.employe_id, chantier = cible.employe_id ? b.chantier_id : (cible.chantier_id || null);
-    if(copie){ const r = await creerBlocs([{employe_id:emp, chantier_id:chantier, debut:deb, fin, pause_min:b.pause_min, libelle:b.libelle, note:b.note}]); annoncer(r, 'blocs copiés'); dessiner(); return; }
+    const ivB = ivDe(b.intervention_id), interv = ivB && String(ivB.chantier_id||'') === String(chantier||'') ? b.intervention_id : null;   // autre centre : l'intervention ne suit pas
+    if(copie){ const r = await creerBlocs([{employe_id:emp, chantier_id:chantier, intervention_id:interv, debut:deb, fin, pause_min:b.pause_min, libelle:b.libelle, note:b.note}]); annoncer(r, 'blocs copiés'); dessiner(); return; }
     if(decal === 0 && String(emp) === String(b.employe_id) && String(chantier||'') === String(b.chantier_id||'')) return;
     const autre = chevauche(emp, deb, fin, b.id);
     if(autre){ showToast(`${nomEmp(empDe(emp))} est déjà planifié(e) ${hhmm(autre.debut)}–${hhmm(autre.fin)} ce jour-là.`, 'error'); return; }
-    await majBloc(b, {employe_id:emp, chantier_id:chantier, debut:deb.toISOString(), fin:fin.toISOString()});
+    await majBloc(b, Object.assign({employe_id:emp, chantier_id:chantier, debut:deb.toISOString(), fin:fin.toISOString()}, String(interv||'') !== String(b.intervention_id||'') ? {intervention_id:interv} : {}));
   }
 }
 async function majBloc(b, champs){
@@ -753,7 +774,7 @@ async function copierSemainePrecedente(){
   const lignes = [], ignores = [];
   src.forEach(b => { const d = new Date(b.debut), f = new Date(b.fin); d.setDate(d.getDate()+7); f.setDate(f.getDate()+7);
     if(absencesDe(b.employe_id, isoJ(d)).length){ ignores.push(`${nomEmp(empDe(b.employe_id))} absent(e) le ${dateCourte(isoJ(d))}`); return; }
-    lignes.push({employe_id:b.employe_id, chantier_id:b.chantier_id, debut:d, fin:f, pause_min:b.pause_min, libelle:b.libelle, note:b.note}); });
+    lignes.push({employe_id:b.employe_id, chantier_id:b.chantier_id, intervention_id:b.intervention_id || null, debut:d, fin:f, pause_min:b.pause_min, libelle:b.libelle, note:b.note}); });
   const r = await creerBlocs(lignes); r.refus.unshift(...ignores);
   annoncer(r, 'blocs copiés'); dessiner();
 }
@@ -776,6 +797,7 @@ function dialogueBloc(b, nouveau){
     <div class="param-grid" style="grid-template-columns:1fr 1fr">
       <div style="grid-column:1/-1"><label>Personne</label><select id="db-emp" ${lecture?'disabled':''}>${(empId ? '' : '<option value="">— choisir —</option>') + _pl.emps.filter(e => !(resDe(e.id)||{}).masque || String(e.id)===String(empId)).map(e=>`<option value="${escHtml(e.id)}" ${String(e.id)===String(empId)?'selected':''}>${escHtml(nomEmp(e))}</option>`).join('')}</select></div>
       <div style="grid-column:1/-1"><label>Chantier / centre</label><select id="db-centre" ${lecture?'disabled':''}>${optionsCentres(b ? b.chantier_id : nouveau.chantier_id)}</select></div>
+      <div style="grid-column:1/-1" id="db-iv-zone"><label>Intervention SAV <span class="aide">(SAV26… ; facultatif si pas encore connue)</span></label><select id="db-iv" ${lecture?'disabled':''}></select></div>
       <div><label>Jour</label><input type="date" id="db-jour" value="${iso}" ${lecture?'disabled':''}></div>
       <div><label>Pause (min)</label><input type="number" id="db-pause" min="0" max="240" step="5" value="${b ? (b.pause_min||0) : ht.pause}" ${lecture?'disabled':''}></div>
       <div><label>Début</label><input type="time" id="db-deb" value="${b ? hhmm(b.debut) : ht.debut}" ${lecture?'disabled':''}></div>
@@ -795,6 +817,14 @@ function dialogueBloc(b, nouveau){
   const majDuree = () => { const iv = intervalle(el('db-jour').value, el('db-deb').value, el('db-fin').value);
     el('db-duree').textContent = iv ? `${fmtH(Math.max(0, (iv.fin-iv.debut)/3600000 - (Number(el('db-pause').value)||0)/60))} prévues${isoJ(iv.fin) !== isoJ(iv.debut) ? ' · se termine le lendemain (nuit)' : ''}` : ''; };
   ['db-jour','db-deb','db-fin','db-pause'].forEach(i => el(i).addEventListener('input', majDuree)); majDuree();
+  const ivInit = b ? b.intervention_id : (nouveau && nouveau.intervention_id);
+  const majIv = garder => { const cid = el('db-centre').value, c = centreDe(cid), z = el('db-iv-zone');
+    if(genrePlanning(c) !== 'sav' && !ivDe(garder)){ z.style.display = 'none'; el('db-iv').innerHTML = ''; return; }
+    z.style.display = ''; const l = ivsDuCentre(cid, garder);
+    el('db-iv').innerHTML = `<option value="">— à préciser —</option>` + l.map(i => `<option value="${escHtml(i.id)}" ${String(i.id)===String(garder||'')?'selected':''}>${escHtml((i.ref||'?') + (i.nom_site ? ' — ' + i.nom_site : '') + (ivOuverte(i) ? '' : ' (' + i.statut + ')'))}</option>`).join('')
+      + (!_pl.ivOk ? '<option value="" disabled>Interventions illisibles</option>' : '');
+  };
+  majIv(ivInit); el('db-centre').addEventListener('change', () => majIv(null));
   el('db-annuler').onclick = () => v.remove();
   if(lecture) return;
   if(el('db-suppr')) el('db-suppr').onclick = async () => {
@@ -812,7 +842,9 @@ function dialogueBloc(b, nouveau){
     const pause = Math.round(Number(el('db-pause').value) || 0);
     if(pause < 0 || pause > 240){ showToast('Pause entre 0 et 240 minutes.', 'error'); return; }
     if((iv.fin - iv.debut)/60000 <= pause){ showToast('La pause est plus longue que le bloc.', 'error'); return; }
-    const champs = {employe_id:emp, chantier_id:el('db-centre').value || null, debut:iv.debut.toISOString(), fin:iv.fin.toISOString(), pause_min:pause,
+    const ivSel = el('db-iv') ? (el('db-iv').value || null) : null;
+    if(ivSel && !_pl.colIv){ showToast(MSG_COL_IV, 'error'); return; }
+    const champs = {employe_id:emp, chantier_id:el('db-centre').value || null, ...((ivSel || (b && b.intervention_id)) ? {intervention_id:ivSel} : {}), debut:iv.debut.toISOString(), fin:iv.fin.toISOString(), pause_min:pause,
       libelle:el('db-lib').value.trim() || null, note:el('db-note').value.trim() || null};
     el('db-ok').disabled = true;
     try{
@@ -858,7 +890,7 @@ async function pageHistorique(){
     const {data, error} = await q;
     if(error){ el('hi-liste').innerHTML = `<span class="mg-rouge">Lecture impossible : ${escHtml(error.message)}</span>`; return; }
     if(!data || !data.length){ el('hi-liste').textContent = 'Aucun changement.'; return; }
-    const resume = x => { if(!x) return ''; const c = centreDe(x.chantier_id), d = x.debut ? new Date(x.debut) : null;
+    const resume = x => { if(!x) return ''; const d = x.debut ? new Date(x.debut) : null; const c = {numero: libBloc(x)};
       return `${escHtml(nomEmp(empDe(x.employe_id)))} · ${d ? dateCourte(isoJ(d)) + ' ' + hhmm(x.debut) + '–' + hhmm(x.fin) : ''} · ${escHtml(c ? (c.numero || c.nom) : '—')}${x.libelle ? ' · ' + escHtml(x.libelle) : ''}`; };
     const ACT = {creation:'Création', modification:'Modification', suppression:'Suppression'};
     el('hi-liste').innerHTML = `<table class="liste" id="hi-table"><thead><tr><th>Quand</th><th>Qui</th><th>Action</th><th>Détail</th></tr></thead><tbody>${data.map(h=>`<tr data-action="${escHtml(h.action)}">
