@@ -1,0 +1,917 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta name="lyneo-build" content="BUILD:2026-12-17-a800583">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LYNEO — Planning</title>
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png"/>
+<link rel="icon" href="favicon.ico" sizes="any"/>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/dist/umd/supabase.js" integrity="sha384-uteMfOloLDGt042uDz+xHGF3ym63/WQ6rFq7murQRG8Ih7QrXGEGNtWd8688sb4O" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<style>
+
+:root{--blue:#106B9E;--blue-d:#0b4f76;--blue-l:#e8f2f8;--green:#15803d;--green-l:#dcfce7;--orange:#c2410c;--orange-l:#ffedd5;--red:#b91c1c;--red-l:#fee2e2;
+  --g1:#f8fafc;--g2:#f1f5f9;--g3:#e2e8f0;--g4:#94a3b8;--g5:#64748b;--g6:#334155;--g7:#0f172a;--r:8px}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;font-size:14px;color:var(--g7);background:var(--g2)}
+a{color:var(--blue)}
+header.top{background:var(--blue);color:#fff;display:flex;align-items:center;gap:16px;padding:10px 18px;position:sticky;top:0;z-index:20}
+header.top .logo{font-weight:800;letter-spacing:.5px;font-size:16px}
+header.top nav{display:flex;gap:4px;flex-wrap:wrap}
+header.top nav a{color:#dbeafe;text-decoration:none;padding:6px 10px;border-radius:6px;font-weight:600;font-size:13px}
+header.top nav a.on,header.top nav a:hover{background:rgba(255,255,255,.16);color:#fff}
+header.top .moi{margin-left:auto;font-size:12.5px;opacity:.9}
+main{padding:16px 18px;max-width:1700px;margin:0 auto}
+.carte{background:#fff;border:1px solid var(--g3);border-radius:var(--r);padding:14px 16px;margin-bottom:14px}
+h1{font-size:19px;margin:0 0 4px} h2{font-size:15px;margin:0 0 10px}
+.muted{color:var(--g5);font-size:12.5px}
+.btn{border:1px solid var(--g3);background:#fff;color:var(--g7);border-radius:7px;padding:7px 12px;font-size:13px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.btn:hover{background:var(--g1)} .btn:disabled{opacity:.5;cursor:not-allowed}
+.btn.pri{background:var(--blue);border-color:var(--blue);color:#fff} .btn.pri:hover{background:var(--blue-d)}
+.btn.ok{background:var(--green);border-color:var(--green);color:#fff} .btn.ko{background:#fff;border-color:#fecaca;color:var(--red)}
+.btn.sm{padding:4px 8px;font-size:12px}
+.badge{display:inline-block;border-radius:999px;padding:2px 9px;font-size:11.5px;font-weight:700;white-space:nowrap}
+.b-gris{background:var(--g2);color:var(--g6)} .b-bleu{background:var(--blue-l);color:var(--blue)} .b-vert{background:var(--green-l);color:var(--green)}
+.b-orange{background:var(--orange-l);color:var(--orange)} .b-rouge{background:var(--red-l);color:var(--red)}
+table.liste{width:100%;border-collapse:collapse;background:#fff}
+table.liste th{text-align:left;font-size:11px;text-transform:uppercase;color:var(--g5);padding:8px;border-bottom:1px solid var(--g3);background:var(--g1)}
+table.liste td{padding:8px;border-bottom:1px solid var(--g2);font-size:13px}
+table.liste tr.clic{cursor:pointer} table.liste tr.clic:hover td{background:var(--blue-l)}
+.barre{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+input,select,textarea{font:inherit;font-size:13px;border:1px solid var(--g3);border-radius:6px;padding:6px 8px;background:#fff;color:var(--g7)}
+input:focus,select:focus,textarea:focus{outline:2px solid #93c5fd;border-color:var(--blue)}
+.grille-wrap{overflow:auto;border:1px solid var(--g3);border-radius:var(--r);background:#fff}
+@media (max-width:700px){header.top{flex-wrap:wrap;gap:6px 12px;padding:8px 12px}header.top .moi{margin-left:0;width:100%}main{padding:12px}}
+.alerte-box{border-radius:7px;padding:8px 10px;font-size:12.5px;margin-top:8px}
+.al-rouge{background:var(--red-l);color:var(--red)} .al-orange{background:var(--orange-l);color:var(--orange)} .al-vert{background:var(--green-l);color:var(--green)} .al-bleu{background:var(--blue-l);color:var(--blue-d)}
+.toasts{position:fixed;right:16px;bottom:16px;z-index:100;display:flex;flex-direction:column;gap:8px}
+.toast{background:var(--g7);color:#fff;border-radius:8px;padding:10px 14px;font-size:13px;max-width:460px;box-shadow:0 6px 20px rgba(0,0,0,.2)}
+.toast.error{background:var(--red)} .toast.warn{background:var(--orange)}
+.voile{position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:90}
+.boite{background:#fff;border-radius:10px;padding:18px;width:min(520px,92vw);box-shadow:0 20px 50px rgba(0,0,0,.3)}
+.boite textarea{width:100%;min-height:70px}
+.param-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px 16px}
+.param-grid label{display:block;font-size:12px;font-weight:700;color:var(--g6);margin-bottom:3px}
+.param-grid input,.param-grid select{width:100%}
+.aide{font-size:12px;color:var(--g5);line-height:1.5}
+kbd{background:var(--g2);border:1px solid var(--g3);border-radius:4px;padding:0 4px;font-size:11px}
+
+.outils{background:#fff;border:1px solid var(--g3);border-radius:var(--r);padding:8px 10px;position:sticky;top:52px;z-index:15}
+.pl-mise{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:12px;align-items:start}
+.pl-grille-wrap{overflow:auto;border:1px solid var(--g3);border-radius:var(--r);background:#fff;max-height:calc(100vh - 190px)}
+table.pl{border-collapse:separate;border-spacing:0;width:100%;table-layout:fixed;min-width:900px}
+table.pl th{position:sticky;top:0;background:var(--g1);z-index:3;font-size:11.5px;color:var(--g6);padding:6px 4px;border-bottom:1px solid var(--g3);border-right:1px solid var(--g2);font-weight:700}
+table.pl th.pl-p,table.pl td.pl-p{position:sticky;left:0;z-index:2;background:#fff;width:190px;text-align:left;padding:6px 8px;border-right:1px solid var(--g3)}
+table.pl th.pl-p{z-index:4;background:var(--g1)}
+table.pl th.pl-tot,table.pl td.pl-tot{width:70px;text-align:right;padding:4px 8px;font-size:12px;font-variant-numeric:tabular-nums}
+table.pl th.pl-we,table.pl td.pl-we{background:#f8fafc}
+table.pl th.pl-ferie{color:var(--red)} table.pl td.pl-ferie{background:repeating-linear-gradient(135deg,#fff,#fff 6px,#fef2f2 6px,#fef2f2 12px)}
+table.pl th.pl-auj{background:var(--blue-l);color:var(--blue-d)}
+.pl-fnom{font-weight:400;font-size:10px}
+table.pl td{border-bottom:1px solid var(--g2);border-right:1px solid var(--g2);vertical-align:top}
+td.pl-case{padding:3px;min-height:46px;height:46px;cursor:default}
+td.pl-case:hover{background:#f8fbff}
+td.pl-case{position:relative}
+.pl-plus{display:block;width:100%;border:1px dashed var(--g3);background:transparent;color:var(--g5);border-radius:5px;font-size:12px;line-height:16px;padding:0;cursor:pointer;opacity:0}
+td.pl-case:hover .pl-plus,.pl-plus:focus{opacity:1} .pl-plus:hover{border-color:var(--blue);color:var(--blue);background:var(--blue-l)}
+td.pl-case.pl-cible{outline:2px dashed var(--blue);outline-offset:-3px;background:var(--blue-l)}
+td.pl-abs{background:repeating-linear-gradient(135deg,#fff,#fff 6px,#f1f5f9 6px,#f1f5f9 12px)}
+.pl-absb{font-size:11px;font-weight:700;color:var(--g5);background:var(--g2);border-radius:4px;padding:1px 5px;margin-bottom:2px;display:inline-block}
+.pl-bloc{color:#fff;border-radius:5px;padding:3px 5px;margin-bottom:3px;font-size:11.5px;line-height:1.25;cursor:pointer;box-shadow:0 1px 2px rgba(0,0,0,.15);overflow:hidden}
+.pl-bloc[draggable="true"]{cursor:grab}
+.pl-bloc:hover{filter:brightness(1.08)}
+.pl-bloc.pl-avert{outline:2px solid #f59e0b;outline-offset:-1px}
+.pl-bloc .pl-h{display:block;font-weight:700;font-variant-numeric:tabular-nums}
+.pl-bloc .pl-c{display:block;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pl-bloc .pl-s{display:block;opacity:.9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:10.5px}
+.pl-htot{font-size:10.5px;color:var(--g5);text-align:right}
+.pl-trop{color:var(--orange);font-weight:700}
+tr.pl-eq td{background:var(--blue-l);color:var(--blue-d);font-weight:800;font-size:12px;padding:4px 8px;position:sticky;left:0}
+.pl-nom{font-weight:700;font-size:12.5px}
+.pl-pastille{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:middle}
+.pl-cote{position:sticky;top:110px;max-height:calc(100vh - 130px);overflow:auto;padding:10px 12px}
+.pl-cg{font-size:11px;font-weight:800;text-transform:uppercase;color:var(--g5);margin:10px 0 4px}
+.pl-centre{display:flex;align-items:center;gap:4px;padding:5px 6px;border:1px solid var(--g3);border-radius:6px;margin-bottom:4px;font-size:12.5px;background:#fff}
+.pl-centre[draggable="true"]{cursor:grab} .pl-centre[draggable="true"]:hover{border-color:var(--blue);background:var(--blue-l)}
+.pl-cn{font-weight:800;white-space:nowrap} .pl-cnom{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
+.pl-ch{font-size:11px;color:var(--g5);white-space:nowrap}
+@media (max-width:1000px){.pl-mise{grid-template-columns:minmax(0,1fr)}.pl-cote{position:static;max-height:none}}
+@media print{.pl-plus,header.top,.outils .btn,.outils select,.outils input,.outils label,.pl-cote,.pl-legende,#pl-lecture,.toasts{display:none!important}
+  .outils{position:static;border:0;padding:0}.pl-mise{display:block}.pl-grille-wrap{max-height:none;overflow:visible;border:0}
+  table.pl{min-width:0;font-size:10px} table.pl th,table.pl td.pl-p{position:static}
+  .pl-bloc{-webkit-print-color-adjust:exact;print-color-adjust:exact;box-shadow:none} body{background:#fff} main{padding:0}
+  @page{size:A4 landscape;margin:8mm}}
+
+</style>
+</head>
+<body>
+<header class="top">
+  <span class="logo">LYNEO · PLANNING</span>
+  <nav id="nav"></nav>
+  <span class="moi" id="moi"></span>
+</header>
+<main id="app"><div class="carte">Chargement…</div></main>
+<div class="toasts" id="toasts"></div>
+<script>
+'use strict';
+const BUILD_PLANNING = '2026-12-17-a800583';
+// ── Bloc de session copié de l'ERP (index.html) : même compte, même stockage, mêmes onglets ──
+const SUPA_URL = 'https://uhqbdbxfpiinihfilcpe.supabase.co';
+const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVocWJkYnhmcGlpbmloZmlsY3BlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI1MzU4ODQsImV4cCI6MjA5ODExMTg4NH0.b7seaNoLiQH9N0JyUGJJTq4Uu87VDr3aC1q4PAjUNuE';
+// Session de connexion (Supabase Auth). Par défaut elle est gardée par onglet : elle disparaît à la fermeture.
+// Si « Rester connecté sur cet appareil » est coché à la connexion, elle est gardée sur l'appareil pendant 30 jours maximum
+// (ou jusqu'à « Déconnexion »). Si le navigateur refuse le stockage, on retombe sur la mémoire (reconnexion après rechargement).
+const RESTER_CLE = 'lyneo-erp-rester', RESTER_PREF = 'lyneo-erp-rester-pref', RESTER_JOURS = 30, AUTH_CLE = 'lyneo-erp-auth';
+const _memAuth = {};
+const resterDepuis = ()=>{ try{ const v = parseInt(localStorage.getItem(RESTER_CLE),10); return isNaN(v) ? 0 : v; }catch(e){ return 0; } };
+const resterActif = ()=>{ const t = resterDepuis(); return t>0 && (Date.now()-t) < RESTER_JOURS*86400000; };
+function viderAuthLocal(){ try{ Object.keys(localStorage).filter(k=>k.indexOf(AUTH_CLE)===0).forEach(k=>localStorage.removeItem(k)); }catch(e){} }
+const authStorage = {
+  getItem(k){
+    try{ const s = sessionStorage.getItem(k); if(s!==null) return s; }catch(e){}
+    try{ if(resterActif()){ const l = localStorage.getItem(k); if(l!==null) return l; } }catch(e){}
+    return Object.prototype.hasOwnProperty.call(_memAuth,k) ? _memAuth[k] : null;
+  },
+  setItem(k,v){
+    const durable = resterActif();
+    try{ (durable ? localStorage : sessionStorage).setItem(k,v); try{ (durable ? sessionStorage : localStorage).removeItem(k); }catch(e){} delete _memAuth[k]; }
+    catch(e){ _memAuth[k] = v; }
+  },
+  removeItem(k){ try{ sessionStorage.removeItem(k); }catch(e){} try{ localStorage.removeItem(k); }catch(e){} delete _memAuth[k]; }
+};
+// Connexion gardée depuis plus de 30 jours : on l'efface
+if(resterDepuis()>0 && !resterActif()){ try{ localStorage.removeItem(RESTER_CLE); }catch(e){} viderAuthLocal(); }
+// ── Plusieurs onglets (clic droit → « Ouvrir dans un nouvel onglet », comme dans Odoo) ───────────────────────────
+// La session vit dans l'onglet (sessionStorage) : un onglet neuf n'a donc pas de session. Les onglets du MÊME navigateur se la passent par
+// BroadcastChannel (même origine uniquement) : un onglet neuf la demande aux autres et arrive déjà connecté. Quand un onglet renouvelle son
+// jeton, il le diffuse aux autres (sinon leur ancien jeton serait refusé par Supabase au renouvellement suivant). « Déconnexion » ferme tous les onglets.
+// Un onglet n'adopte que la session du MÊME compte que le sien.
+const _canalSession = (()=>{ try{ return typeof BroadcastChannel!=='undefined' ? new BroadcastChannel('lyneo-erp-session') : null; }catch(e){ return null; } })();
+const _idOnglet = Math.random().toString(36).slice(2);
+// Efface la session de CET onglet (et celle gardée sur l'appareil). Refait 2 s plus tard (si on est toujours déconnecté) : un renouvellement de jeton déjà
+// en route au moment de la déconnexion pourrait sinon réécrire la session juste après.
+function viderAuthOnglet(){
+  try{ Object.keys(sessionStorage).filter(k=>k.indexOf(AUTH_CLE)===0).forEach(k=>sessionStorage.removeItem(k)); }catch(e){}
+  viderAuthLocal();
+  Object.keys(_memAuth).forEach(k=>{ delete _memAuth[k]; });
+}
+function viderAuthOngletPlusTard(){ setTimeout(()=>{ if(!currentUser) viderAuthOnglet(); }, 2000); }
+let _rtConnu = null, _uidSession = null;
+function _paquetSession(session){ return {access_token:session.access_token, refresh_token:session.refresh_token, uid:session.user && session.user.id}; }
+function diffuserSession(session){
+  if(!_canalSession || !session || !session.refresh_token) return;
+  _rtConnu = session.refresh_token;
+  try{ _canalSession.postMessage({t:'session', de:_idOnglet, ..._paquetSession(session)}); }catch(e){}
+}
+function demanderSessionAutresOnglets(delai){
+  if(!_canalSession) return Promise.resolve(null);
+  return new Promise(resolve=>{
+    const id = Math.random().toString(36).slice(2); let fini = false, tm = null;
+    const fin = v=>{ if(fini) return; fini = true; clearTimeout(tm); try{ _canalSession.removeEventListener('message', h); }catch(e){} resolve(v); };
+    const h = ev=>{ const m = ev.data || {}; if(m.t==='reponse' && m.a===id && m.refresh_token) fin(m); };
+    _canalSession.addEventListener('message', h);
+    tm = setTimeout(()=>fin(null), delai);
+    try{ _canalSession.postMessage({t:'demande', de:_idOnglet, id}); }catch(e){ fin(null); }
+  });
+}
+if(_canalSession){
+  _canalSession.addEventListener('message', async ev=>{
+    const m = ev.data || {}; if(m.de===_idOnglet) return;
+    try{
+      if(m.t==='demande'){
+        if(!currentUser) return;
+        const {data} = await sb.auth.getSession();
+        if(data && data.session) _canalSession.postMessage({t:'reponse', a:m.id, de:_idOnglet, ..._paquetSession(data.session)});
+      } else if(m.t==='session'){
+        if(!currentUser || !m.refresh_token || m.refresh_token===_rtConnu) return;
+        if(_uidSession && m.uid && m.uid!==_uidSession) return;           // un autre compte : on ne touche à rien
+        _rtConnu = m.refresh_token;
+        await sb.auth.setSession({access_token:m.access_token, refresh_token:m.refresh_token});
+      } else if(m.t==='deconnexion'){
+        if(!currentUser) return;
+        afficherEcranConnexion();
+        try{ await sb.auth.signOut({scope:'local'}); }catch(e){}
+        viderAuthOnglet(); viderAuthOngletPlusTard();
+      }
+    }catch(e){ console.warn('Session entre onglets :', e); }
+  });
+}
+
+// ── Réseau : lectures abandonnées puis relancées quand le serveur ne répond pas ──────────────────────────────────────
+// Constat (20/10/2026) : des requêtes minuscules restaient « pending » de 14 s à plus de 2 min alors que la base était au repos, et une requête
+// identique lancée juste après répondait en 100 ms. Sans délai maximum, l'ERP attendait indéfiniment (roue qui tourne, module qui ne s'ouvre pas).
+// Ici : 10 s par essai, 3 essais — UNIQUEMENT pour les LECTURES (GET/HEAD sur /rest/v1/) et pour la connexion par mot de passe (2 essais).
+// Jamais pour les écritures (insert/update/delete/rpc) ni pour le renouvellement du jeton : une écriture « sans réponse » a peut-être réussi,
+// la rejouer créerait un doublon. Le corps de la réponse doit lui aussi arriver dans le délai. Erreur 502/503/504 : nouvel essai.
+const RESEAU_DELAI_MS = 10000, RESEAU_ESSAIS = 3, RESEAU_ESSAIS_LOGIN = 2;
+let _reseauAvis = 0;
+function reseauAvertir(){
+  const t = Date.now(); if(t - _reseauAvis < 60000) return; _reseauAvis = t;
+  try{ if(typeof showToast==='function') showToast('Connexion lente avec le serveur : nouvelle tentative…'); }catch(e){}
+}
+// Dernier essai perdu : message bien visible (sans lui, un écran qui n'affiche que « aucun résultat » laisserait croire que la base est vide)
+let _reseauEchec = 0;
+function reseauEchouer(){
+  const t = Date.now(); if(t - _reseauEchec < 8000) return; _reseauEchec = t;
+  try{ if(typeof showToast==='function') showToast('Le serveur ne répond pas. Vérifiez votre connexion, puis réessayez.', 'error'); }catch(e){}
+}
+// Erreur de réseau (et non « table absente » ou « accès refusé ») : à ne jamais avaler en silence
+const reseauErreur = e => /TimeoutError|ne répond pas|Failed to fetch|Load failed|NetworkError/i.test(String((e && e.message) || e || ''));
+const reseauMethode = init => String((init && init.method) || 'GET').toUpperCase();
+const reseauEstLecture = (url, init) => ['GET','HEAD'].includes(reseauMethode(init)) && /\/rest\/v1\//.test(url);
+const reseauEstConnexion = (url, init) => reseauMethode(init)==='POST' && /\/auth\/v1\/token\?grant_type=password/.test(url);
+const reseauPause = ms => new Promise(r=>setTimeout(r, ms));
+async function fetchResilient(input, init){
+  const url = typeof input==='string' ? input : (typeof URL!=='undefined' && input instanceof URL ? input.href : '');
+  if(!url || !(reseauEstLecture(url, init) || reseauEstConnexion(url, init))) return fetch(input, init);
+  const delai = Number(window.RESEAU_DELAI_MS) || RESEAU_DELAI_MS;
+  const essais = reseauEstConnexion(url, init) ? RESEAU_ESSAIS_LOGIN : RESEAU_ESSAIS;
+  const ext = init && init.signal;
+  let derniere = null;
+  for(let i=1; i<=essais; i++){
+    if(ext && ext.aborted) throw new DOMException('Aborted', 'AbortError');
+    const ctrl = new AbortController(); let depasse = false;
+    const surExt = () => ctrl.abort();
+    if(ext) ext.addEventListener('abort', surExt, {once:true});
+    const minuteur = setTimeout(()=>{ depasse = true; ctrl.abort(); }, delai);
+    const fin = () => { clearTimeout(minuteur); if(ext) ext.removeEventListener('abort', surExt); };
+    try{
+      const res = await fetch(url, {...init, signal: ctrl.signal});
+      const corps = await res.arrayBuffer();                     // le corps aussi doit arriver dans le délai
+      fin();
+      if([502,503,504].includes(res.status) && i<essais){ derniere = new Error('HTTP '+res.status); reseauAvertir(); await reseauPause(300*i); continue; }
+      return new Response([204,205,304].includes(res.status) ? null : corps, {status:res.status, statusText:res.statusText, headers:res.headers});
+    }catch(e){
+      fin();
+      if(ext && ext.aborted) throw e;                            // annulation voulue par l'appelant : on ne relance pas
+      if(depasse){ derniere = new Error('Le serveur ne répond pas (délai de '+Math.round(delai/1000)+' s dépassé)'); derniere.name = 'TimeoutError';
+        derniere.code = 'ABORT_ERR';   // les versions récentes de supabase-js relancent d'elles-mêmes (×3) les lectures en erreur réseau, SAUF les annulations : on s'en sert pour ne pas multiplier 3 essais × 4 = 12 attentes de 10 s
+      }
+      else derniere = e;
+      if(i<essais){ reseauAvertir(); await reseauPause(300*i); }
+    }
+  }
+  reseauEchouer();
+  throw derniere;
+}
+
+// Renouvellement du jeton : UN SEUL onglet à la fois (verrou Web Locks entre onglets) et toujours avec le jeton de renouvellement le plus récent
+// connu de tous les onglets, diffusé aussitôt aux autres. Sans cela, deux onglets qui renouvellent en même temps (ils expirent à la même seconde)
+// se retrouvent avec des jetons que le serveur finit par refuser (session révoquée = tout le monde déconnecté).
+async function fetchSessionPartagee(input, init){
+  const url = typeof input==='string' ? input : (input && input.url) || '';
+  if(!/\/auth\/v1\/token\?grant_type=refresh_token/.test(url) || !_canalSession || !(navigator.locks && navigator.locks.request)) return fetchResilient(input, init);
+  const travail = async ()=>{
+    let init2 = init;
+    try{ const b = JSON.parse(init.body); if(_rtConnu && b.refresh_token!==_rtConnu){ b.refresh_token = _rtConnu; init2 = {...init, body:JSON.stringify(b)}; } }catch(e){}
+    const res = await fetch(input, init2);
+    try{
+      const j = await res.clone().json();
+      if(j && j.refresh_token){ _rtConnu = j.refresh_token; _canalSession.postMessage({t:'session', de:_idOnglet, access_token:j.access_token, refresh_token:j.refresh_token, uid:j.user && j.user.id}); await new Promise(r=>setTimeout(r,150)); }
+    }catch(e){}
+    return res;
+  };
+  try{ return await navigator.locks.request('lyneo-erp-renouvellement', {signal: AbortSignal.timeout(10000)}, travail); }
+  catch(e){ if(e && e.name==='TimeoutError' || e && e.name==='AbortError') return fetch(input, init); throw e; }
+}
+
+if(typeof supabase === 'undefined' || !supabase || typeof supabase.createClient !== 'function'){
+  const msgLib = '<div style="font-family:system-ui,Segoe UI,sans-serif;max-width:560px;margin:80px auto;padding:24px;border:1px solid #fecaca;background:#fef2f2;border-radius:10px;color:#7f1d1d">'
+    + '<h2 style="margin:0 0 10px;font-size:20px">Le ERP n\u2019a pas pu démarrer</h2>'
+    + '<p style="margin:0 0 8px">Une bibliothèque nécessaire (Supabase) n\u2019a pas pu être chargée ou a été refusée par le contrôle de sécurité.</p>'
+    + '<p style="margin:0 0 16px">Vérifiez la connexion internet puis rechargez la page. Si le problème continue, prévenez l\u2019administrateur.</p>'
+    + '<button onclick="location.reload()" style="background:#106B9E;color:#fff;border:0;border-radius:8px;padding:10px 20px;font-size:15px;cursor:pointer">Recharger</button></div>';
+  const afficherLib = ()=>{ document.body.innerHTML = msgLib; document.body.setAttribute('data-lib-ko','1'); };
+  if(document.body) afficherLib(); else document.addEventListener('DOMContentLoaded', afficherLib);
+  throw new Error('Bibliothèque Supabase indisponible : ' + JSON.stringify(window.__libKO || []));
+}
+const sb = supabase.createClient(SUPA_URL, SUPA_KEY, {
+  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storage: authStorage, storageKey: AUTH_CLE },
+  global: { fetch: fetchSessionPartagee }
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Utilitaires
+// ═══════════════════════════════════════════════════════════════════════════════
+let currentUser = null;
+const EMBED = (()=>{ try{ return window.self !== window.top && window.parent.location.origin === location.origin; }catch(e){ return false; } })();
+// l'ERP demande avant de fermer le panneau : le planning enregistre tout de suite, rien n'est jamais « en attente »
+window.chiffragePeutFermer = () => true;
+function retourERP(){ if(EMBED) window.parent.postMessage({t:'chiffrage-fermer'}, '/'); else location.href = './index.html'; }
+const el = id => document.getElementById(id);
+function escHtml(v){ return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
+const fmtN = (n, d=2) => new Intl.NumberFormat('fr-LU',{minimumFractionDigits:0, maximumFractionDigits:d}).format(Number(n)||0);
+const fmtH = n => fmtN(n, 2) + ' h';
+function showToast(msg, type='success', ms=4000){
+  const t = document.createElement('div'); t.className = 'toast ' + (type==='error'?'error':type==='warn'?'warn':''); t.textContent = msg;
+  el('toasts').appendChild(t); setTimeout(()=>t.remove(), type==='error' ? Math.max(ms, 7000) : ms);
+}
+const erreurTable = e => /does not exist|schema cache|Could not find|PGRST20[25]|42P01|42883/i.test(String((e && (e.message||e.code)) || e || ''));
+
+// ── dates (heure locale du navigateur = heure du Luxembourg) ──
+const pad2 = n => String(n).padStart(2,'0');
+const isoJ = d => d.getFullYear()+'-'+pad2(d.getMonth()+1)+'-'+pad2(d.getDate());
+const jourDe = iso => new Date(iso+'T12:00:00');
+const plusJours = (iso, n) => { const d = jourDe(iso); d.setDate(d.getDate()+n); return isoJ(d); };
+const lundiDe = iso => { const d = jourDe(iso); const wd = (d.getDay()+6)%7; d.setDate(d.getDate()-wd); return isoJ(d); };
+const hhmm = t => { const d = new Date(t); return pad2(d.getHours())+':'+pad2(d.getMinutes()); };
+const JOURS_C = ['Dim.','Lun.','Mar.','Mer.','Jeu.','Ven.','Sam.'];
+const dateCourte = iso => { const d = jourDe(iso); return JOURS_C[d.getDay()]+' '+pad2(d.getDate())+'/'+pad2(d.getMonth()+1); };
+const dateLongue = iso => jourDe(iso).toLocaleDateString('fr-LU',{weekday:'long', day:'numeric', month:'long', year:'numeric'});
+// « 2026-12-21 » + « 06:30 » → horodatage ; la fin avant (ou égale) au début passe au lendemain (nuit)
+function horodatage(iso, h){ const m = /^(\d{1,2}):(\d{2})$/.exec(String(h||'').trim()); if(!m || +m[1] > 23 || +m[2] > 59) return null; return new Date(iso+'T'+pad2(m[1])+':'+m[2]+':00'); }
+function intervalle(iso, hDeb, hFin){
+  const a = horodatage(iso, hDeb), b0 = horodatage(iso, hFin); if(!a || !b0) return null;
+  const b = new Date(b0); if(b <= a) b.setDate(b.getDate()+1);
+  return {debut:a, fin:b};
+}
+const dureeH = b => Math.max(0, (new Date(b.fin) - new Date(b.debut))/3600000 - (Number(b.pause_min)||0)/60);
+const estNuit = b => { const d = new Date(b.debut), f = new Date(b.fin); return isoJ(d) !== isoJ(new Date(f.getTime()-1)) || d.getHours() >= 22 || f.getHours() > 22 || (f.getHours()===22 && f.getMinutes()>0); };
+// jours fériés légaux au Luxembourg
+function paques(y){
+  const a=y%19,b=Math.floor(y/100),c=y%100,d=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25),g=Math.floor((b-f+1)/3),h=(19*a+b-d-g+15)%30,
+        i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-h-k)%7,m=Math.floor((a+11*h+22*l)/451),mo=Math.floor((h+l-7*m+114)/31),da=((h+l-7*m+114)%31)+1;
+  return new Date(y, mo-1, da, 12);
+}
+function feriesLux(y){
+  const o = {}, P = paques(y), plus = n => { const d = new Date(P); d.setDate(d.getDate()+n); return d; }, add = (d,n) => { o[isoJ(d)] = n; };
+  add(new Date(y,0,1,12), "Jour de l'an"); add(plus(1), 'Lundi de Pâques'); add(new Date(y,4,1,12), 'Fête du Travail'); add(new Date(y,4,9,12), "Journée de l'Europe");
+  add(plus(39), 'Ascension'); add(plus(50), 'Lundi de Pentecôte'); add(new Date(y,5,23,12), 'Fête nationale'); add(new Date(y,7,15,12), 'Assomption');
+  add(new Date(y,10,1,12), 'Toussaint'); add(new Date(y,11,25,12), 'Noël'); add(new Date(y,11,26,12), 'Saint-Étienne');
+  return o;
+}
+// ── couleurs : une par chantier, stable ; le code reste écrit sur le bloc ──
+const PALETTE = ['#2563eb','#16a34a','#9333ea','#0891b2','#be123c','#4d7c0f','#7c3aed','#0f766e','#b45309','#1d4ed8','#a21caf','#15803d','#c2410c','#0369a1','#6d28d9','#047857'];
+const PAL_SAV = ['#ea580c','#d97706','#f97316'], PAL_INTERNE = ['#475569','#64748b','#0e7490'];
+function hashTexte(s){ let h = 2166136261; for(const c of String(s)){ h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+let _rangs = null;
+function couleurCentre(c){
+  if(!c) return '#94a3b8';
+  const t = String(c.type_centre||'').toLowerCase();
+  // rang du chantier par numéro (les nouveaux chantiers arrivent à la fin : les couleurs restent stables et deux voisins diffèrent)
+  if(!_rangs){ _rangs = {}; _pl.centres.slice().sort((a,b)=>String(a.numero||'').localeCompare(String(b.numero||''), 'fr', {numeric:true})).forEach((x,i)=>{ _rangs[String(x.id)] = i; }); }
+  const h = _rangs[String(c.id)] != null ? _rangs[String(c.id)] : hashTexte(c.id);
+  if(t === 'sav') return PAL_SAV[h % PAL_SAV.length];
+  if(t === 'interne' || t === 'stock') return PAL_INTERNE[h % PAL_INTERNE.length];
+  return PALETTE[h % PALETTE.length];
+}
+const nomEmp = e => e ? [String(e.nom||'').toUpperCase(), e.prenom||''].filter(Boolean).join(' ') : '?';
+const nomCourt = e => e ? ((e.prenom ? e.prenom + ' ' : '') + String(e.nom||'').charAt(0).toUpperCase() + '.') : '?';
+const libCentre = c => c ? [c.numero, c.nom].filter(Boolean).join(' · ') : '— sans chantier —';
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// État et données
+// ═══════════════════════════════════════════════════════════════════════════════
+const CFG_DEFAUT = {planificateurs:[], limite_jour_h:8, limite_semaine_h:40, repos_min_h:11, horaire_debut:'06:30', horaire_fin:'14:30', pause_min:30};
+let CFG = {...CFG_DEFAUT};
+const _pl = {debut:null, nbJours:7, regroup:'personne', q:'', equipe:'', weekend:true, emps:[], res:{}, centres:[], blocs:[], abs:[], feries:{}, peut:false, sqlOk:true, absOk:true, sel:new Set(), charge:false};
+const estAdmin = () => !!currentUser && currentUser.role === 'admin';
+function lireMemo(k){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : null; }catch(e){ return null; } }
+function ecrireMemo(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+async function toutLire(table, cols, f){
+  const out = [];
+  for(let from = 0; from < 100000; from += 1000){
+    let q = sb.from(table).select(cols).range(from, from + 999); if(f) q = f(q);
+    const {data, error} = await q; if(error) throw error;
+    out.push(...(data||[])); if(!data || data.length < 1000) break;
+  }
+  return out;
+}
+async function chargerConfig(){
+  _pl.sqlOk = true;
+  try{
+    const r = await sb.from('parametres_app').select('valeur_json').eq('cle','planning');
+    const v = (!r.error && r.data && r.data[0] && r.data[0].valeur_json) || {};
+    CFG = {...CFG_DEFAUT};
+    ['limite_jour_h','limite_semaine_h','repos_min_h','pause_min'].forEach(k=>{ if(v[k] !== null && v[k] !== '' && v[k] !== undefined && isFinite(Number(v[k]))) CFG[k] = Number(v[k]); });
+    ['horaire_debut','horaire_fin'].forEach(k=>{ if(/^\d{2}:\d{2}$/.test(v[k]||'')) CFG[k] = v[k]; });
+    CFG.planificateurs = Array.isArray(v.planificateurs) ? v.planificateurs.map(x=>String(x||'').toLowerCase().trim()).filter(Boolean) : [];
+  }catch(e){}
+  const t = await sb.from('planning_blocs').select('id').limit(1);
+  if(t.error && erreurTable(t.error)) _pl.sqlOk = false;
+  _pl.peut = _pl.sqlOk && (estAdmin() || CFG.planificateurs.includes(String(currentUser.email||'').toLowerCase()));
+}
+async function chargerReferentiel(){
+  const emps = await toutLire('employes_rh', 'id,nom,prenom,actif', q => q.order('nom'));
+  _pl.emps = emps.filter(e => e.actif !== false);
+  _pl.res = {};
+  if(_pl.sqlOk){ try{ (await toutLire('planning_ressources', '*')).forEach(r => { _pl.res[String(r.employe_id)] = r; }); }catch(e){} }
+  const cs = await toutLire('chantiers_lyneo', 'id,numero,nom,statut,type_centre,client', q => q.order('numero'));
+  _pl.centres = cs; _rangs = null;
+}
+const periodeFin = () => plusJours(_pl.debut, _pl.nbJours);
+async function chargerPeriode(){
+  const d1 = _pl.debut, d2 = periodeFin();
+  _pl.feries = {}; for(let y = +d1.slice(0,4); y <= +d2.slice(0,4); y++) Object.assign(_pl.feries, feriesLux(y));
+  _pl.blocs = [];
+  if(_pl.sqlOk){
+    const deb = new Date(d1+'T00:00:00').toISOString(), fin = new Date(d2+'T00:00:00').toISOString();
+    // les blocs qui touchent la période (une nuit commencée la veille compte aussi)
+    _pl.blocs = await toutLire('planning_blocs', '*', q => q.lt('debut', fin).gt('fin', new Date(new Date(d1+'T00:00:00').getTime() - 86400000).toISOString()).order('debut'));
+  }
+  _pl.abs = []; _pl.absOk = true;
+  if(_pl.sqlOk){
+    const r = await sb.rpc('planning_absences', {p_debut:d1, p_fin:plusJours(d2,-1)});
+    if(r.error) _pl.absOk = false; else _pl.abs = r.data || [];
+  }
+}
+const centreDe = id => _pl.centres.find(c => String(c.id) === String(id)) || null;
+const empDe = id => _pl.emps.find(e => String(e.id) === String(id)) || null;
+const resDe = id => _pl.res[String(id)] || null;
+function horaireType(empId){
+  const r = resDe(empId);
+  return {debut: r && r.heure_debut ? String(r.heure_debut).slice(0,5) : CFG.horaire_debut,
+          fin: r && r.heure_fin ? String(r.heure_fin).slice(0,5) : CFG.horaire_fin,
+          pause: r && r.pause_min != null ? Number(r.pause_min) : CFG.pause_min};
+}
+const blocsDe = (empId, iso) => _pl.blocs.filter(b => String(b.employe_id) === String(empId) && isoJ(new Date(b.debut)) === iso).sort((a,b)=>new Date(a.debut)-new Date(b.debut));
+function absencesDe(empId, iso){
+  return _pl.abs.filter(a => String(a.employe_id) === String(empId) && String(a.date_debut).slice(0,10) <= iso && String(a.date_fin).slice(0,10) >= iso)
+    .map(a => ({nature:a.nature, partiel:(String(a.date_debut).slice(0,10)===iso && a.debut_apres_midi) || (String(a.date_fin).slice(0,10)===iso && a.fin_matin)}));
+}
+
+// ── avertissements (jamais bloquants ; seul le chevauchement est refusé, par la base) ──
+function avertissementsPersonne(empId){
+  const par = {};            // id bloc → [messages]
+  const ajout = (b, m) => { (par[b.id] = par[b.id] || []).push(m); };
+  const bs = _pl.blocs.filter(b => String(b.employe_id) === String(empId)).sort((a,b)=>new Date(a.debut)-new Date(b.debut));
+  const jour = {};
+  bs.forEach(b => { const iso = isoJ(new Date(b.debut)); (jour[iso] = jour[iso] || []).push(b);
+    const ab = absencesDe(empId, iso); if(ab.length) ajout(b, (ab[0].nature || 'Absent') + ' ce jour-là' + (ab[0].partiel ? ' (demi-journée)' : ''));
+    if(_pl.feries[iso]) ajout(b, 'Jour férié : ' + _pl.feries[iso]); });
+  Object.keys(jour).forEach(iso => { const h = jour[iso].reduce((t,b)=>t+dureeH(b),0);
+    if(h > CFG.limite_jour_h + 1e-9) jour[iso].forEach(b => ajout(b, `${fmtH(h)} prévues ce jour (limite ${fmtH(CFG.limite_jour_h)})`)); });
+  // repos : les blocs à moins de 3 h d'écart forment une même journée de travail ; entre deux journées, au moins repos_min_h
+  let grp = [];
+  const groupes = []; bs.forEach(b => { if(grp.length && (new Date(b.debut) - new Date(grp[grp.length-1].fin))/3600000 >= 3){ groupes.push(grp); grp = []; } grp.push(b); }); if(grp.length) groupes.push(grp);
+  // une même journée de travail (blocs enchaînés, ex. nuit puis matin) au-delà de la limite du jour
+  groupes.forEach(g => { if(g.length < 2) return; const h = g.reduce((t,b)=>t+dureeH(b),0);
+    if(h > CFG.limite_jour_h + 1e-9) g.forEach(b => ajout(b, `Enchaîne ${fmtH(h)} de travail (${hhmm(g[0].debut)} → ${hhmm(g[g.length-1].fin)}) sans vrai repos`)); });
+  for(let i = 1; i < groupes.length; i++){
+    const prec = groupes[i-1][groupes[i-1].length-1], suiv = groupes[i][0], ecart = (new Date(suiv.debut) - new Date(prec.fin))/3600000;
+    if(ecart < CFG.repos_min_h - 1e-9) ajout(suiv, `Repos de ${fmtN(ecart,1)} h seulement depuis ${hhmm(prec.fin)} (minimum ${fmtN(CFG.repos_min_h,1)} h)`);
+  }
+  return par;
+}
+function heuresSemaine(empId, lundi){
+  const fin = plusJours(lundi, 7);
+  return _pl.blocs.filter(b => String(b.employe_id) === String(empId) && isoJ(new Date(b.debut)) >= lundi && isoJ(new Date(b.debut)) < fin).reduce((t,b)=>t+dureeH(b),0);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Démarrage
+// ═══════════════════════════════════════════════════════════════════════════════
+function afficherEcranConnexion(){ currentUser = null; ecranSansSession(); }
+function ecranSansSession(){
+  el('nav').innerHTML = ''; el('moi').textContent = '';
+  el('app').innerHTML = `<div class="carte" id="sans-session" style="max-width:620px;margin:60px auto">
+    <h1>Connectez-vous d'abord à l'ERP</h1>
+    <p class="aide">Le planning utilise la même connexion que l'ERP LYNEO. Ouvrez l'ERP dans ce navigateur, connectez-vous, puis ouvrez « Planning » dans le menu.</p>
+    <div class="barre" style="margin-top:12px"><a class="btn pri" href="./index.html" target="_top">Ouvrir l'ERP</a><button class="btn" onclick="location.reload()">Réessayer</button></div></div>`;
+}
+async function demarrer(){
+  if(typeof sb === 'undefined'){ return; }
+  let session = null;
+  try{ const r = await sb.auth.getSession(); session = r && r.data && r.data.session; }catch(e){}
+  if(!session){
+    const m = await demanderSessionAutresOnglets(1500);
+    if(m && m.refresh_token){
+      try{ _rtConnu = m.refresh_token; await sb.auth.setSession({access_token:m.access_token, refresh_token:m.refresh_token}); const r = await sb.auth.getSession(); session = r && r.data && r.data.session; }catch(e){}
+    }
+  }
+  if(!session || !session.user){ ecranSansSession(); return; }
+  _uidSession = session.user.id || null;
+  const email = String(session.user.email||'').toLowerCase();
+  const {data:us, error:eu} = await sb.from('utilisateurs').select('id,prenom,nom,email,role,actif').ilike('email', email);
+  const u = (us||[]).find(x=>String(x.email||'').toLowerCase()===email && x.actif!==false);
+  if(eu || !u){ el('app').innerHTML = `<div class="carte" id="non-autorise"><h1>Accès refusé</h1><p class="aide">Votre compte n'est pas (ou plus) un utilisateur actif de l'ERP.</p></div>`; return; }
+  currentUser = u;
+  el('moi').textContent = [u.prenom, u.nom].filter(Boolean).join(' ') + (u.role==='admin' ? ' · admin' : '');
+  const m = lireMemo('lyneo-planning-vue') || {};
+  _pl.nbJours = m.nbJours === 14 ? 14 : 7; _pl.regroup = m.regroup === 'chantier' ? 'chantier' : 'personne'; _pl.weekend = m.weekend !== false;
+  _pl.debut = lundiDe(isoJ(new Date()));
+  await chargerConfig();
+  try{ await chargerReferentiel(); }catch(e){ el('app').innerHTML = `<div class="carte al-rouge">Lecture impossible : ${escHtml(e.message||e)}</div>`; return; }
+  window.addEventListener('hashchange', route);
+  document.addEventListener('keydown', e => { if(e.key === 'Escape'){ const v = document.querySelector('.voile'); if(v) v.remove(); } });
+  route();
+}
+function nav(actif){
+  const n = [['#/','Planning'],['#/historique','Historique'],['#/parametres','Réglages']];
+  el('nav').innerHTML = n.map(([h,l])=>`<a href="${h}" class="${actif===h?'on':''}">${l}</a>`).join('') + (EMBED ? '' : `<a href="./index.html">↩ ERP</a>`);
+}
+function route(){
+  const h = location.hash || '#/';
+  if(h.startsWith('#/historique')) return pageHistorique();
+  if(h.startsWith('#/parametres')) return pageParametres();
+  return pagePlanning();
+}
+function bandeauSql(){ return _pl.sqlOk ? '' : `<div class="carte al-orange" id="bandeau-sql"><strong>Script à exécuter.</strong>
+  Le planning a besoin de <code>migration-planning-1.sql</code> (Supabase → projet ERP → SQL Editor). En attendant, rien ne peut être planifié.</div>`; }
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Page Planning
+// ═══════════════════════════════════════════════════════════════════════════════
+function memoVue(){ ecrireMemo('lyneo-planning-vue', {nbJours:_pl.nbJours, regroup:_pl.regroup, weekend:_pl.weekend}); }
+async function pagePlanning(){
+  nav('#/');
+  el('app').innerHTML = `${bandeauSql()}
+  <div class="barre outils" id="pl-outils">
+    <button class="btn" id="pl-prec" title="Période précédente">◀</button>
+    <button class="btn" id="pl-auj">Aujourd'hui</button>
+    <button class="btn" id="pl-suiv" title="Période suivante">▶</button>
+    <strong id="pl-titre" style="font-size:15px;margin:0 6px"></strong>
+    <select id="pl-nb"><option value="7">Semaine</option><option value="14">2 semaines</option></select>
+    <select id="pl-regroup"><option value="personne">Par personne</option><option value="chantier">Par chantier</option></select>
+    <select id="pl-equipe"><option value="">Toutes les équipes</option></select>
+    <input id="pl-q" placeholder="Chercher une personne, un chantier…" style="min-width:220px">
+    <label class="aide" style="display:flex;gap:4px;align-items:center"><input type="checkbox" id="pl-we"> week-end</label>
+    <span style="flex:1"></span>
+    ${_pl.peut ? `<button class="btn" id="pl-copier" title="Recopie les blocs de la semaine précédente sur la première semaine affichée">⧉ Copier la semaine précédente</button>` : ''}
+    <button class="btn" id="pl-imprimer" title="Imprimer ou enregistrer en PDF">🖨 Imprimer</button>
+  </div>
+  ${_pl.peut ? '' : `<div class="aide" id="pl-lecture" style="margin:-4px 0 8px">Lecture seule : seuls les planificateurs (Jonathan, Manuel, Christopher) et les administrateurs modifient le planning.</div>`}
+  <div id="pl-abs-zone"></div>
+  <div class="pl-mise">
+    <div class="pl-grille-wrap" id="pl-grille"><div class="aide" style="padding:16px">Chargement…</div></div>
+    <aside class="pl-cote carte" id="pl-cote"></aside>
+  </div>
+  <div class="aide pl-legende" id="pl-legende" style="margin-top:8px">Glissez un chantier sur une case pour planifier (horaire-type de la personne) · glissez un bloc pour le déplacer, <kbd>Ctrl</kbd> en lâchant pour le copier · cliquez sur un bloc pour changer les heures · cochez plusieurs personnes pour les planifier ensemble · ⚠ = avertissement (n'empêche rien) · 🌙 = nuit</div>`;
+  el('pl-nb').value = String(_pl.nbJours); el('pl-regroup').value = _pl.regroup; el('pl-we').checked = _pl.weekend; el('pl-q').value = _pl.q;
+  const eqs = [...new Set(Object.values(_pl.res).map(r => (r.equipe||'').trim()).filter(Boolean))].sort();
+  el('pl-equipe').innerHTML = '<option value="">Toutes les équipes</option>' + eqs.map(e=>`<option ${e===_pl.equipe?'selected':''}>${escHtml(e)}</option>`).join('');
+  el('pl-prec').onclick = () => { _pl.debut = plusJours(_pl.debut, -7); rafraichir(); };
+  el('pl-suiv').onclick = () => { _pl.debut = plusJours(_pl.debut, 7); rafraichir(); };
+  el('pl-auj').onclick = () => { _pl.debut = lundiDe(isoJ(new Date())); rafraichir(); };
+  el('pl-nb').onchange = () => { _pl.nbJours = +el('pl-nb').value; memoVue(); rafraichir(); };
+  el('pl-regroup').onchange = () => { _pl.regroup = el('pl-regroup').value; memoVue(); dessiner(); };
+  el('pl-equipe').onchange = () => { _pl.equipe = el('pl-equipe').value; dessiner(); };
+  el('pl-we').onchange = () => { _pl.weekend = el('pl-we').checked; memoVue(); dessiner(); };
+  let tm = null; el('pl-q').oninput = () => { clearTimeout(tm); tm = setTimeout(()=>{ _pl.q = el('pl-q').value; dessiner(); }, 200); };
+  if(el('pl-copier')) el('pl-copier').onclick = copierSemainePrecedente;
+  el('pl-imprimer').onclick = () => window.print();
+  await rafraichir();
+}
+async function rafraichir(){
+  try{ await chargerPeriode(); }catch(e){ el('pl-grille').innerHTML = `<div class="carte al-rouge" style="margin:0">Lecture impossible : ${escHtml(e.message||e)}</div>`; return; }
+  dessiner();
+}
+function joursAffiches(){ const j = []; for(let i = 0; i < _pl.nbJours; i++){ const iso = plusJours(_pl.debut, i), wd = jourDe(iso).getDay(); if(_pl.weekend || (wd !== 0 && wd !== 6)) j.push(iso); } return j; }
+const norm = s => String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+function personnesVisibles(){
+  const q = norm(_pl.q).trim();
+  return _pl.emps.filter(e => { const r = resDe(e.id); if(r && r.masque) return false; if(_pl.equipe && (!r || (r.equipe||'').trim() !== _pl.equipe)) return false;
+      if(!q) return true;
+      if(norm(nomEmp(e)).includes(q)) return true;
+      return _pl.blocs.some(b => String(b.employe_id) === String(e.id) && norm(libCentre(centreDe(b.chantier_id)) + ' ' + (b.libelle||'')).includes(q)); })
+    .sort((a,b) => { const ra = resDe(a.id) || {}, rb = resDe(b.id) || {}; const ea = (ra.equipe||'~'), eb = (rb.equipe||'~');
+      return ea.localeCompare(eb) || ((ra.ordre||0) - (rb.ordre||0)) || nomEmp(a).localeCompare(nomEmp(b)); });
+}
+function dessiner(){
+  const fin = plusJours(_pl.debut, _pl.nbJours - 1);
+  el('pl-titre').textContent = `du ${dateCourte(_pl.debut)} au ${dateCourte(fin)} ${fin.slice(0,4)}`;
+  el('pl-abs-zone').innerHTML = _pl.sqlOk && !_pl.absOk ? `<div class="aide al-orange" style="padding:6px 10px;border-radius:6px;margin-bottom:8px" id="pl-abs-ko">Congés et absences illisibles : ils n'apparaissent pas ci-dessous.</div>` : '';
+  if(_pl.regroup === 'chantier') dessinerParChantier(); else dessinerParPersonne();
+  dessinerCote();
+}
+function htmlBloc(b, avert, mode){
+  const c = centreDe(b.chantier_id), col = couleurCentre(c), e = empDe(b.employe_id);
+  const titre = mode === 'chantier' ? nomCourt(e) : (c ? (c.numero || c.nom || '') : '— sans chantier —');
+  const sous = mode === 'chantier' ? (b.libelle||'') : [c && c.numero ? c.nom : '', b.libelle].filter(Boolean).join(' · ');
+  const tip = [libCentre(c), nomEmp(e), `${hhmm(b.debut)}–${hhmm(b.fin)}` + (b.pause_min ? ` (pause ${b.pause_min} min)` : '') + ` = ${fmtH(dureeH(b))}`, b.libelle, b.note,
+    ...(avert||[]).map(a=>'⚠ '+a), 'Créé par ' + (b.cree_par||'?') + (b.modifie_par ? ' · modifié par ' + b.modifie_par : '')].filter(Boolean).join('\n');
+  return `<div class="pl-bloc${avert && avert.length ? ' pl-avert' : ''}" data-id="${escHtml(b.id)}" draggable="${_pl.peut}" style="background:${col}" title="${escHtml(tip)}">
+    <span class="pl-h">${estNuit(b) ? '🌙 ' : ''}${hhmm(b.debut)}–${hhmm(b.fin)}${avert && avert.length ? ' ⚠' : ''}</span>
+    <span class="pl-c">${escHtml(titre)}</span>${sous ? `<span class="pl-s">${escHtml(sous)}</span>` : ''}</div>`;
+}
+function enteteJours(jours){
+  const auj = isoJ(new Date());
+  return jours.map(iso => { const wd = jourDe(iso).getDay(), f = _pl.feries[iso];
+    return `<th class="pl-j${wd===0||wd===6?' pl-we':''}${f?' pl-ferie':''}${iso===auj?' pl-auj':''}" data-d="${iso}" title="${escHtml(f||'')}">${dateCourte(iso)}${f ? `<div class="pl-fnom">${escHtml(f)}</div>` : ''}</th>`; }).join('');
+}
+function dessinerParPersonne(){
+  const jours = joursAffiches(), pers = personnesVisibles();
+  if(!pers.length){ el('pl-grille').innerHTML = `<div class="aide" style="padding:16px" id="pl-vide">Aucune personne à afficher${_pl.q||_pl.equipe ? ' avec ce filtre' : ''}.</div>`; return; }
+  const lundis = [...new Set(jours.map(lundiDe))];
+  let html = `<table class="pl" id="pl-table"><thead><tr><th class="pl-p">Personne${_pl.peut ? ` <span class="aide" id="pl-nbsel">${_pl.sel.size ? `· ${_pl.sel.size} cochée(s)` : ''}</span>` : ''}</th>${enteteJours(jours)}<th class="pl-tot">Total</th></tr></thead><tbody>`;
+  let eqPrec = null;
+  pers.forEach(e => {
+    const r = resDe(e.id) || {}, eq = (r.equipe||'').trim() || 'Sans équipe';
+    if(eq !== eqPrec){ html += `<tr class="pl-eq"><td colspan="${jours.length+2}">${escHtml(eq)}</td></tr>`; eqPrec = eq; }
+    const av = avertissementsPersonne(e.id), ht = horaireType(e.id);
+    html += `<tr data-e="${escHtml(e.id)}"><td class="pl-p">${_pl.peut ? `<input type="checkbox" class="pl-chk" data-e="${escHtml(e.id)}" ${_pl.sel.has(String(e.id))?'checked':''}> ` : ''}<span class="pl-nom">${escHtml(nomEmp(e))}</span><div class="aide">${ht.debut}–${ht.fin}</div></td>`;
+    jours.forEach(iso => {
+      const bs = blocsDe(e.id, iso), ab = absencesDe(e.id, iso), h = bs.reduce((t,b)=>t+dureeH(b),0);
+      const wd = jourDe(iso).getDay();
+      html += `<td class="pl-case${ab.length?' pl-abs':''}${_pl.feries[iso]?' pl-ferie':''}${wd===0||wd===6?' pl-we':''}" data-e="${escHtml(e.id)}" data-d="${iso}">`
+        + ab.map(a=>`<div class="pl-absb">${escHtml(a.nature)}${a.partiel?' (½)':''}</div>`).join('')
+        + bs.map(b=>htmlBloc(b, av[b.id], 'personne')).join('')
+        + (h ? `<div class="pl-htot${h > CFG.limite_jour_h + 1e-9 ? ' pl-trop' : ''}">${fmtH(h)}</div>` : '')
+        + (_pl.peut ? `<button class="pl-plus" title="Ajouter un bloc ce jour-là (ex. une nuit)">＋</button>` : '') + `</td>`;
+    });
+    const tot = lundis.map(l => heuresSemaine(e.id, l));
+    html += `<td class="pl-tot">${tot.map(t=>`<span class="${t > CFG.limite_semaine_h + 1e-9 ? 'pl-trop' : ''}" title="${t > CFG.limite_semaine_h + 1e-9 ? 'Au-delà de ' + fmtH(CFG.limite_semaine_h) + ' par semaine' : ''}">${fmtH(t)}${t > CFG.limite_semaine_h + 1e-9 ? ' ⚠' : ''}</span>`).join('<br>')}</td></tr>`;
+  });
+  html += '</tbody></table>';
+  el('pl-grille').innerHTML = html;
+  brancherGrille();
+}
+function dessinerParChantier(){
+  const jours = joursAffiches(), q = norm(_pl.q).trim();
+  const persVis = new Set(personnesVisibles().map(e=>String(e.id)));
+  const blocsVis = _pl.blocs.filter(b => persVis.has(String(b.employe_id)) || (q && norm(libCentre(centreDe(b.chantier_id))).includes(q) && !(resDe(b.employe_id)||{}).masque));
+  const ids = [...new Set(blocsVis.map(b => String(b.chantier_id||'')))];
+  const centres = ids.map(id => id ? centreDe(id) : null).sort((a,b)=> libCentre(a).localeCompare(libCentre(b)));
+  if(!centres.length){ el('pl-grille').innerHTML = `<div class="aide" style="padding:16px" id="pl-vide">Rien de planifié sur cette période${_pl.q||_pl.equipe ? ' avec ce filtre' : ''}. Passez en vue « Par personne » pour planifier.</div>`; return; }
+  const avs = {}; [...new Set(blocsVis.map(b=>String(b.employe_id)))].forEach(id => Object.assign(avs, avertissementsPersonne(id)));
+  let html = `<table class="pl" id="pl-table"><thead><tr><th class="pl-p">Chantier</th>${enteteJours(jours)}<th class="pl-tot">Heures</th></tr></thead><tbody>`;
+  centres.forEach(c => {
+    const cid = c ? String(c.id) : '';
+    const bsC = blocsVis.filter(b => String(b.chantier_id||'') === cid);
+    html += `<tr data-c="${escHtml(cid)}"><td class="pl-p"><span class="pl-pastille" style="background:${couleurCentre(c)}"></span><span class="pl-nom">${escHtml(libCentre(c))}</span>${c && c.client ? `<div class="aide">${escHtml(c.client)}</div>` : ''}</td>`;
+    jours.forEach(iso => { const bs = bsC.filter(b => isoJ(new Date(b.debut)) === iso).sort((a,b)=>new Date(a.debut)-new Date(b.debut));
+      const wd = jourDe(iso).getDay();
+      html += `<td class="pl-case${_pl.feries[iso]?' pl-ferie':''}${wd===0||wd===6?' pl-we':''}" data-c="${escHtml(cid)}" data-d="${iso}">${bs.map(b=>htmlBloc(b, avs[b.id], 'chantier')).join('')}${bs.length ? `<div class="pl-htot">${bs.length} pers. · ${fmtH(bs.reduce((t,b)=>t+dureeH(b),0))}</div>` : ''}</td>`; });
+    html += `<td class="pl-tot">${fmtH(bsC.reduce((t,b)=>t+dureeH(b),0))}</td></tr>`;
+  });
+  html += '</tbody></table>';
+  el('pl-grille').innerHTML = html;
+  brancherGrille();
+}
+function dessinerCote(){
+  const q = norm(el('pl-cq') ? el('pl-cq').value : '');
+  const actifs = _pl.centres.filter(c => !['termine','archive','annule'].includes(String(c.statut||'').toLowerCase()));
+  const heuresC = {}; _pl.blocs.forEach(b => { const k = String(b.chantier_id||''); heuresC[k] = (heuresC[k]||0) + dureeH(b); });
+  const groupes = [['Chantiers', c => !['sav','interne','stock'].includes(String(c.type_centre||'').toLowerCase())], ['SAV', c => String(c.type_centre||'').toLowerCase()==='sav'], ['Interne (formation, visite médicale…)', c => ['interne','stock'].includes(String(c.type_centre||'').toLowerCase())]];
+  const filtre = c => !q || norm(libCentre(c) + ' ' + (c.client||'')).includes(q);
+  el('pl-cote').innerHTML = `<h2 style="margin-bottom:6px">${_pl.peut ? 'À planifier' : 'Chantiers'}</h2>
+    <input id="pl-cq" placeholder="Filtrer…" style="width:100%;margin-bottom:8px" value="${escHtml(el('pl-cq') ? el('pl-cq').value : '')}">
+    ${_pl.peut ? '<div class="aide" style="margin-bottom:6px">Glissez sur une case du planning.</div>' : ''}
+    <div id="pl-centres">${groupes.map(([t, f]) => { const l = actifs.filter(f).filter(filtre); return l.length ? `<div class="pl-cg">${escHtml(t)}</div>` + l.map(c => `<div class="pl-centre" draggable="${_pl.peut}" data-c="${escHtml(c.id)}" title="${escHtml(libCentre(c) + (c.client ? ' — ' + c.client : ''))}">
+      <span class="pl-pastille" style="background:${couleurCentre(c)}"></span><span class="pl-cn">${escHtml(c.numero||'')}</span> <span class="pl-cnom">${escHtml(c.nom||'')}</span>${heuresC[String(c.id)] ? `<span class="pl-ch">${fmtH(heuresC[String(c.id)])}</span>` : ''}</div>`).join('') : ''; }).join('') || '<div class="aide">Aucun chantier en cours.</div>'}</div>`;
+  el('pl-cq').oninput = () => { const v = el('pl-cq').value; dessinerCote(); const i = el('pl-cq'); i.focus(); i.setSelectionRange(v.length, v.length); };
+  document.querySelectorAll('#pl-centres .pl-centre').forEach(d => {
+    d.addEventListener('dragstart', ev => { if(!_pl.peut){ ev.preventDefault(); return; } ev.dataTransfer.setData('text/plain', JSON.stringify({k:'centre', id:d.dataset.c})); ev.dataTransfer.effectAllowed = 'copy'; });
+  });
+}
+
+// ── interactions ──
+function brancherGrille(){
+  document.querySelectorAll('#pl-table .pl-chk').forEach(c => c.addEventListener('change', () => { const id = c.dataset.e; if(c.checked) _pl.sel.add(id); else _pl.sel.delete(id);
+    const n = el('pl-nbsel'); if(n) n.textContent = _pl.sel.size ? `· ${_pl.sel.size} cochée(s)` : ''; }));
+  document.querySelectorAll('#pl-table .pl-bloc').forEach(d => {
+    d.addEventListener('click', ev => { ev.stopPropagation(); dialogueBloc(_pl.blocs.find(b => String(b.id) === d.dataset.id)); });
+    d.addEventListener('dragstart', ev => { if(!_pl.peut){ ev.preventDefault(); return; } ev.dataTransfer.setData('text/plain', JSON.stringify({k:'bloc', id:d.dataset.id})); ev.dataTransfer.effectAllowed = 'copyMove'; });
+  });
+  document.querySelectorAll('#pl-table td.pl-case').forEach(td => {
+    const plus = td.querySelector('.pl-plus'); if(plus) plus.addEventListener('click', ev => { ev.stopPropagation(); dialogueBloc(null, {employe_id: td.dataset.e || null, chantier_id: td.dataset.c || null, iso: td.dataset.d}); });
+    td.addEventListener('click', () => { if(!_pl.peut) return; dialogueBloc(null, {employe_id: td.dataset.e || null, chantier_id: td.dataset.c || null, iso: td.dataset.d}); });
+    td.addEventListener('dragover', ev => { if(!_pl.peut) return; ev.preventDefault(); td.classList.add('pl-cible'); });
+    td.addEventListener('dragleave', () => td.classList.remove('pl-cible'));
+    td.addEventListener('drop', ev => { ev.preventDefault(); td.classList.remove('pl-cible'); if(!_pl.peut) return;
+      let d = null; try{ d = JSON.parse(ev.dataTransfer.getData('text/plain')); }catch(e){ return; }
+      lacher(d, {employe_id: td.dataset.e || null, chantier_id: td.dataset.c, iso: td.dataset.d}, ev.ctrlKey || ev.altKey || ev.metaKey); });
+  });
+}
+function messageErreur(err, empId){
+  const m = String((err && (err.message || err.code)) || err || '');
+  if(/23P01|planning_blocs_sans_chevauchement|exclusion/i.test(m) || (err && err.code === '23P01')) return `${nomEmp(empDe(empId))} est déjà planifié(e) sur ce créneau (deux blocs ne peuvent pas se chevaucher).`;
+  if(/42501|row-level security|permission|droit/i.test(m)) return 'Vous n\'avez pas le droit de modifier le planning (planificateurs et administrateurs seulement).';
+  if(/23514|check constraint|duree/i.test(m)) return 'Horaire invalide (la fin doit suivre le début, 24 h maximum).';
+  return 'Non enregistré : ' + m;
+}
+function chevauche(empId, debut, fin, sauf){
+  return _pl.blocs.find(b => String(b.employe_id) === String(empId) && String(b.id) !== String(sauf||'') && new Date(b.debut) < fin && new Date(b.fin) > debut) || null;
+}
+async function creerBlocs(lignes){
+  let ok = 0; const refus = [];
+  for(const l of lignes){
+    const autre = chevauche(l.employe_id, l.debut, l.fin);
+    if(autre){ refus.push(`${nomEmp(empDe(l.employe_id))} (${dateCourte(isoJ(l.debut))} : déjà ${hhmm(autre.debut)}–${hhmm(autre.fin)} ${(centreDe(autre.chantier_id)||{}).numero||''})`); continue; }
+    const {data, error} = await sb.from('planning_blocs').insert({employe_id:l.employe_id, chantier_id:l.chantier_id||null, debut:l.debut.toISOString(), fin:l.fin.toISOString(),
+      pause_min:l.pause_min||0, libelle:l.libelle||null, note:l.note||null}).select('*');
+    if(error){ refus.push(`${nomEmp(empDe(l.employe_id))} : ${messageErreur(error, l.employe_id)}`); continue; }
+    if(data && data[0]) _pl.blocs.push(data[0]); ok++;
+  }
+  return {ok, refus};
+}
+function annoncer(r, quoi){
+  if(r.refus.length) showToast(`${r.ok ? r.ok + ' ' + quoi + ' · ' : ''}Non planifié : ${r.refus.slice(0,4).join(' ; ')}${r.refus.length > 4 ? ' …' : ''}`, r.ok ? 'warn' : 'error', 9000);
+  else if(r.ok) showToast(r.ok > 1 ? `${r.ok} ${quoi}.` : quoi.replace(/s$/,'') + '.');
+}
+async function lacher(d, cible, copie){
+  if(d.k === 'centre'){
+    if(!cible.employe_id){ showToast('Passez en vue « Par personne » pour planifier une personne.', 'warn'); return; }
+    const pers = _pl.sel.has(String(cible.employe_id)) ? [..._pl.sel] : [String(cible.employe_id)];
+    const lignes = pers.map(id => { const h = horaireType(id), iv = intervalle(cible.iso, h.debut, h.fin); return iv ? {employe_id:id, chantier_id:d.id, debut:iv.debut, fin:iv.fin, pause_min:h.pause} : null; }).filter(Boolean);
+    const r = await creerBlocs(lignes); annoncer(r, 'blocs créés'); dessiner();
+    const wd = jourDe(cible.iso).getDay(); if(r.ok && (wd === 0 || wd === 6 || _pl.feries[cible.iso])) showToast('Attention : ' + (_pl.feries[cible.iso] ? 'jour férié (' + _pl.feries[cible.iso] + ')' : 'week-end') + '.', 'warn');
+    return;
+  }
+  if(d.k === 'bloc'){
+    const b = _pl.blocs.find(x => String(x.id) === String(d.id)); if(!b) return;
+    const decal = Math.round((jourDe(cible.iso) - jourDe(isoJ(new Date(b.debut))))/86400000);
+    const deb = new Date(b.debut), fin = new Date(b.fin); deb.setDate(deb.getDate()+decal); fin.setDate(fin.getDate()+decal);
+    const emp = cible.employe_id || b.employe_id, chantier = cible.employe_id ? b.chantier_id : (cible.chantier_id || null);
+    if(copie){ const r = await creerBlocs([{employe_id:emp, chantier_id:chantier, debut:deb, fin, pause_min:b.pause_min, libelle:b.libelle, note:b.note}]); annoncer(r, 'blocs copiés'); dessiner(); return; }
+    if(decal === 0 && String(emp) === String(b.employe_id) && String(chantier||'') === String(b.chantier_id||'')) return;
+    const autre = chevauche(emp, deb, fin, b.id);
+    if(autre){ showToast(`${nomEmp(empDe(emp))} est déjà planifié(e) ${hhmm(autre.debut)}–${hhmm(autre.fin)} ce jour-là.`, 'error'); return; }
+    await majBloc(b, {employe_id:emp, chantier_id:chantier, debut:deb.toISOString(), fin:fin.toISOString()});
+  }
+}
+async function majBloc(b, champs){
+  const {data, error} = await sb.from('planning_blocs').update(champs).eq('id', b.id).select('*');
+  if(error){ showToast(messageErreur(error, champs.employe_id || b.employe_id), 'error'); return false; }
+  if(!data || !data.length){ showToast('Ce bloc n\'existe plus (supprimé par quelqu\'un d\'autre ?). Le planning est rechargé.', 'warn'); await rafraichir(); return false; }
+  Object.assign(b, data[0]); dessiner(); showToast('Bloc modifié.'); return true;
+}
+async function copierSemainePrecedente(){
+  const lundi = _pl.debut, avant = plusJours(lundi, -7);
+  const deb = new Date(avant+'T00:00:00').toISOString(), fin = new Date(lundi+'T00:00:00').toISOString();
+  let src = [];
+  try{ src = await toutLire('planning_blocs', '*', q => q.gte('debut', deb).lt('debut', fin).order('debut')); }catch(e){ showToast('Lecture impossible : ' + (e.message||e), 'error'); return; }
+  const vis = new Set(personnesVisibles().map(e => String(e.id)));
+  src = src.filter(b => vis.has(String(b.employe_id)));
+  if(!src.length){ showToast('Rien à copier : la semaine précédente est vide' + (_pl.equipe || _pl.q ? ' (pour ce filtre)' : '') + '.', 'warn'); return; }
+  if(!confirm(`Copier ${src.length} bloc(s) de la semaine du ${dateCourte(avant)} sur la semaine du ${dateCourte(lundi)} ?\nLes créneaux déjà occupés et les jours d'absence sont laissés tels quels.`)) return;
+  const lignes = [], ignores = [];
+  src.forEach(b => { const d = new Date(b.debut), f = new Date(b.fin); d.setDate(d.getDate()+7); f.setDate(f.getDate()+7);
+    if(absencesDe(b.employe_id, isoJ(d)).length){ ignores.push(`${nomEmp(empDe(b.employe_id))} absent(e) le ${dateCourte(isoJ(d))}`); return; }
+    lignes.push({employe_id:b.employe_id, chantier_id:b.chantier_id, debut:d, fin:f, pause_min:b.pause_min, libelle:b.libelle, note:b.note}); });
+  const r = await creerBlocs(lignes); r.refus.unshift(...ignores);
+  annoncer(r, 'blocs copiés'); dessiner();
+}
+
+// ── dialogue d'un bloc (création / modification) ──
+function optionsCentres(sel){
+  const actifs = _pl.centres.filter(c => !['termine','archive','annule'].includes(String(c.statut||'').toLowerCase()) || String(c.id) === String(sel||''));
+  return `<option value="">— sans chantier —</option>` + actifs.map(c => `<option value="${escHtml(c.id)}" ${String(c.id)===String(sel||'')?'selected':''}>${escHtml(libCentre(c))}</option>`).join('');
+}
+function dialogueBloc(b, nouveau){
+  if(!b && !nouveau) return;
+  const lecture = !_pl.peut;
+  const empId = b ? b.employe_id : nouveau.employe_id, iso = b ? isoJ(new Date(b.debut)) : nouveau.iso;
+  const ht = horaireType(empId || (_pl.emps[0] && _pl.emps[0].id));
+  const v = document.createElement('div'); v.className = 'voile'; v.id = 'dlg-bloc';
+  const av = b ? (avertissementsPersonne(b.employe_id)[b.id] || []) : [];
+  v.innerHTML = `<div class="boite" style="width:min(560px,94vw)"><h2>${b ? (lecture ? 'Bloc planifié' : 'Modifier le bloc') : 'Planifier'}</h2>
+    <div class="param-grid" style="grid-template-columns:1fr 1fr">
+      <div style="grid-column:1/-1"><label>Personne</label><select id="db-emp" ${lecture?'disabled':''}>${(empId ? '' : '<option value="">— choisir —</option>') + _pl.emps.filter(e => !(resDe(e.id)||{}).masque || String(e.id)===String(empId)).map(e=>`<option value="${escHtml(e.id)}" ${String(e.id)===String(empId)?'selected':''}>${escHtml(nomEmp(e))}</option>`).join('')}</select></div>
+      <div style="grid-column:1/-1"><label>Chantier / centre</label><select id="db-centre" ${lecture?'disabled':''}>${optionsCentres(b ? b.chantier_id : nouveau.chantier_id)}</select></div>
+      <div><label>Jour</label><input type="date" id="db-jour" value="${iso}" ${lecture?'disabled':''}></div>
+      <div><label>Pause (min)</label><input type="number" id="db-pause" min="0" max="240" step="5" value="${b ? (b.pause_min||0) : ht.pause}" ${lecture?'disabled':''}></div>
+      <div><label>Début</label><input type="time" id="db-deb" value="${b ? hhmm(b.debut) : ht.debut}" ${lecture?'disabled':''}></div>
+      <div><label>Fin <span class="aide">(avant le début = le lendemain, nuit)</span></label><input type="time" id="db-fin" value="${b ? hhmm(b.fin) : ht.fin}" ${lecture?'disabled':''}></div>
+      <div style="grid-column:1/-1"><label>Précision <span class="aide">(facultatif : « coupure de courant », « tableau TGBT »…)</span></label><input id="db-lib" maxlength="200" value="${escHtml(b ? (b.libelle||'') : '')}" ${lecture?'disabled':''}></div>
+      <div style="grid-column:1/-1"><label>Note</label><textarea id="db-note" maxlength="1000" ${lecture?'disabled':''}>${escHtml(b ? (b.note||'') : '')}</textarea></div>
+      ${lecture ? '' : `<div style="grid-column:1/-1"><label style="display:flex;gap:6px;align-items:center;font-weight:600"><input type="checkbox" id="db-rep"> Répéter chaque jour ouvré jusqu'au</label><input type="date" id="db-rep-fin" value="${plusJours(iso, 4)}"></div>`}
+    </div>
+    <div class="aide" id="db-duree" style="margin-top:8px"></div>
+    ${av.length ? `<div class="alerte-box al-orange" id="db-avert">${av.map(a=>'⚠ '+escHtml(a)).join('<br>')}</div>` : ''}
+    ${b ? `<div class="aide" style="margin-top:8px">Créé par ${escHtml(b.cree_par||'?')}${b.created_at ? ' le ' + new Date(b.created_at).toLocaleString('fr-LU') : ''}${b.modifie_par ? ` · modifié par ${escHtml(b.modifie_par)} le ${new Date(b.updated_at).toLocaleString('fr-LU')}` : ''}</div>` : ''}
+    <div class="barre" style="margin-top:14px;justify-content:flex-end">
+      ${b && !lecture ? '<button class="btn ko" id="db-suppr" style="margin-right:auto">Supprimer</button>' : ''}
+      <button class="btn" id="db-annuler">${lecture ? 'Fermer' : 'Annuler'}</button>${lecture ? '' : `<button class="btn pri" id="db-ok">${b ? 'Enregistrer' : 'Planifier'}</button>`}
+    </div></div>`;
+  document.body.appendChild(v);
+  const majDuree = () => { const iv = intervalle(el('db-jour').value, el('db-deb').value, el('db-fin').value);
+    el('db-duree').textContent = iv ? `${fmtH(Math.max(0, (iv.fin-iv.debut)/3600000 - (Number(el('db-pause').value)||0)/60))} prévues${isoJ(iv.fin) !== isoJ(iv.debut) ? ' · se termine le lendemain (nuit)' : ''}` : ''; };
+  ['db-jour','db-deb','db-fin','db-pause'].forEach(i => el(i).addEventListener('input', majDuree)); majDuree();
+  el('db-annuler').onclick = () => v.remove();
+  if(lecture) return;
+  if(el('db-suppr')) el('db-suppr').onclick = async () => {
+    if(!confirm('Supprimer ce bloc du planning ?')) return;
+    const {data, error} = await sb.from('planning_blocs').delete().eq('id', b.id).select('id');
+    if(error){ showToast(messageErreur(error, b.employe_id), 'error'); return; }
+    if(!data || !data.length){ showToast('Rien supprimé (droits ou bloc déjà supprimé). Le planning est rechargé.', 'warn'); v.remove(); await rafraichir(); return; }
+    _pl.blocs = _pl.blocs.filter(x => String(x.id) !== String(b.id)); v.remove(); dessiner(); showToast('Bloc supprimé.');
+  };
+  el('db-ok').onclick = async () => {
+    const emp = el('db-emp').value, iv = intervalle(el('db-jour').value, el('db-deb').value, el('db-fin').value);
+    if(!emp){ showToast('Choisissez la personne.', 'error'); return; }
+    if(!iv){ showToast('Heures invalides.', 'error'); return; }
+    const pause = Math.round(Number(el('db-pause').value) || 0);
+    if(pause < 0 || pause > 240){ showToast('Pause entre 0 et 240 minutes.', 'error'); return; }
+    if((iv.fin - iv.debut)/60000 <= pause){ showToast('La pause est plus longue que le bloc.', 'error'); return; }
+    const champs = {employe_id:emp, chantier_id:el('db-centre').value || null, debut:iv.debut.toISOString(), fin:iv.fin.toISOString(), pause_min:pause,
+      libelle:el('db-lib').value.trim() || null, note:el('db-note').value.trim() || null};
+    el('db-ok').disabled = true;
+    try{
+      let ok = true;
+      if(b){
+        const autre = chevauche(emp, iv.debut, iv.fin, b.id);
+        if(autre){ showToast(`${nomEmp(empDe(emp))} est déjà planifié(e) ${hhmm(autre.debut)}–${hhmm(autre.fin)} ce jour-là.`, 'error'); return; }
+        ok = await majBloc(b, champs);
+      }
+      const lignes = [];
+      if(!b) lignes.push({...champs, debut:iv.debut, fin:iv.fin});
+      if(el('db-rep').checked){
+        const jusqu = el('db-rep-fin').value;
+        if(!jusqu || jusqu <= el('db-jour').value){ showToast('Date de fin de répétition invalide.', 'error'); return; }
+        if((jourDe(jusqu) - jourDe(el('db-jour').value))/86400000 > 62){ showToast('Répétition limitée à 2 mois.', 'error'); return; }
+        for(let j = plusJours(el('db-jour').value, 1); j <= jusqu; j = plusJours(j, 1)){
+          const wd = jourDe(j).getDay(); if(wd === 0 || wd === 6 || _pl.feries[j]) continue;
+          const ij = intervalle(j, el('db-deb').value, el('db-fin').value); lignes.push({...champs, debut:ij.debut, fin:ij.fin});
+        }
+      }
+      if(lignes.length){
+        const hors = lignes.filter(l => isoJ(l.debut) < _pl.debut || isoJ(l.debut) >= periodeFin());
+        const r = await creerBlocs(lignes); annoncer(r, 'blocs créés');
+        if(hors.length) await rafraichir(); else dessiner();
+        if(!r.ok && !b) return;
+      }
+      if(ok) v.remove();
+    } finally { if(el('db-ok')) el('db-ok').disabled = false; }
+  };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Historique
+// ═══════════════════════════════════════════════════════════════════════════════
+async function pageHistorique(){
+  nav('#/historique');
+  el('app').innerHTML = `${bandeauSql()}<div class="carte"><h1>Historique du planning</h1><p class="muted">Qui a créé, modifié ou supprimé quoi, et quand (les 300 derniers changements). Cet historique ne peut pas être modifié.</p>
+    <div class="barre"><select id="hi-emp"><option value="">Toutes les personnes</option>${_pl.emps.map(e=>`<option value="${escHtml(e.id)}">${escHtml(nomEmp(e))}</option>`).join('')}</select></div>
+    <div id="hi-liste" class="aide">Chargement…</div></div>`;
+  const charger = async () => {
+    let q = sb.from('planning_historique').select('*').order('le', {ascending:false}).limit(300);
+    if(el('hi-emp').value) q = q.eq('employe_id', el('hi-emp').value);
+    const {data, error} = await q;
+    if(error){ el('hi-liste').innerHTML = `<span class="mg-rouge">Lecture impossible : ${escHtml(error.message)}</span>`; return; }
+    if(!data || !data.length){ el('hi-liste').textContent = 'Aucun changement.'; return; }
+    const resume = x => { if(!x) return ''; const c = centreDe(x.chantier_id), d = x.debut ? new Date(x.debut) : null;
+      return `${escHtml(nomEmp(empDe(x.employe_id)))} · ${d ? dateCourte(isoJ(d)) + ' ' + hhmm(x.debut) + '–' + hhmm(x.fin) : ''} · ${escHtml(c ? (c.numero || c.nom) : '—')}${x.libelle ? ' · ' + escHtml(x.libelle) : ''}`; };
+    const ACT = {creation:'Création', modification:'Modification', suppression:'Suppression'};
+    el('hi-liste').innerHTML = `<table class="liste" id="hi-table"><thead><tr><th>Quand</th><th>Qui</th><th>Action</th><th>Détail</th></tr></thead><tbody>${data.map(h=>`<tr data-action="${escHtml(h.action)}">
+      <td style="white-space:nowrap">${new Date(h.le).toLocaleString('fr-LU')}</td><td>${escHtml(h.par||'(base)')}</td><td>${ACT[h.action]||escHtml(h.action)}</td>
+      <td>${h.action === 'modification' ? `<span class="muted">avant :</span> ${resume(h.avant)}<br><span class="muted">après :</span> ${resume(h.apres)}` : resume(h.apres || h.avant)}</td></tr>`).join('')}</tbody></table>`;
+  };
+  el('hi-emp').onchange = charger; charger();
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Réglages : personnes (équipe, horaire-type, masquée), limites, planificateurs
+// ═══════════════════════════════════════════════════════════════════════════════
+async function pageParametres(){
+  nav('#/parametres');
+  const admin = estAdmin();
+  let users = [];
+  if(admin){ try{ users = (await toutLire('utilisateurs', 'id,prenom,nom,email,actif,role')).filter(u => u.actif !== false && u.email); }catch(e){} }
+  el('app').innerHTML = `${bandeauSql()}
+  <div class="carte"><h1>Personnes du planning</h1>
+    <p class="muted">Équipe (pour regrouper), horaire-type (utilisé quand on glisse un chantier) et personnes masquées (bureau…). ${_pl.peut ? '' : 'Lecture seule.'}</p>
+    <table class="liste" id="pa-res"><thead><tr><th>Personne</th><th>Équipe</th><th>Début</th><th>Fin</th><th>Pause (min)</th><th>Ordre</th><th>Masquée</th></tr></thead><tbody>
+    ${_pl.emps.map(e => { const r = resDe(e.id) || {}, h = horaireType(e.id), dis = _pl.peut ? '' : 'disabled';
+      return `<tr data-e="${escHtml(e.id)}"><td>${escHtml(nomEmp(e))}</td><td><input class="pa-eq" value="${escHtml(r.equipe||'')}" maxlength="60" style="width:160px" ${dis}></td>
+      <td><input type="time" class="pa-deb" value="${h.debut}" ${dis}></td><td><input type="time" class="pa-fin" value="${h.fin}" ${dis}></td>
+      <td><input type="number" class="pa-pause" value="${h.pause}" min="0" max="240" step="5" style="width:80px" ${dis}></td><td><input type="number" class="pa-ordre" value="${r.ordre||0}" style="width:70px" ${dis}></td>
+      <td><input type="checkbox" class="pa-masque" ${r.masque?'checked':''} ${dis}></td></tr>`; }).join('')}</tbody></table>
+    ${_pl.peut ? '<div class="barre" style="margin-top:10px"><button class="btn pri" id="pa-res-ok">Enregistrer les personnes</button></div>' : ''}
+  </div>
+  <div class="carte"><h1>Règles et planificateurs</h1>
+    <p class="muted">Les limites ne bloquent rien : elles affichent un ⚠. À confirmer avec la fiduciaire selon la convention des électriciens (régime normal 8 h / 40 h, ou flexible 9 h / 45 h).${admin ? '' : ' Seuls les administrateurs modifient ces réglages.'}</p>
+    <div class="param-grid">
+      <div><label>Heures par jour (avertissement au-delà)</label><input type="number" id="pa-lj" step="0.5" min="1" max="24" value="${CFG.limite_jour_h}" ${admin?'':'disabled'}></div>
+      <div><label>Heures par semaine</label><input type="number" id="pa-ls" step="0.5" min="1" max="80" value="${CFG.limite_semaine_h}" ${admin?'':'disabled'}></div>
+      <div><label>Repos minimum entre deux journées (h)</label><input type="number" id="pa-rp" step="0.5" min="0" max="24" value="${CFG.repos_min_h}" ${admin?'':'disabled'}></div>
+      <div><label>Horaire-type par défaut</label><input type="time" id="pa-hd" value="${CFG.horaire_debut}" ${admin?'':'disabled'}> → <input type="time" id="pa-hf" value="${CFG.horaire_fin}" ${admin?'':'disabled'}></div>
+      <div><label>Pause par défaut (min)</label><input type="number" id="pa-pp" min="0" max="240" step="5" value="${CFG.pause_min}" ${admin?'':'disabled'}></div>
+    </div>
+    <h2 style="margin-top:14px">Planificateurs</h2>
+    <p class="muted">Peuvent créer, déplacer et supprimer des blocs (les administrateurs le peuvent toujours).</p>
+    ${admin ? `<div id="pa-plan">${users.map(u=>{ const em = String(u.email).toLowerCase(), adm = u.role==='admin';
+        return `<label style="display:block;margin:3px 0"><input type="checkbox" ${adm ? 'class="pa-adm" checked disabled' : `class="pa-pl" value="${escHtml(em)}" ${CFG.planificateurs.includes(em)?'checked':''}`}> ${escHtml([u.prenom,u.nom].filter(Boolean).join(' '))} <span class="muted">${escHtml(u.email)}${adm?' · administrateur : planifie toujours':''}</span></label>`; }).join('')}</div>
+      <div class="barre" style="margin-top:10px"><button class="btn pri" id="pa-cfg-ok">Enregistrer les règles</button></div>`
+      : `<div id="pa-plan">${CFG.planificateurs.map(e=>`<div>${escHtml(e)}</div>`).join('') || '<span class="muted">Aucun.</span>'}</div>`}
+  </div>`;
+  if(el('pa-res-ok')) el('pa-res-ok').onclick = async () => {
+    const lignes = [...document.querySelectorAll('#pa-res tbody tr')].map(tr => ({employe_id:tr.dataset.e, equipe:tr.querySelector('.pa-eq').value.trim() || null,
+      heure_debut:tr.querySelector('.pa-deb').value || CFG.horaire_debut, heure_fin:tr.querySelector('.pa-fin').value || CFG.horaire_fin,
+      pause_min:Math.max(0, Math.min(240, Math.round(Number(tr.querySelector('.pa-pause').value)||0))), ordre:Math.round(Number(tr.querySelector('.pa-ordre').value)||0), masque:tr.querySelector('.pa-masque').checked}));
+    const changes = lignes.filter(l => { const r = resDe(l.employe_id); if(!r) return l.equipe || l.masque || l.ordre || l.heure_debut !== CFG.horaire_debut || l.heure_fin !== CFG.horaire_fin || l.pause_min !== CFG.pause_min;
+      return (r.equipe||null) !== l.equipe || String(r.heure_debut||'').slice(0,5) !== l.heure_debut || String(r.heure_fin||'').slice(0,5) !== l.heure_fin || Number(r.pause_min) !== l.pause_min || (r.ordre||0) !== l.ordre || !!r.masque !== l.masque; });
+    if(!changes.length){ showToast('Rien à enregistrer.'); return; }
+    const {data, error} = await sb.from('planning_ressources').upsert(changes, {onConflict:'employe_id'}).select('*');
+    if(error){ showToast(messageErreur(error), 'error'); return; }
+    (data||[]).forEach(r => { _pl.res[String(r.employe_id)] = r; });
+    showToast(`${changes.length} personne(s) enregistrée(s).`);
+  };
+  if(el('pa-cfg-ok')) el('pa-cfg-ok').onclick = async () => {
+    const n = (id, mn, mx) => { const v = Number(el(id).value); return isFinite(v) && v >= mn && v <= mx ? v : null; };
+    const nv = {limite_jour_h:n('pa-lj',1,24), limite_semaine_h:n('pa-ls',1,80), repos_min_h:n('pa-rp',0,24), pause_min:n('pa-pp',0,240),
+      horaire_debut:el('pa-hd').value, horaire_fin:el('pa-hf').value, planificateurs:[...document.querySelectorAll('.pa-pl:checked')].map(c=>c.value)};
+    if(Object.values(nv).some(x => x === null)){ showToast('Valeur hors limites.', 'error'); return; }
+    const {data:cur} = await sb.from('parametres_app').select('valeur_json').eq('cle','planning');
+    const valeur = Object.assign({}, (cur && cur[0] && cur[0].valeur_json) || {}, nv);
+    const {error} = await sb.from('parametres_app').upsert({cle:'planning', valeur_json:valeur}, {onConflict:'cle'});
+    if(error){ showToast('Réglages non enregistrés : ' + error.message, 'error'); return; }
+    await chargerConfig(); showToast('Règles enregistrées.'); pageParametres();
+  };
+}
+
+demarrer();
+
+</script>
+</body>
+</html>
