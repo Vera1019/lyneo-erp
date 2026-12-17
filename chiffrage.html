@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="fr">
 <head>
-<meta name="lyneo-build" content="BUILD:2026-12-16-dee84f4">
+<meta name="lyneo-build" content="BUILD:2026-12-17-5cbed71">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LYNEO — Chiffrage</title>
@@ -97,7 +97,7 @@ kbd{background:var(--g2);border:1px solid var(--g3);border-radius:4px;padding:0 
 <div class="toasts" id="toasts"></div>
 <script>
 'use strict';
-const BUILD_CHIFFRAGE = '2026-12-16-dee84f4';
+const BUILD_CHIFFRAGE = '2026-12-17-5cbed71';
 // ── Bloc de session copié de l'ERP (index.html) : même compte, même stockage, mêmes onglets ──
 const SUPA_URL = 'https://uhqbdbxfpiinihfilcpe.supabase.co';
 const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVocWJkYnhmcGlpbmloZmlsY3BlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI1MzU4ODQsImV4cCI6MjA5ODExMTg4NH0.b7seaNoLiQH9N0JyUGJJTq4Uu87VDr3aC1q4PAjUNuE';
@@ -329,6 +329,15 @@ function fusionParam(v){
   return o;
 }
 function majoration(th){ return num((P.majorations||{})[th]); }
+// Coefficient = marge sur le PRIX DE VENTE (règle du gérant, 17/12/2026) : achat 100 €, coef 30 % → 100 ÷ 0,70 = 142,86 € (et non 130 €).
+// Les devis déjà envoyés avant ce changement gardent, en lecture seule, l'ancien calcul (achat × (1 + coef)) : c'est ce que le client a reçu.
+const COEF_SUR_VENTE_DEPUIS = '2026-12-17T00:00:00+01:00';
+const ancienCalculCoef = () => !!(_ed && _ed.devis && _ed.devis.statut !== 'brouillon' && _ed.devis.created_at && new Date(_ed.devis.created_at) < new Date(COEF_SUR_VENTE_DEPUIS));
+function pvDepuisAchat(achat, coef){
+  if(ancienCalculCoef()) return achat*(1+coef/100);
+  if(coef >= 100) return NaN;                                  // marge de 100 % ou plus : impossible
+  return achat/(1-coef/100);
+}
 // Une ligne « article » : prix de revient unitaire, prix de vente unitaire, totaux
 function calcLigne(r){
   if(!r || r.type!=='article') return null;
@@ -337,11 +346,12 @@ function calcLigne(r){
   const prU = achat + t*tauxPR;
   const coef = vide(r.coef_pct) ? num((P.coefficients||{})[r.rubrique||'materiel']) : num(r.coef_pct);
   const vh = (vide(r.vente_horaire) ? num(P.vente_horaire) : num(r.vente_horaire)) * (1 + maj/100);
-  const pvMatU = arr4(achat*(1+coef/100));
-  const pvCalc = arr2(achat*(1+coef/100) + t*vh);
+  const pv0 = pvDepuisAchat(achat, coef), coefKo = !isFinite(pv0), pvMat = coefKo ? 0 : pv0;
+  const pvMatU = arr4(pvMat);
+  const pvCalc = arr2(pvMat + t*vh);
   const force = !vide(r.pv_force);
   const pvU = force ? arr4(num(r.pv_force)) : pvCalc;
-  return {q, achat, t, tauxPR, prU, coef, vh, pvMatU, pvCalc, pvU, force, totalPV: centimesDe(q*pvU)/100, totalPR: q*prU, heures: q*t, venteMO: q*t*vh, sansCout: achat===0 && t===0};
+  return {q, achat, t, tauxPR, prU, coef, vh, pvMatU, pvCalc, pvU, force, coefKo, totalPV: centimesDe(q*pvU)/100, totalPR: q*prU, heures: q*t, venteMO: q*t*vh, sansCout: achat===0 && t===0};
 }
 // Feuille d'arrêté de prix (bloc principal) ; options à part
 function synthese(lignes){
@@ -536,6 +546,13 @@ async function ouvrirDevis(id){
   }
   _ed.lignes = L.map(r=>Object.assign({_k:Math.random().toString(36).slice(2)}, r));
   if(!_ed.lignes.some(r=>r.bloc==='principal')) _ed.lignes.unshift(ligneVide('principal','article'));
+  // brouillon chiffré avant le 17/12 : ses prix changent avec la nouvelle règle → on le dit (le bandeau disparaît une fois enregistré)
+  _ed.recalculCoef = null;
+  if(!_ed.initDepuisDevis && d.statut==='brouillon' && d.chiffre !== false && d.created_at && new Date(d.created_at) < new Date(COEF_SUR_VENTE_DEPUIS)
+     && _ed.lignes.some(r=>r.type==='article' && vide(r.pv_force) && num(r.prix_achat)>0)){
+    const apres = totauxClient(_ed.lignes).ht, avant = Number(d.montant_ht)||0;
+    if(Math.abs(apres - avant) > 0.01) _ed.recalculCoef = {avant, apres};
+  }
   await chargerEtatApprobation();
   rendreEditeur();
 }
@@ -555,6 +572,8 @@ function rendreEditeur(){
       <button class="btn" id="btn-retour-erp" onclick="retourERP()">↩ ${EMBED ? 'Retour au devis' : 'ERP'}</button>
       <button class="btn pri" id="btn-enregistrer" ${ro?'disabled':''} onclick="enregistrer()">💾 Enregistrer</button>
     </div>
+    ${ancienCalculCoef() ? `<div class="alerte-box al-bleu" id="ed-ancien-coef">Devis antérieur au 17/12/2026 : prix calculés avec l'ancienne règle (achat × (1 + coef)), tels qu'envoyés au client.</div>` : ''}
+    ${!ro && _ed.recalculCoef ? `<div class="alerte-box al-orange" id="ed-nouveau-coef">Nouvelle règle : le coefficient est désormais une <strong>marge sur le prix de vente</strong> (achat ÷ (1 − coef)). Les prix de ce brouillon ont été recalculés : total enregistré ${escHtml(fmtE(_ed.recalculCoef.avant))} HT → <strong>${escHtml(fmtE(_ed.recalculCoef.apres))} HT</strong>. Vérifiez puis enregistrez.</div>` : ''}
     ${ro && _sqlOk ? `<div class="alerte-box al-bleu" id="ed-lecture">Devis « ${escHtml(STATUT_DV[d.statut]||d.statut)} » : chiffrage en lecture seule. Repassez-le en brouillon dans l'ERP pour le modifier.</div>` : ''}
     ${_ed.initDepuisDevis ? `<div class="alerte-box al-orange" id="ed-init">Premier chiffrage de ce devis : ses lignes ont été reprises avec leur <strong>prix de vente imposé</strong> (en orange). Complétez l'achat et le temps de pose ; videz le PV imposé pour obtenir le prix calculé.</div>` : ''}
   </div>
@@ -591,8 +610,8 @@ function rendreEditeur(){
 function grilleHtml(bloc){
   return `<div class="grille-wrap"><table class="grille" id="grille-${bloc}"><thead><tr>
     <th class="g" style="width:30%">Désignation</th><th class="g" style="width:52px">Uté</th><th style="width:66px">Qté</th><th class="g" style="width:108px">Rubrique</th>
-    <th style="width:84px">Achat U</th><th style="width:60px">Coef %</th><th style="width:86px" title="Temps de pose pour UNE unité de la ligne, en heures (ex. 1 h par prise, 0,024 h par mètre de câble)">Temps de pose (h/unité)</th><th class="g" style="width:100px">Heure</th>
-    <th style="width:64px">€/h vente</th><th style="width:82px" title="Prix de vente du matériel, à l'unité : achat × (1 + coef)">PV mat. U</th><th class="g" style="width:72px">TVA</th><th style="width:88px">PV U</th><th style="width:92px">Total HT</th><th style="width:84px">PR total</th><th style="width:96px"></th>
+    <th style="width:84px">Achat U</th><th style="width:60px" title="Marge sur le prix de vente, en % (achat ÷ (1 − coef))">Coef %</th><th style="width:86px" title="Temps de pose pour UNE unité de la ligne, en heures (ex. 1 h par prise, 0,024 h par mètre de câble)">Temps de pose (h/unité)</th><th class="g" style="width:100px">Heure</th>
+    <th style="width:64px">€/h vente</th><th style="width:82px" title="Prix de vente du matériel, à l'unité : achat ÷ (1 − coef). Le coefficient est une marge sur le prix de vente (30 % : 100 € → 142,86 €)">PV mat. U</th><th class="g" style="width:72px">TVA</th><th style="width:88px">PV U</th><th style="width:92px">Total HT</th><th style="width:84px">PR total</th><th style="width:96px"></th>
   </tr></thead><tbody id="corps-${bloc}">${_ed.lignes.filter(r=>r.bloc===bloc).map(ligneHtml).join('')}</tbody></table></div>`;
 }
 function ligneHtml(r){
@@ -602,7 +621,7 @@ function ligneHtml(r){
   const c = calcLigne(r);
   const opt = (o, v)=>Object.keys(o).map(x=>`<option value="${x}" ${x===v?'selected':''}>${o[x]}</option>`).join('');
   const val = v => v==null ? '' : escHtml(String(v).replace('.', ','));
-  return `<tr data-k="${k}" class="${c && c.force && c.pvU < c.prU ? 'alerte':''}">
+  return `<tr data-k="${k}" class="${c && ((c.force && c.pvU < c.prU) || c.coefKo) ? 'alerte':''}">
     <td><input class="des" data-c="designation" value="${escHtml(r.designation)}" maxlength="2000"></td>
     <td><input data-c="unite" value="${escHtml(r.unite||'')}" maxlength="12"></td>
     <td><input class="n" data-c="quantite" value="${val(r.quantite)}" inputmode="decimal"></td>
@@ -612,7 +631,7 @@ function ligneHtml(r){
     <td><input class="n" data-c="temps_h" value="${val(r.temps_h)}" inputmode="decimal" placeholder="0"></td>
     <td><select data-c="type_heure">${opt(HEURES, r.type_heure||'normal')}</select></td>
     <td><input class="n" data-c="vente_horaire" value="${val(r.vente_horaire)}" inputmode="decimal" placeholder="${escHtml(fmtN(P.vente_horaire,0))}"></td>
-    <td class="calc" data-t="pvmat" title="Achat × (1 + coef)">${c ? fmtN(c.pvMatU) : ''}</td>
+    <td class="calc" data-t="pvmat" title="Achat ÷ (1 − coef)">${c ? fmtN(c.pvMatU) : ''}</td>
     <td><select data-c="taux_tva">${[17,14,8,3,0].concat([Number(r.taux_tva)].filter(t=>isFinite(t)&&![17,14,8,3,0].includes(t))).map(t=>`<option value="${t}" ${Number(r.taux_tva)===t?'selected':''}>${t} %</option>`).join('')}</select></td>
     <td><input class="n ${c && c.force ? 'force':''}" data-c="pv_force" value="${val(r.pv_force)}" inputmode="decimal" placeholder="${escHtml(c ? fmtN(c.pvCalc) : '')}" title="Vide = prix calculé ; une valeur = prix imposé"></td>
     <td class="calc tot" data-t="tot">${c ? fmtN(c.totalPV) : ''}</td>
@@ -647,7 +666,7 @@ function majLigne(tr, r){
   if(pm) pm.textContent = fmtN(c.pvMatU);
   if(t) t.textContent = fmtN(c.totalPV); if(p) p.textContent = fmtN(c.totalPR);
   if(f){ f.placeholder = fmtN(c.pvCalc); f.classList.toggle('force', c.force); }
-  tr.classList.toggle('alerte', c.force && c.pvU < c.prU);
+  tr.classList.toggle('alerte', (c.force && c.pvU < c.prU) || c.coefKo);
 }
 function marquerSale(){ if(!_ed) return; _ed.sale = true; const b = el('btn-enregistrer'); if(b) b.textContent = '💾 Enregistrer *'; }
 function rerendreBloc(bloc, focusK, focusCol){
@@ -878,7 +897,8 @@ function validerAvantEnregistrement(){
     if(r.type==='article' && !String(r.designation||'').trim()) return;     // ligne vide : ignorée
     ['quantite','prix_achat','temps_h','coef_pct','vente_horaire','pv_force'].forEach(c=>{
       if(r.type!=='article') return; const v = lireNombre(r[c]);
-      if(v!=null && (isNaN(v) || v<0) && !(c==='coef_pct' && v>-100 && !isNaN(v))) err.push(n+' : '+c.replace('_',' ')+' invalide');
+      if(c==='coef_pct'){ if(v!=null && (isNaN(v) || v<=-100 || v>=100)) err.push(n+' : coefficient invalide (marge sur le prix de vente : moins de 100 %)'); return; }
+      if(v!=null && (isNaN(v) || v<0)) err.push(n+' : '+c.replace('_',' ')+' invalide');
     });
   });
   return err;
@@ -944,7 +964,7 @@ async function enregistrer(){
     const {error:e3} = await sb.from('devis').update({chiffre:true, montant_ht:tot.ht, montant_tva:tot.tva, montant_ttc:tot.ttc}).eq('id', devisId);
     if(e3) throw e3;
     _ed.lignes = lignes.length ? lignes : [ligneVide('principal','article')];
-    _ed.sale = false; _ed.initDepuisDevis = false;
+    _ed.sale = false; _ed.initDepuisDevis = false; _ed.recalculCoef = null;
     _ed.devis = Object.assign({}, _ed.devis, {chiffre:true, montant_ht:tot.ht, montant_tva:tot.tva, montant_ttc:tot.ttc});
     await chargerEtatApprobation();
     rendreEditeur();
@@ -1604,7 +1624,8 @@ async function pageParametres(){
       ${n('p-nuit', P.majorations.nuit, 'Majoration nuit (%)')}
       ${n('p-dim', P.majorations.dimanche, 'Majoration dimanche (%)')}
     </div>
-    <h2 style="margin-top:14px">Coefficients de vente par rubrique (% sur l'achat)</h2><div class="param-grid">
+    <h2 style="margin-top:14px">Coefficients de vente par rubrique (marge en % du prix de vente)</h2>
+    <p class="aide" id="coef-aide">Prix de vente = achat ÷ (1 − coefficient). Exemple : achat 100 €, coefficient 30 % → 100 ÷ 0,70 = <strong>142,86 €</strong>, dont 42,86 € de marge = 30 % du prix de vente.</p><div class="param-grid">
       ${RUBRIQUES_COEF.map(k=>n('p-coef-'+k, P.coefficients[k], RUBRIQUES[k])).join('')}
     </div>
     <h2 style="margin-top:14px">Marges et approbation</h2><div class="param-grid">
@@ -1628,7 +1649,7 @@ async function enregistrerParametres(){
   try{
     nv = {pr_horaire: lire('p-pr','Prix de revient horaire',1,500), vente_horaire: lire('p-vente','Vente horaire',1,1000),
       majorations:{normal:0, sup:lire('p-sup','Majoration supp.',0,300), nuit:lire('p-nuit','Majoration nuit',0,300), dimanche:lire('p-dim','Majoration dimanche',0,300)},
-      coefficients: Object.assign({main_oeuvre:0}, Object.fromEntries(RUBRIQUES_COEF.map(k=>[k, lire('p-coef-'+k, 'Coefficient '+RUBRIQUES[k], -50, 500)]))),
+      coefficients: Object.assign({main_oeuvre:0}, Object.fromEntries(RUBRIQUES_COEF.map(k=>[k, lire('p-coef-'+k, 'Coefficient '+RUBRIQUES[k], -50, 90)]))),
       frais_generaux: lire('p-fg','Frais généraux',0,200), marge_nette_min: lire('p-mn','Marge nette minimale',-100,90), marge_brute_cible: lire('p-mb','Objectif de marge brute',0,95),
       approbateur_email: el('p-appro').value || null,
       cours_cuivre: String(el('p-cu').value||'').trim()==='' ? null : lire('p-cu','Cours du cuivre',100,5000),
