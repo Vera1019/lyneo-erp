@@ -2,7 +2,7 @@
 <html lang="fr" spellcheck="true">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-18-3bc0653"/>
+<meta name="lyneo-build" content="BUILD:2026-12-18-86a355e"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -3096,7 +3096,9 @@ async function chargerProfilUtilisateur(email){
   const {data, error} = await sb.from('utilisateurs').select('*').eq('actif', true);
   if(error || !data) return null;
   const e = String(email||'').trim().toLowerCase();
-  return data.find(u => String(u.email||'').trim().toLowerCase() === e) || null;
+  const profil = data.find(u => String(u.email||'').trim().toLowerCase() === e) || null;
+  if(profil) profil._rh = await rhChargerAcces();
+  return profil;
 }
 
 async function doLogin() {
@@ -3181,7 +3183,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-18-3bc0653';
+const APP_BUILD = 'BUILD:2026-12-18-86a355e';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -3270,7 +3272,7 @@ function initApp(){
   const av = el('sidebar-avatar');
   if(av) av.textContent = (currentUser.prenom||'?')[0].toUpperCase();
   if(currentUser.role==='admin'){ el('nav-admin-section').classList.remove('hidden'); daMajNav(); }   // les liens eux-mêmes suivent la liste de la direction
-  if(peutVoirSalaires()) el('nav-rh-section').classList.remove('hidden');   // administrateurs + personnes avec « Accès aux salaires » : module Employés
+  if(peutVoirModuleRH()) el('nav-rh-section').classList.remove('hidden');   // administrateurs + personnes avec « Accès aux salaires » : module Employés
   const dateEl = el('topbar-date');
   if(dateEl) dateEl.innerHTML = '<i class="ti ti-calendar" style="font-size:13px"></i>'+new Date().toLocaleDateString('fr-FR',{weekday:'short',day:'numeric',month:'short'});
   chargerCloture();
@@ -4261,7 +4263,7 @@ function pageAutorisee(p){
   if(!p || !Object.prototype.hasOwnProperty.call(R,p) || typeof R[p]!=='function') return false;   // refuse __proto__, constructor…
   if(p==='documents' || p==='utilisateurs' || p==='controle') return daPeutVoirSync();   // direction = liste « Qui accède à Documents ? »   // administrateurs figurant dans l'une des deux listes (ou tous, tant que la liste n'est pas enregistrée)
   if(PAGES_ADMIN.includes(p)) return !!currentUser && currentUser.role==='admin';
-  if(p==='employes_rh' || p==='formations' || p==='astreintes') return !!currentUser && peutVoirSalaires();
+  if(p==='employes_rh' || p==='formations' || p==='astreintes') return !!currentUser && peutVoirModuleRH();
   if(p==='conges') return congesPeutVoirSync();
   return true;
 }
@@ -4531,7 +4533,7 @@ async function chargerAnniversaires(force){
         _annivRpcOk = true;
       } else if(r.error) diag = court(r.error);
     }catch(e){ diag = court(e); }
-    if(!rows && peutVoirSalaires()){
+    if(!rows && peutVoirModuleRH()){
       // Repli réservé aux personnes qui ont déjà accès aux fiches : lecture directe (l'année de naissance n'est pas conservée)
       let r = null;
       try{
@@ -4584,7 +4586,7 @@ async function chargerCarteAnniversaires(){
   const box = el('dash-anniv'); if(!box) return;
   const {rows, dispo, diag} = await chargerAnniversaires();
   const box2 = el('dash-anniv'); if(!box2) return;                     // l'utilisateur a changé de page entre-temps
-  const admin = peutVoirSalaires();
+  const admin = peutVoirModuleRH();
   // La carte est toujours visible : s'il n'y a rien à montrer, il explique pourquoi (au lieu de disparaître en silence)
   const carteMessage = (titre, detail, technique) => `<div class="card-header"><h2><i class="ti ti-cake"></i> Anniversaires</h2></div>
       <div class="anniv-body"><div class="anniv-vide"><i class="ti ti-cake"></i><p>${titre}</p>
@@ -5629,7 +5631,7 @@ async function lirePicagesPeriode(ptChantierIds, debut, fin, mode){
 // Coût employeur par heure de chaque employé du système de pointages (clé = id de l'employé dans les pointages).
 // Réservé aux personnes qui ont accès aux salaires : pour les autres, rien n'est lu ni affiché.
 async function chargerCoutsHoraires(){
-  if(!peutVoirSalaires()) return {etat:'masque', parPt:{}};
+  if(!peutVoirSalaires()) return {etat: (currentUser && currentUser._rh) ? 'agrege' : 'masque', parPt:{}};
   try{
     const [emps, rems] = await Promise.all([
       sb.from('employes_rh').select('id,pointage_employe_id'),
@@ -5642,6 +5644,24 @@ async function chargerCoutsHoraires(){
     (emps.data||[]).forEach(e=>{ if(e.pointage_employe_id!=null && coutParEmploye[e.id]!==undefined) parPt[String(e.pointage_employe_id)] = coutParEmploye[e.id]; });
     return {etat: Object.keys(parPt).length ? 'ok' : 'aucun', parPt};
   }catch(e){ return {etat:'aucun', parPt:{}}; }
+}
+// Sans accès aux salaires : la base calcule le coût total (rh_cout_mo), jamais le coût d'une personne.
+// groupeDe(p) → clé de regroupement (ex. chantier) ; renvoie {total:{cout,heuresSansCout,nbSansCout}, groupes:{clé:cout}} ou null.
+async function coutPicagesAgrege(picages, groupeDe){
+  const lignes = [];
+  (picages||[]).forEach(p=>{
+    const h = parseFloat(p.heures)||0, pt = String(p.employe_id);
+    lignes.push({g:'__total', pt, h});
+    if(groupeDe) lignes.push({g:String(groupeDe(p)), pt, h});
+  });
+  if(!lignes.length) return {total:{cout:0, heuresSansCout:0, nbSansCout:0}, groupes:{}};
+  try{
+    const {data, error} = await sb.rpc('rh_cout_mo', {p_lignes: lignes});
+    if(error || !data || typeof data!=='object' || !data.__total) return null;
+    const t = data.__total, groupes = {};
+    Object.keys(data).forEach(k=>{ if(k!=='__total') groupes[k] = parseFloat(data[k].cout)||0; });
+    return {total:{cout:parseFloat(t.cout)||0, heuresSansCout:parseFloat(t.heures_sans_cout)||0, nbSansCout:parseInt(t.nb_sans_cout)||0}, groupes};
+  }catch(e){ return null; }
 }
 // Coût d'un lot de pointages ; les heures d'un employé sans coût horaire ne sont pas chiffrées (elles sont signalées)
 function coutDesPicages(picages, parPt){
@@ -5688,6 +5708,12 @@ async function calculerStatsHeures(chantier, refsInterventions){
   const couts = await chargerCoutsHoraires();
   const stats = {ptChantier, ptIds:ids, picages, cumul, coutEtat:couts.etat, parPt:couts.parPt, cout:null, heuresSansCout:0, nbSansCout:0, refs:[...refs], exclues:picages.exclues, indispo:picages.indispo, mode:picages.mode};
   if(couts.etat==='ok') Object.assign(stats, coutDesPicages(picages, couts.parPt));
+  let agrege = null;
+  if(couts.etat==='agrege'){
+    agrege = await coutPicagesAgrege(picages, p=>p.chantier_id);
+    if(agrege){ Object.assign(stats, agrege.total, {coutEtat:'ok', coutAgrege:true, parPt:null}); }
+    else stats.coutEtat = 'masque';
+  }
   // Heures de chaque chantier du système de pointages (code du centre ou intervention)
   const lignesParPt = {};
   picages.forEach(p=>{ (lignesParPt[String(p.chantier_id)] = lignesParPt[String(p.chantier_id)]||[]).push(p); });
@@ -5697,7 +5723,7 @@ async function calculerStatsHeures(chantier, refsInterventions){
   stats.repartition = ids.map(id=>{
     const c = infoPt.get(String(id)) || {};
     return {ptId:id, code:c.code||String(id), nom:c.nom||'', nature:nature.get(String(id))||'code', heures:heuresDe(id),
-      cout: couts.etat==='ok' ? coutDesPicages(lignesParPt[String(id)]||[], couts.parPt).cout : null};
+      cout: couts.etat==='ok' ? coutDesPicages(lignesParPt[String(id)]||[], couts.parPt).cout : agrege ? (agrege.groupes[String(id)]||0) : null};
   }).sort((a,b)=>b.heures-a.heures);
   return stats;
 }
@@ -15434,11 +15460,12 @@ const erreurDoublonBase = e => (e && /doublon_facture_fournisseur/.test(e.messag
 // ── Employés : n° de sécurité sociale / carte d'identité identiques = même personne ──
 async function controlerDoublonsEmploye(v, id){
   let ancien = null;
-  if(id){ const r = await sb.from('employes_rh').select('*').eq('id',id).single(); ancien = r.data||null; }
+  if(id){ const r = await sb.from('employes_rh').select('*').eq('id',id).single(); ancien = r.data ? await rhAvecPrive(r.data) : null; }
   const kP = clePersonne(v.nom, v.prenom), kCns = cleIdentifiant(v.cns), kCi = cleIdentifiant(v.ci);
   const test = {p: !ancien || clePersonne(ancien.nom, ancien.prenom)!==kP, cns: !ancien || cleIdentifiant(ancien.matricule_cns)!==kCns, ci: !ancien || cleIdentifiant(ancien.numero_carte_identite)!==kCi};
   if(!(test.p || test.cns || test.ci)) return 'ok';
   const {data, error} = await sb.from('employes_rh').select('*');
+  if(data) await rhAvecPrive(data);
   if(error) return 'ok';
   const certains = [], possibles = [];
   (data||[]).forEach(r=>{
@@ -15818,7 +15845,7 @@ const DOUBLONS_TYPES = {
             ligne:r=>({titre:_txt(r.nom)+(r.actif===false?' (inactif)':''), detail:[r.ville, r.numero_tva, r.email, r.telephone].filter(Boolean).join(' · ')}), liens:'fournisseur'},
   chantiers: {titre:'Chantiers', charger:()=>sb.from('chantiers_lyneo').select('*').order('numero'), voir:id=>openChantierDetail(id), suppr:(id,o)=>supprimerChantier(id,o), fusion:false,
             ligne:r=>({titre:`${r.numero||''} — ${_txt(r.nom)}`, detail:[r.client, STATUT_CH[r.statut]||r.statut].filter(Boolean).join(' · ')}), liens:'chantier'},
-  employes: {titre:'Employés', charger:()=>sb.from('employes_rh').select('*').order('nom'), voir:id=>openEmployeDetail(id), suppr:null, fusion:false,
+  employes: {titre:'Employés', charger:async()=>{ const r = await sb.from('employes_rh').select('*').order('nom'); if(r.data) await rhAvecPrive(r.data); return r; }, voir:id=>openEmployeDetail(id), suppr:null, fusion:false,
             ligne:r=>({titre:nomPers(r)+(r.actif===false?' (inactif)':''), detail:[r.poste, r.email].filter(Boolean).join(' · ')}), liens:null},
   factures: {titre:'Factures fournisseur', charger:()=>sb.from('factures').select('*,fournisseurs!fournisseur_id(nom),purchase_orders_lyneo(numero,fournisseurs!fournisseur_id(nom))').order('created_at',{ascending:false}),
             voir:id=>openFacDetail(id), suppr:(id,o)=>supprimerFactureFournisseur(id,o), fusion:false,
@@ -21618,7 +21645,7 @@ async function tracInfo(table, id){
 }
 function tracPeutHistorique(table){
   if(!currentUser) return false;
-  return TRAC_RH.includes(table) ? peutVoirSalaires() : ['admin','comptabilite'].includes(currentUser.role);
+  return TRAC_RH.includes(table) ? peutVoirModuleRH() : ['admin','comptabilite'].includes(currentUser.role);
 }
 function tracBandeauHtml(info, table, id){
   const quand = v => v ? ' le '+escHtml(journalDate(v)) : '';
@@ -21644,7 +21671,7 @@ function tracHistorique(a){
 async function tracPoserBandeau(table, id, avant){
   const m = document.querySelector('#modal-container .modal');
   if(!m || m===avant || !m.querySelector('.modal-header')) return;
-  if(table==='employes_rh' && !peutVoirSalaires()) return;
+  if(table==='employes_rh' && !peutVoirModuleRH()) return;
   const info = await tracInfo(table, id);
   if(!m.isConnected || document.querySelector('#modal-container .modal')!==m || m.querySelector('.trac-ligne')) return;
   m.querySelector('.modal-header').insertAdjacentHTML('afterend', tracBandeauHtml(info, table, id));
@@ -23129,7 +23156,7 @@ async function frmConfirmerImport(){
 
 // ── Alertes du tableau de bord : formations expirées / à renouveler (employés actifs) ──
 async function frmAlertesDashboard(){
-  if(!peutVoirSalaires()) return [];
+  if(!peutVoirModuleRH()) return [];
   try{
     if(!(await frmCharger())) return [];
     const C = frmCalcul(), a = [];
@@ -23776,7 +23803,7 @@ async function carteRemplirFiche(emp){
 // ── Désignation des habilitations d'un employé ──
 let _carteDes = null;
 async function carteOuvrirDesignations(empId){
-  if(!peutVoirSalaires()){ showToast('Accès réservé','error'); return; }
+  if(!peutVoirModuleRH()){ showToast('Accès réservé','error'); return; }
   const d = await carteChargerPourEmploye(empId);
   if(d.etat!=='ok'){ showToast(d.etat==='absente' ? "Exécutez d'abord « "+SQL_CARTE+" » dans Supabase" : 'Erreur: '+(d.msg||''), 'error'); return; }
   const calc = carteCalculer(Object.assign({}, d, {auj:today()}));
@@ -23838,7 +23865,7 @@ async function carteEnregistrerDesignations(){
 
 // ── Génération du PDF ──
 async function carteGenerer(empId){
-  if(!peutVoirSalaires()){ showToast('Accès réservé aux administrateurs et aux personnes ayant l\'accès aux salaires','error'); return; }
+  if(!peutVoirModuleRH()){ showToast('Accès réservé aux administrateurs et aux personnes ayant l\'accès aux salaires','error'); return; }
   if(!window.PDFLib){ showToast("Le module PDF n'est pas chargé : vérifiez la connexion Internet puis rechargez la page",'error'); return; }
   const b = el('btn-carte-pdf'); if(b) b.disabled = true;
   try{
@@ -23878,7 +23905,53 @@ function carteLireChampsType(){
 // Qui peut voir / modifier les salaires : les administrateurs + les personnes à qui un administrateur a donné
 // « Accès aux salaires » (fiche Utilisateurs). La base de données refuse elle-même la lecture aux autres
 // (table employes_remuneration, voir migration-employes-fiche-complete.sql) : l'écran ne fait que masquer la section.
-function peutVoirSalaires(){ return !!(currentUser && (currentUser.role==='admin' || currentUser.acces_salaires===true)); }
+function peutVoirModuleRH(){ return !!(currentUser && (currentUser.role==='admin' || currentUser.acces_salaires===true || currentUser.acces_rh_complet===true)); }
+// Données RH sensibles (migration-rh-donnees-sensibles.sql) : la base décide (rh_mon_acces) ; sans le script, règle d'avant.
+//   « salaires » : rémunération et coût horaire · « complet » : en plus IBAN/BIC, carte d'impôt, CNS, carte d'identité
+async function rhChargerAcces(){
+  try{
+    const {data, error} = await sb.rpc('rh_mon_acces');
+    if(!error && data && typeof data==='object' && 'complet' in data) return {complet:data.complet===true, salaires:data.salaires===true};
+  }catch(e){}
+  return null;
+}
+function peutVoirSalaires(){
+  if(!currentUser) return false;
+  if(currentUser._rh) return currentUser._rh.salaires===true;
+  return currentUser.role==='admin' || currentUser.acces_salaires===true;
+}
+function peutVoirRhComplet(){
+  if(!currentUser) return false;
+  if(currentUser._rh) return currentUser._rh.complet===true;
+  return currentUser.role==='admin' || currentUser.acces_salaires===true;
+}
+const RH_CHAMPS_PRIVES = ['iban','bic','rib','carte_impot','carte_impot_reference','carte_impot_classe','carte_impot_taux','matricule_cns','numero_carte_identite','date_validite_carte_identite'];
+let _rhPriveOk = null;   // table employes_rh_prive présente ?
+async function rhDetecterPrive(){
+  if(_rhPriveOk===null){
+    try{ const r = await sb.from('employes_rh_prive').select('employe_id').limit(1); _rhPriveOk = !r.error; }catch(e){ _rhPriveOk = false; }
+  }
+  return _rhPriveOk;
+}
+// Complète des fiches employés avec leurs données privées (seulement pour qui a l'accès complet). Modifie et renvoie les lignes.
+async function rhAvecPrive(lignes){
+  const liste = Array.isArray(lignes) ? lignes : (lignes ? [lignes] : []);
+  if(!liste.length || !peutVoirRhComplet() || !(await rhDetecterPrive())) return lignes;
+  const ids = liste.map(e=>e && e.id).filter(Boolean);
+  const parId = {};
+  for(let i=0; i<ids.length; i+=150){
+    const {data, error} = await sb.from('employes_rh_prive').select('*').in('employe_id', ids.slice(i, i+150));
+    if(error) return lignes;
+    (data||[]).forEach(p=>{ parId[String(p.employe_id)] = p; });
+  }
+  liste.forEach(e=>{
+    const p = e && parId[String(e.id)];
+    if(p) RH_CHAMPS_PRIVES.forEach(k=>{ if((e[k]===null || e[k]===undefined || e[k]==='') && p[k]!==null && p[k]!==undefined) e[k] = p[k]; });
+  });
+  return lignes;
+}
+const rhChampsCaches = ids => ids.map(id=>`<input type="hidden" id="${id}" value=""/>`).join('');
+const RH_NOTE_RESERVE = `<div class="alert alert-info" id="emp-rh-reserve" style="margin:4px 0 14px"><i class="ti ti-lock"></i><span>IBAN, carte d'impôt, matricule CNS et carte d'identité : réservés aux personnes ayant l'accès RH complet.</span></div>`;
 
 const STATUTS_PRO = {ouvrier:'Ouvrier', employe:'Employé'};
 const PERIODES_ESSAI = [1,3,6,12];
@@ -24004,12 +24077,12 @@ function definitionsExport(){
       avertissement:"Ce fichier contient des données personnelles et des rémunérations : ne le partagez qu'avec des personnes autorisées.",
       filtreSynthese: r=>r.actif!==false,
       charger: async()=>{
-        const lignes = await lireTableComplete('employes_rh');
+        const lignes = await rhAvecPrive(await lireTableComplete('employes_rh'));
         let rem = {}, remOk = false;
         if(peutVoirSalaires()){
           try{ const r = await sb.from('employes_remuneration').select('*'); if(!r.error){ remOk = true; (r.data||[]).forEach(x=>{ rem[x.employe_id] = x; }); } }catch(e){}
         }
-        return {lignes, ctx:{rem, remOk, paysOk: lignes.length ? ('pays_residence' in lignes[0]) : true, auj: today()}};
+        return {lignes, ctx:{rem, remOk, rhOk: peutVoirRhComplet(), paysOk: lignes.length ? ('pays_residence' in lignes[0]) : true, auj: today()}};
       },
       colonnes:[
         colX('nom','Nom','txt',r=>String(r.nom||'').toLocaleUpperCase('fr'),{g:'Identité'}),
@@ -24044,19 +24117,19 @@ function definitionsExport(){
         colX('visite','Visite médicale valable jusqu\'au','date',r=>r.visite_medicale_valable_jusquau,{g:'Santé et sécurité'}),
         colX('vehicule','Véhicule attribué','txt',r=>TYPES_VEHICULE[r.vehicule_type]||'',{g:'Véhicule',d:false}),
         colX('plaque',"Plaque d'immatriculation",'txt',r=>r.vehicule_plaque,{g:'Véhicule',d:false}),
-        colX('impot_classe',"Classe d'impôt",'txt',r=>r.carte_impot_classe,{g:'Carte d\'impôt',d:false}),
-        colX('impot_taux','Taux de retenue (%)','num',r=>r.carte_impot_taux,{g:'Carte d\'impôt',d:false}),
+        colX('impot_classe',"Classe d'impôt",'txt',r=>r.carte_impot_classe,{g:'Carte d\'impôt',d:false,si:c=>c.rhOk}),
+        colX('impot_taux','Taux de retenue (%)','num',r=>r.carte_impot_taux,{g:'Carte d\'impôt',d:false,si:c=>c.rhOk}),
         colX('taille_haut','Taille (haut)','txt',r=>r.taille_haut,{g:'Équipement',d:false}),
         colX('taille_bas','Taille (bas)','txt',r=>r.taille_bas,{g:'Équipement',d:false}),
         colX('pointure','Pointure','txt',r=>r.pointure,{g:'Équipement',d:false}),
         colX('pointage','Lié au système de pointages','txt',r=>ouiNon(!!r.pointage_employe_id),{g:'Divers',d:false}),
         colX('notes','Notes','txt',r=>r.notes,{g:'Divers',d:false}),
-        colX('iban','IBAN','txt',r=>empIban(r),{g:'Données sensibles',s:true,d:false}),
-        colX('bic','BIC','txt',r=>r.bic,{g:'Données sensibles',s:true,d:false}),
-        colX('cns','Matricule CNS','txt',r=>r.matricule_cns,{g:'Données sensibles',s:true,d:false}),
-        colX('ci_num',"N° de carte d'identité",'txt',r=>r.numero_carte_identite,{g:'Données sensibles',s:true,d:false}),
+        colX('iban','IBAN','txt',r=>empIban(r),{g:'Données sensibles',s:true,d:false,si:c=>c.rhOk}),
+        colX('bic','BIC','txt',r=>r.bic,{g:'Données sensibles',s:true,d:false,si:c=>c.rhOk}),
+        colX('cns','Matricule CNS','txt',r=>r.matricule_cns,{g:'Données sensibles',s:true,d:false,si:c=>c.rhOk}),
+        colX('ci_num',"N° de carte d'identité",'txt',r=>r.numero_carte_identite,{g:'Données sensibles',s:true,d:false,si:c=>c.rhOk}),
         colX('permis_num','N° de permis de conduire','txt',r=>r.numero_permis_conduire,{g:'Données sensibles',s:true,d:false}),
-        colX('impot_ref',"Référence carte d'impôt",'txt',r=>r.carte_impot_reference,{g:'Données sensibles',s:true,d:false}),
+        colX('impot_ref',"Référence carte d'impôt",'txt',r=>r.carte_impot_reference,{g:'Données sensibles',s:true,d:false,si:c=>c.rhOk}),
         colX('urg_nom',"Contact d'urgence (nom)",'txt',r=>r.contact_urgence_nom,{g:'Données sensibles',s:true,d:false}),
         colX('urg_tel',"Contact d'urgence (téléphone)",'txt',r=>r.contact_urgence_telephone,{g:'Données sensibles',s:true,d:false})
       ],
@@ -24859,6 +24932,7 @@ function afficherEmployesRH(){
 async function renderEmployesRH(search){
   const {data} = await sb.from('employes_rh').select('*').order('nom');
   _employesRH = data||[];
+  await rhAvecPrive(_employesRH);
   if(typeof search==='string') _emF.search = search;      // renderEmployesRH('…') / renderEmployesRH('') : recherche donnée ; renderEmployesRH() (après un enregistrement) : on garde tout
 
   el('page-content').innerHTML = `
@@ -24866,16 +24940,16 @@ async function renderEmployesRH(search){
       <div class="page-header-left"><h1>Employés</h1><p>Dossiers du personnel</p></div>
       <div class="page-actions">
         <div class="search-wrap"><i class="ti ti-search"></i><input id="em-f-search" placeholder="Nom, poste, e-mail..." oninput="majFiltreEM('search',this.value)" value="${escHtml(_emF.search)}"/></div>
-        ${peutVoirSalaires() ? btnExport('employes_rh') : ''}
-        ${peutVoirSalaires() ? btnDoublons('employes', _employesRH) : ''}
-        ${peutVoirSalaires() ? `<button class="btn btn-secondary" id="btn-harm" onclick="ouvrirHarmonisation()" title="Mettre les noms des pointages comme dans l'ERP et relier les employés"><i class="ti ti-refresh"></i> Aligner pointages</button>` : ''}
+        ${peutVoirModuleRH() ? btnExport('employes_rh') : ''}
+        ${peutVoirModuleRH() ? btnDoublons('employes', _employesRH) : ''}
+        ${peutVoirModuleRH() ? `<button class="btn btn-secondary" id="btn-harm" onclick="ouvrirHarmonisation()" title="Mettre les noms des pointages comme dans l'ERP et relier les employés"><i class="ti ti-refresh"></i> Aligner pointages</button>` : ''}
         <button class="btn btn-primary" onclick="openEmployeModal()"><i class="ti ti-plus"></i> Nouvel employé</button>
       </div>
     </div>
     ${barreFiltresEM()}
     <div class="card">
       <div class="table-wrap" style="overflow-x:auto;-webkit-overflow-scrolling:touch">
-        <table data-tri="oui"${peutVoirSalaires() ? ' data-export="employes_rh"' : ''}>
+        <table data-tri="oui"${peutVoirModuleRH() ? ' data-export="employes_rh"' : ''}>
           <thead><tr><th>Nom</th><th>Poste</th><th>Statut</th><th>Email</th><th>Téléphone</th><th>Type contrat</th><th>Entrée</th><th>Actif</th><th>Actions</th></tr></thead>
           <tbody id="em-tbody"></tbody>
         </table>
@@ -24963,7 +25037,7 @@ async function openEmployeModal(r=null){
           </select>
         </div>
         <div class="form-group"><label class="field-label" for="emp-enfants">Enfants à charge</label><input type="number" min="0" id="emp-enfants" value="${escHtml(r?.nombre_enfants_charge??0)}"/></div>
-        ${champ('Matricule CNS','emp-cns',r?.matricule_cns)}
+        ${peutVoirRhComplet() ? champ('Matricule CNS','emp-cns',r?.matricule_cns) : rhChampsCaches(['emp-cns'])}
       </div>`)}
 
       ${empSection('Coordonnées', 'address-book', `<div class="form-grid">
@@ -24981,8 +25055,7 @@ async function openEmployeModal(r=null){
       </div>`)}
 
       ${empSection("Carte d'identité et permis de conduire", 'id', `<div class="form-grid">
-        ${champ("N° de carte d'identité",'emp-ci-num',r?.numero_carte_identite)}
-        ${champDate("Validité de la carte d'identité",'emp-ci-date',r?.date_validite_carte_identite||'')}
+        ${peutVoirRhComplet() ? champ("N° de carte d'identité",'emp-ci-num',r?.numero_carte_identite)+champDate("Validité de la carte d'identité",'emp-ci-date',r?.date_validite_carte_identite||'') : rhChampsCaches(['emp-ci-num','emp-ci-date'])}
         ${champ('N° de permis de conduire','emp-permis-num',r?.numero_permis_conduire)}
         ${champDate('Validité du permis','emp-permis-date',r?.date_validite_permis||'')}
       </div>`)}
@@ -25013,7 +25086,7 @@ async function openEmployeModal(r=null){
 
       ${sectionRemuneration}
 
-      ${empSection('Coordonnées bancaires', 'building-bank', `<div class="form-grid">
+      ${!peutVoirRhComplet() ? RH_NOTE_RESERVE + rhChampsCaches(['emp-iban','emp-bic','emp-impot-ref','emp-impot-classe','emp-impot-taux']) : `${empSection('Coordonnées bancaires', 'building-bank', `<div class="form-grid">
         ${champ('IBAN','emp-iban',empIban(r),'placeholder="LU.. .... .... .... ...."')}
         ${champ('BIC','emp-bic',r?.bic,'placeholder="Ex: BCEELULL"')}
       </div>`)}
@@ -25030,7 +25103,7 @@ async function openEmployeModal(r=null){
           <input type="number" id="emp-impot-taux" min="0" max="100" step="0.01" inputmode="decimal" placeholder="Ex: 0 ou 15" value="${escHtml(r?.carte_impot_taux??'')}"/>
           <span style="font-size:12px;color:var(--gray-5)">Classe 2 à 0 % ou 15 %, ou sans classe avec le taux spécifique de la carte.</span>
         </div>
-      </div>`)}
+      </div>`)}`}
 
       ${empSection('Santé et sécurité — visite médicale', 'heartbeat', `<div class="form-grid">
         ${champDate("Visite médicale valable jusqu'au",'emp-visite-medicale',r?.visite_medicale_valable_jusquau||'')}
@@ -25328,11 +25401,25 @@ async function saveEmployeCore(id){
     vehicule_observations: vehiculeType ? el('emp-vehicule-obs').value.trim() : ''
   };
 
+  // Données privées (IBAN, carte d'impôt, CNS, carte d'identité) : table employes_rh_prive quand elle existe ;
+  // sans l'accès complet, elles ne sont jamais envoyées (la base les refuserait de toute façon).
+  // (session ouverte avant le script : colonnes d'avant, la base les range elle-même dans employes_rh_prive)
+  const rhMode = !peutVoirRhComplet() ? 'aucun' : (currentUser && currentUser._rh && await rhDetecterPrive()) ? 'table' : 'colonnes';
+  let rhPrive = null;
+  if(rhMode!=='colonnes'){
+    rhPrive = {};
+    RH_CHAMPS_PRIVES.forEach(k=>{
+      if(k in dataBase){ rhPrive[k] = dataBase[k]; delete dataBase[k]; }
+      if(k in dataNouveaux){ rhPrive[k] = dataNouveaux[k]; delete dataNouveaux[k]; }
+    });
+    rhPrive.carte_impot_taux = impotTaux;
+  }
+  const tauxCol = rhMode==='colonnes' ? {carte_impot_taux: impotTaux} : {};
   const ecrire = payload => id
     ? sb.from('employes_rh').update(payload).eq('id',id).select().single()
     : sb.from('employes_rh').insert(payload).select().single();
   // Le taux de retenue est la dernière colonne ajoutée : si seule celle-ci manque, on garde tout le reste
-  let {data:savedRow, error} = await ecrire({...dataBase, ...dataNouveaux, carte_impot_taux: impotTaux});
+  let {data:savedRow, error} = await ecrire({...dataBase, ...dataNouveaux, ...tauxCol});
   let nouveauxChampsNonEnregistres = false, tauxNonEnregistre = false;
   if(error && migrationEmployeAbsente(error.message)){
     ({data:savedRow, error} = await ecrire({...dataBase, ...dataNouveaux}));
@@ -25345,6 +25432,13 @@ async function saveEmployeCore(id){
   }
   if(error){ showToast('Erreur: '+error.message, 'error'); reactiver(); return; }
   const employeId = savedRow?.id||id;
+  let avertissementPrive = null;
+  if(rhMode==='table' && rhPrive){
+    const ligne = {employe_id: employeId, updated_at: new Date().toISOString(), updated_by: (currentUser&&currentUser.email)||null};
+    RH_CHAMPS_PRIVES.forEach(k=>{ const v = rhPrive[k]; ligne[k] = (v===''||v===undefined) ? null : v; });
+    const {error:pvErr} = await sb.from('employes_rh_prive').upsert(ligne, {onConflict:'employe_id'});
+    if(pvErr) avertissementPrive = "L'IBAN, la carte d'impôt, le CNS et la carte d'identité n'ont pas pu être enregistrés : "+pvErr.message;
+  }
 
   // Anniversaire visible par l'équipe (colonne ajoutée par anniversaires-equipe.sql ; la case n'existe que si la colonne existe)
   // Pays de résidence (colonne ajoutée par employes-pays-residence.sql ; le champ n'existe que si la colonne existe)
@@ -25409,6 +25503,7 @@ async function saveEmployeCore(id){
   if(nouveauxChampsNonEnregistres) showToast("⚠ Les nouveaux champs (carte d'identité, IBAN/BIC, véhicule…) ne sont pas enregistrés : exécutez d'abord « migration-employes-fiche-complete.sql » dans Supabase.", 'error');
   if(tauxNonEnregistre) showToast("⚠ Le taux de retenue n'est pas enregistré : exécutez à nouveau « migration-employes-fiche-complete.sql » dans Supabase.", 'error');
   if(avertissementRem) showToast('⚠ '+avertissementRem, 'error');
+  if(avertissementPrive) showToast('⚠ '+avertissementPrive, 'error');
   closeModal();
   renderEmployesRH();
 }
@@ -25416,6 +25511,7 @@ async function saveEmployeCore(id){
 async function editEmployeById(employeId){
   const {data:e} = await sb.from('employes_rh').select('*').eq('id',employeId).single();
   if(!e){ showToast("Employé introuvable", 'error'); return; }
+  await rhAvecPrive(e);
   openEmployeModal(e);
 }
 
@@ -25450,7 +25546,7 @@ async function openEmployeDetail(employeId){
   let emp = _employesRH.find(e=>e.id===employeId);
   if(!emp){
     const {data} = await sb.from('employes_rh').select('*').eq('id',employeId).single();
-    emp = data;
+    emp = data ? await rhAvecPrive(data) : data;
   }
   if(!emp){ showToast("Employé introuvable", 'error'); return; }
   const {data:anexos} = await sb.from('anexos_employe').select('*').eq('employe_id',employeId).order('created_at',{ascending:false});
@@ -25535,8 +25631,8 @@ async function openEmployeDetail(employeId){
         ('anniversaire_visible' in emp ? profileRow("Anniversaire affiché à l'équipe", emp.anniversaire_visible===false?'Non':'Oui') : '') +
         profileRow('État civil', emp.etat_civil) +
         profileRow('Enfants à charge', emp.nombre_enfants_charge??0) +
-        profileRow('Matricule CNS', emp.matricule_cns, 'cns') +
-        profileRow("Carte d'identité", numEtValidite(emp.numero_carte_identite, emp.date_validite_carte_identite), 'identite', expiree(emp.date_validite_carte_identite)) +
+        (peutVoirRhComplet() ? profileRow('Matricule CNS', emp.matricule_cns, 'cns') +
+        profileRow("Carte d'identité", numEtValidite(emp.numero_carte_identite, emp.date_validite_carte_identite), 'identite', expiree(emp.date_validite_carte_identite)) : '') +
         profileRow('Permis de conduire', numEtValidite(emp.numero_permis_conduire, emp.date_validite_permis).replace(/^N° /,''), 'permis', expiree(emp.date_validite_permis))
       )}
       ${profileSection('Contrat et emploi',
@@ -25549,11 +25645,10 @@ async function openEmployeDetail(employeId){
         profileRow('Certificats / formations', '', 'certificat')
       )}
       ${remEtat==='masquee' ? '' : profileSection('<i class="ti ti-lock" style="font-size:13px"></i> Rémunération <span style="font-weight:600;color:var(--orange);text-transform:none;letter-spacing:0;margin-left:6px">confidentiel</span>', remRows)}
-      ${profileSection('Coordonnées bancaires',
+      ${!peutVoirRhComplet() ? RH_NOTE_RESERVE : profileSection('Coordonnées bancaires',
         profileRow('IBAN', empIban(emp), 'rib') +
         profileRow('BIC', emp.bic)
-      )}
-      ${profileSection("Carte d'impôt",
+      ) + profileSection("Carte d'impôt",
         profileRow('Référence', empImpotRef(emp), 'carte_impot') +
         profileRow("Classe d'impôt", emp.carte_impot_classe ? 'Classe '+emp.carte_impot_classe : (emp.carte_impot_taux!=null ? 'Sans classe' : '')) +
         profileRow('Taux de retenue', fmtTauxImpot(emp.carte_impot_taux))
@@ -25562,7 +25657,7 @@ async function openEmployeDetail(employeId){
         profileRow("Visite médicale valable jusqu'au", fmtDate(emp.visite_medicale_valable_jusquau), 'visite_medicale', expiree(emp.visite_medicale_valable_jusquau)) +
         profileRow('Observations', emp.visite_medicale_observations)
       )}
-      ${peutVoirSalaires() ? carteSectionFiche(emp) : ''}
+      ${peutVoirModuleRH() ? carteSectionFiche(emp) : ''}
       ${profileSection('Véhicule',
         profileRow('Véhicule attribué', TYPES_VEHICULE[emp.vehicule_type]||'Aucun') +
         (emp.vehicule_type ? profileRow("Plaque d'immatriculation", emp.vehicule_plaque) + profileRow('Observations', emp.vehicule_observations) : '')
@@ -25635,7 +25730,7 @@ async function openEmployeDetail(employeId){
       </div>
     </div>
   </div></div>`);
-  if(peutVoirSalaires()) carteRemplirFiche(emp);        // section « Carte d'habilitation » : chargée à part, sans ralentir l'ouverture de la fiche
+  if(peutVoirModuleRH()) carteRemplirFiche(emp);        // section « Carte d'habilitation » : chargée à part, sans ralentir l'ouverture de la fiche
 }
 
 async function uploadAnnexesEmploye(files, employeId){
@@ -27527,6 +27622,7 @@ async function openInterventionDetail(interventionId){
       heuresPointees = (pics||[]).reduce((a,p)=>a+(parseFloat(p.heures)||0),0);
       const couts = await chargerCoutsHoraires();      // seulement pour qui voit les salaires
       if(couts.etat==='ok'){ const r = coutDesPicages(pics||[], couts.parPt); coutMOInterv = r.cout; heuresSansCoutInterv = r.heuresSansCout; }
+      else if(couts.etat==='agrege'){ const r = await coutPicagesAgrege(pics||[], null); if(r){ coutMOInterv = r.total.cout; heuresSansCoutInterv = r.total.heuresSansCout; } }
     }
   }catch(e){ /* système de pointages indisponible */ }
   // Lignes propres (sans devis lié) : référence du % facturé ; illisibles ⇒ « — » (jamais un faux état)
@@ -27864,12 +27960,12 @@ async function renderUtilisateurs(){
     <div class="card">
       <div class="table-wrap" style="overflow-x:auto;-webkit-overflow-scrolling:touch">
         <table data-tri="oui" data-export="utilisateurs">
-          <thead><tr><th>Nom</th><th>Prénom</th><th>Email</th><th>Rôle</th><th>Salaires</th><th>Actif</th><th>Actions</th></tr></thead>
+          <thead><tr><th>Nom</th><th>Prénom</th><th>Email</th><th>Rôle</th><th>${rhNiveauxOk(users) ? 'Données RH' : 'Salaires'}</th><th>Actif</th><th>Actions</th></tr></thead>
           <tbody>
             ${users.map(r=>`<tr data-sel-id="${r.id}">
               <td><strong>${escHtml(String(r.nom||'').toLocaleUpperCase('fr'))}</strong></td><td>${escHtml(r.prenom)}</td><td>${escHtml(r.email)}</td>
               <td><span class="badge badge-envoyee">${ROLES[r.role]||r.role}</span></td>
-              <td>${r.role==='admin' ? '<span class="text-muted text-sm">toujours</span>' : (r.acces_salaires===true ? '<span class="badge badge-oui">Autorisé</span>' : '<span class="text-muted text-sm">—</span>')}</td>
+              <td>${rhNiveauxOk(users) ? rhBadgeNiveau(r) : r.role==='admin' ? '<span class="text-muted text-sm">toujours</span>' : (r.acces_salaires===true ? '<span class="badge badge-oui">Autorisé</span>' : '<span class="text-muted text-sm">—</span>')}</td>
               <td><span class="badge badge-${r.actif?'oui':'non'}">${r.actif?'Actif':'Inactif'}</span></td>
               <td style="white-space:nowrap"><button class="btn btn-secondary btn-sm" onclick='openUserModal(${attrJson(r)})'><i class="ti ti-edit"></i></button>
                 ${(currentUser && String(currentUser.id)===String(r.id)) ? '' : `<button class="btn btn-secondary btn-sm umdp-btn" title="Mot de passe : créer le compte de connexion ou réinitialiser" aria-label="Mot de passe de ${escHtml(nomPers(r)||r.email||'')}" onclick="umdpOuvrir('${escHtml(String(r.id))}')"><i class="ti ti-key"></i></button>`}
@@ -27881,6 +27977,10 @@ async function renderUtilisateurs(){
     </div>`;
 }
 
+// Niveaux d'accès RH (colonne acces_rh_complet créée par migration-rh-donnees-sensibles.sql)
+const rhNiveauxOk = users => !!(currentUser && currentUser._rh) || (users||[]).some(u=>u && 'acces_rh_complet' in u);
+const rhNiveau = r => (r && r.acces_rh_complet===true) ? 'complet' : (r && r.acces_salaires===true) ? 'salaires' : 'aucun';
+const rhBadgeNiveau = r => ({complet:'<span class="badge badge-oui">Complet</span>', salaires:'<span class="badge badge-envoyee">Salaires</span>', aucun:'<span class="text-muted text-sm">—</span>'})[rhNiveau(r)];
 function openUserModal(r=null){
   showModal(`<div class="modal-overlay"><div class="modal">
     <div class="modal-header"><h3>${r?'Modifier utilisateur':'Nouvel utilisateur'}</h3><button class="modal-close" onclick="closeModal()"><i class="ti ti-x"></i></button></div>
@@ -27903,13 +28003,20 @@ function openUserModal(r=null){
             <option value="0" ${r?.actif===false?'selected':''}>Non</option>
           </select>
         </div>
-        <div class="form-group full"><label class="field-label"><i class="ti ti-lock"></i> Accès aux salaires</label>
+        ${(currentUser && currentUser._rh) ? `<div class="form-group full"><label class="field-label" for="u-rh"><i class="ti ti-lock"></i> Données RH</label>
+          <select id="u-rh"${peutVoirRhComplet() ? '' : ' disabled'}>
+            <option value="aucun" ${rhNiveau(r)==='aucun'?'selected':''}>Aucune — ni salaires, ni IBAN</option>
+            <option value="salaires" ${rhNiveau(r)==='salaires'?'selected':''}>Salaires seulement (rémunération, coût horaire)</option>
+            <option value="complet" ${rhNiveau(r)==='complet'?'selected':''}>Complet — salaires, IBAN, carte d'impôt, CNS, carte d'identité</option>
+          </select>
+          <span style="font-size:11px;color:var(--gray-5)">${peutVoirRhComplet() ? "Sans ce droit, la personne voit les employés (noms, contacts, formations) et la marge des chantiers, mais pas les données sensibles." : "Seule une personne ayant l'accès RH complet peut modifier ce choix."}</span>
+        </div>` : `<div class="form-group full"><label class="field-label"><i class="ti ti-lock"></i> Accès aux salaires</label>
           <select id="u-salaires">
             <option value="0" ${r?.acces_salaires!==true?'selected':''}>Non</option>
             <option value="1" ${r?.acces_salaires===true?'selected':''}>Oui — peut voir le module Employés et la rémunération</option>
           </select>
           <span style="font-size:11px;color:var(--gray-5)">Les administrateurs y ont toujours accès. « Oui » donne accès au module Employés (dossiers du personnel) et à la rémunération ; le reste de l'administration reste réservé aux administrateurs.</span>
-        </div>
+        </div>`}
       </div>
       <div class="form-actions">
         <button class="btn btn-secondary" onclick="closeModal()">Annuler</button>
@@ -27925,17 +28032,24 @@ async function saveUser(id){
   const data={prenom,nom,email,role:el('u-role').value,actif:el('u-actif').value==='1'};
   if(id && currentUser && id===currentUser.id && (!data.actif || data.role!=='admin') &&
      !confirm("Vous modifiez votre propre fiche : vous allez perdre l'accès administrateur (ou l'accès tout court). Continuer ?")) return;
-  const donneesAvecSalaires = {...data, acces_salaires: el('u-salaires').value==='1'};
+  const selRh = el('u-rh');
+  const donneesAvecSalaires = selRh
+    ? (selRh.disabled ? {...data} : {...data, acces_salaires: selRh.value==='salaires', acces_rh_complet: selRh.value==='complet'})
+    : {...data, acces_salaires: el('u-salaires').value==='1'};
   const ecrire = d => id ? sb.from('utilisateurs').update(d).eq('id',id) : sb.from('utilisateurs').insert(d);
   let {error} = await ecrire(donneesAvecSalaires);
   let salairesNonEnregistre = false;
-  if(error && /acces_salaires/i.test(error.message||'')){
+  if(error && /acces_salaires|acces_rh_complet/i.test(error.message||'')){
     // Colonne pas encore créée (migration-employes-fiche-complete.sql) : on enregistre le reste
     ({error} = await ecrire(data));
     salairesNonEnregistre = !error && donneesAvecSalaires.acces_salaires;
   }
   if(error){ showToast('Erreur: '+error.message,'error'); return; }
-  if(currentUser && id===currentUser.id && !salairesNonEnregistre) currentUser.acces_salaires = donneesAvecSalaires.acces_salaires;
+  if(currentUser && id===currentUser.id && !salairesNonEnregistre && 'acces_salaires' in donneesAvecSalaires){
+    currentUser.acces_salaires = donneesAvecSalaires.acces_salaires;
+    if('acces_rh_complet' in donneesAvecSalaires) currentUser.acces_rh_complet = donneesAvecSalaires.acces_rh_complet;
+    currentUser._rh = await rhChargerAcces();
+  }
   showToast(id?'Utilisateur mis à jour':'Utilisateur créé');
   if(salairesNonEnregistre) showToast("⚠ « Accès aux salaires » n'est pas enregistré : exécutez d'abord « migration-employes-fiche-complete.sql » dans Supabase.", 'error');
   closeModal(); renderUtilisateurs();
