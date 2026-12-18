@@ -2,7 +2,7 @@
 <html lang="fr" spellcheck="true">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-18-71f76d4"/>
+<meta name="lyneo-build" content="BUILD:2026-12-18-3bc0653"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -3181,7 +3181,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-18-71f76d4';
+const APP_BUILD = 'BUILD:2026-12-18-3bc0653';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -10126,6 +10126,7 @@ async function savePO(marquerEnvoyee){
     numero:num, chantier_id, fournisseur_id, cree_par:currentUser.id,
     ...achatIntervPayload('po', null),
     ...(_poRecOk ? {receptionnaire_id: poRecValeur()} : {}),
+    ...(_poModeOk ? {mode_livraison: poModeValeur()} : {}),
 
     observations:el('po-obs').value
   }).select().single();
@@ -10165,13 +10166,28 @@ async function poRecEmployes(){
   _poRecEmps = (r.data||[]);
   return _poRecEmps;
 }
-async function poRecChampHtml(valeur){
+// 18/12 : livraison sur le chantier (défaut) ou enlèvement au comptoir par un salarié (colonne mode_livraison — migration-bc-mode-livraison.sql)
+let _poModeOk = null;
+async function poModeDetecter(){
+  if(_poModeOk !== true){ try{ const t = await sb.from('purchase_orders_lyneo').select('mode_livraison').limit(1); _poModeOk = !t.error; }catch(e){ _poModeOk = false; } }
+  return _poModeOk;
+}
+const poEstComptoir = po => !!po && po.mode_livraison === 'comptoir';
+async function poModeChampHtml(mode){
+  const ok = await poModeDetecter(), c = mode === 'comptoir';
+  return '<div class="form-group"><label class="field-label" for="po-mode">Livraison</label>'
+    + '<select id="po-mode" data-ordre="fixe"'+(ok?'':' disabled')+'><option value="chantier"'+(c?'':' selected')+'>Livraison sur le chantier</option><option value="comptoir"'+(c?' selected':'')+'>Enlèvement au comptoir (un salarié va chercher)</option></select>'
+    + (ok ? '' : '<div class="po-mode-sql" style="font-size:11.5px;color:var(--orange);margin-top:3px">Enlèvement au comptoir indisponible : exécutez « migration-bc-mode-livraison.sql » dans Supabase.</div>') + '</div>';
+}
+const poModeValeur = () => { const s = el('po-mode'); return (s && !s.disabled && s.value === 'comptoir') ? 'comptoir' : 'chantier'; };
+async function poRecChampHtml(valeur, mode){
+  const champMode = await poModeChampHtml(mode);
   const ok = await poRecDetecter();
   const emps = ok ? await poRecEmployes() : [];
   const v = valeur == null ? '' : String(valeur);
   const opts = emps.filter(e=>e.actif!==false || String(e.id)===v).sort((a,b)=>nomPers(a).localeCompare(nomPers(b),'fr'))
     .map(e=>'<option value="'+escHtml(String(e.id))+'"'+(String(e.id)===v?' selected':'')+'>'+escHtml(nomPers(e))+(e.actif===false?' (inactif)':'')+'</option>').join('');
-  return '<div class="form-group"><label class="field-label" for="po-recept">Réceptionné par <span style="font-weight:400;text-transform:none">(salarié — sur le PDF, et en copie de l\'e-mail)</span></label>'
+  return champMode + '<div class="form-group"><label class="field-label" for="po-recept">Réceptionné / retiré par <span style="font-weight:400;text-transform:none">(salarié — sur le PDF, et en copie de l\'e-mail)</span></label>'
     + '<select id="po-recept" data-ordre="fixe" data-recherche="oui" data-rech-label="Réceptionné par : tapez une partie du nom"'+(ok?'':' disabled')+'><option value="">— Personne désignée —</option>'+opts+'</select>'
     + (ok ? '' : '<div class="po-recept-sql" style="font-size:11.5px;color:var(--orange);margin-top:3px">Indisponible : exécutez « migration-bc-receptionnaire.sql » dans Supabase.</div>') + '</div>';
 }
@@ -10279,11 +10295,12 @@ async function openPODetail(poId){
       <div class="info-grid">
         <div class="info-item"><label>Fournisseur</label><span><strong>${escHtml(four?.nom||'—')}</strong></span></div>
         <div class="info-item"><label>Chantier</label><span id="po-det-chantier">${escHtml(libChantierAchat(chant))||'—'}</span></div>
-        ${po.receptionnaire_id ? '<div class="info-item"><label>Réceptionné par</label><span id="po-det-recept">'+escHtml(recept ? libReceptionnaire(recept) : '—')+'</span></div>' : ''}
+        ${po.receptionnaire_id ? '<div class="info-item"><label>'+(poEstComptoir(po)?'Retiré au comptoir par':'Réceptionné par')+'</label><span id="po-det-recept">'+escHtml(recept ? libReceptionnaire(recept) : '—')+'</span></div>' : ''}
         ${refIntPO ? `<div class="info-item"><label>Intervention SAV</label><span style="font-weight:600;color:var(--blue)">${escHtml(refIntPO)}</span></div>` : ''}
         <div class="info-item"><label>Client</label><span>${escHtml(chant?.client||po.chantiers?.client||'—')}</span></div>
         <div class="info-item"><label>Date commande</label><span>${fmtDate(po.date_creation)}</span></div>
-        <div class="info-item"><label>Livraison souhaitée</label><span>${fmtDate(po.date_livraison_souhaitee)}</span></div>
+        <div class="info-item"><label>${poEstComptoir(po)?'Retrait souhaité':'Livraison souhaitée'}</label><span>${fmtDate(po.date_livraison_souhaitee)}</span></div>
+        ${poEstComptoir(po) ? '<div class="info-item"><label>Livraison</label><span id="po-det-mode"><i class="ti ti-building-store"></i> Enlèvement au comptoir</span></div>' : ''}
         <div class="info-item"><label>Envoyée le</label><span>${po.envoye_le?fmtDate(po.envoye_le):'Non encore envoyée'}</span></div>
       </div>
       ${etapePO?`<div class="alert alert-info po-etape" style="margin-bottom:16px"><i class="ti ti-arrow-right"></i>${etapePO}</div>`:''}
@@ -10431,6 +10448,7 @@ async function envpoLigneChantier(po, ch){
       }
     }
   }catch(e){}
+  if(poEstComptoir(po)) return (lib ? 'Chantier : ' + lib + ' — ' : '') + (lib ? 'enlèvement au comptoir' : 'Enlèvement au comptoir') + ' (pas de livraison).';
   if(!lib && !adr) return '';
   return (lib ? 'Chantier : ' + lib : '') + (adr ? (lib ? ' — livraison : ' : 'Livraison : ') + adr : '') + '.';
 }
@@ -10441,12 +10459,12 @@ async function envoyerPOParEmail(poId){
   const dest = [(fournisseur && fournisseur.email) || '', EMAIL_RE.test(mailRecept) ? mailRecept : ''].filter(Boolean).join('; ');
   const sujet = `Bon de commande ${po.numero} — LYNEO`;
   const ligneChantier = await envpoLigneChantier(po, chantier);
-  const ligneRecept = recept ? 'Réception de la livraison : ' + libReceptionnaire(recept) + '.' : '';
+  const ligneRecept = recept ? (poEstComptoir(po) ? 'Retrait au comptoir par : ' : 'Réception de la livraison : ') + libReceptionnaire(recept) + '.' : '';
   const corps = `Bonjour,
 
 Veuillez trouver ci-joint notre bon de commande ${po.numero}.${ligneChantier ? '\n' + ligneChantier : ''}${ligneRecept ? '\n' + ligneRecept : ''}
 
-Merci de bien vouloir nous confirmer la bonne réception de cette commande.
+${poEstComptoir(po) ? 'Merci de bien vouloir nous confirmer la bonne réception de cette commande et de nous prévenir dès qu\'elle est prête au comptoir.' : 'Merci de bien vouloir nous confirmer la bonne réception de cette commande.'}
 
 ${signatureEmail()}`;
   const mon = _envPO = {poId, pdf:null, erreur:null, pret:null};
@@ -11671,13 +11689,18 @@ function libRefAchat(chantier, refInt){
 // 30/11 : « Réceptionné par » : nom + GSM professionnel du salarié
 const libReceptionnaire = e => e ? (nomPers(e) + (String(e.telephone_pro||'').trim() ? ' · GSM ' + String(e.telephone_pro).trim() : '')) : '';
 // Configuration du PDF d'un bon de commande (fonction pure : sert aussi à l'exemple de la page Documents)
+// 18/12 : « Merci de mentionner notre référence LYO260088 et le chantier P00017 - Delhaize Bourbon sur votre facture. »
+function poLigneConditions(po, chantier, refInt){
+  const sav = estNumeroSav(chantier) && String(refInt||'').trim(), lib = chantier ? libRefAchat(chantier, refInt) : '';
+  return lib && lib !== '—' ? `Merci de mentionner notre référence ${po.numero} et ${sav ? "l'intervention" : 'le chantier'} ${lib} sur votre facture.` : `Merci de mentionner notre référence ${po.numero} sur votre facture.`;
+}
 function configPdfPO(po, lignes, fournisseur, chantier, refInt, recept){
   return {
     docType: 'BON DE COMMANDE',
     dates: [
       {label:'N° Commande', value: po.numero},
       {label:'Date', value: fmtDate(po.date_creation)},
-      {label:'Livraison souhaitée', value: fmtDate(po.date_livraison_souhaitee)||'—'}
+      {label: poEstComptoir(po) ? 'Retrait souhaité' : 'Livraison souhaitée', value: fmtDate(po.date_livraison_souhaitee)||'—'}
     ],
     boxes: [
       {label:'Émetteur', lines:LyneoPDF.emetteurLignes()},
@@ -11685,7 +11708,8 @@ function configPdfPO(po, lignes, fournisseur, chantier, refInt, recept){
     ],
     refRow: [
       {label: estNumeroSav(chantier) && refInt ? 'Intervention SAV' : 'Chantier', value: libRefAchat(chantier, refInt)},
-      ...(recept ? [{label:'Réceptionné par', value: libReceptionnaire(recept)}] : []),
+      ...(poEstComptoir(po) ? [{label:'Livraison', value:'Enlèvement au comptoir'}] : []),
+      ...(recept ? [{label: poEstComptoir(po) ? 'Retiré par' : 'Réceptionné par', value: libReceptionnaire(recept)}] : []),
       {label:'Conditions de paiement', value: fournisseur?.conditions_paiement||'30 jours'}
     ],
     sectionTitle: 'Détail de la commande',
@@ -11707,7 +11731,7 @@ function configPdfPO(po, lignes, fournisseur, chantier, refInt, recept){
       {label:'TOTAL TTC', value: fmt(po.total_ttc), bold:true}
     ],
     notesBlock: po.observations ? {title:'Observations', text: po.observations} : null,
-    paymentBlock: {title:'Conditions', lines:[`Merci de mentionner notre référence ${po.numero} sur votre facture.`]}
+    paymentBlock: {title:'Conditions', lines:[poLigneConditions(po, chantier, refInt)]}
   };
 }
 
@@ -32340,7 +32364,7 @@ async function openEditPO(poId){
     if(chPo) chantsPo = [chPo, ...chantsPo];
   }
   const interne = await poPeutCentresInternes();
-  const champRecept = await poRecChampHtml(po.receptionnaire_id);
+  const champRecept = await poRecChampHtml(po.receptionnaire_id, po.mode_livraison);
   await poFCCharger(true);
   window._poCentresListe = chantsPo;
   const chantsOpts = cfGroupesAchat(poCentresPermis(chantsPo, interne, po.chantier_id, po.fournisseur_id), po.chantier_id, {statut:true});
@@ -32439,6 +32463,7 @@ async function saveEditPO(poId){
     chantier_id, fournisseur_id,
     ...achatIntervPayload('po', window._poEdit||null),
     ...(_poRecOk ? {receptionnaire_id: poRecValeur()} : {}),
+    ...(_poModeOk ? {mode_livraison: poModeValeur()} : {}),
     observations: el('po-obs').value
   };
   const libNouveau = (()=>{ const c = el('po-chantier'), i = el('po-intervention'); const t = x=>x && x.selectedOptions && x.selectedOptions[0] ? x.selectedOptions[0].textContent.trim() : '';
