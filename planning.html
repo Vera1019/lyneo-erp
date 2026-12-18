@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="fr">
 <head>
-<meta name="lyneo-build" content="BUILD:2026-12-17-a8cb91a">
+<meta name="lyneo-build" content="BUILD:2026-12-18-3158bd1">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LYNEO — Planning</title>
@@ -103,6 +103,13 @@ tr.pl-eq td{background:var(--blue-l);color:var(--blue-d);font-weight:800;font-si
   @page{size:A4 landscape;margin:8mm}}
 .pl-centre.pl-iv{margin-left:16px;padding:3px 6px;font-size:12px;border-style:dashed}
 .pl-centre.pl-iv .pl-cn{font-weight:700;color:#c2410c}
+.pl-emps{max-height:190px;overflow:auto;border:1px solid var(--g3);border-radius:6px;padding:6px 8px;display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:2px 10px}
+.pl-emps label{display:flex;gap:6px;align-items:center;font-weight:400;font-size:13px;margin:0}
+.pl-fiche{color:var(--blue-d)}
+#pl-fiches-print{display:none}
+@media print{body.impr-fiches > *:not(#pl-fiches-print){display:none!important} body.impr-fiches #pl-fiches-print{display:block!important}
+  .pl-fiche-print{page-break-after:always;padding:8mm} .pl-fiche-print:last-child{page-break-after:auto}}
+.pl-habil{font-size:10.5px;font-weight:700;color:#9A3412;background:#FFEDD5;border-radius:4px;padding:0 4px;white-space:nowrap}
 
 </style>
 </head>
@@ -116,7 +123,7 @@ tr.pl-eq td{background:var(--blue-l);color:var(--blue-d);font-weight:800;font-si
 <div class="toasts" id="toasts"></div>
 <script>
 'use strict';
-const BUILD_PLANNING = '2026-12-17-a8cb91a';
+const BUILD_PLANNING = '2026-12-18-3158bd1';
 // ── Bloc de session copié de l'ERP (index.html) : même compte, même stockage, mêmes onglets ──
 const SUPA_URL = 'https://uhqbdbxfpiinihfilcpe.supabase.co';
 const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVocWJkYnhmcGlpbmloZmlsY3BlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI1MzU4ODQsImV4cCI6MjA5ODExMTg4NH0.b7seaNoLiQH9N0JyUGJJTq4Uu87VDr3aC1q4PAjUNuE';
@@ -416,6 +423,9 @@ async function chargerReferentiel(){
   catch(e){ cs = await toutLire('chantiers_lyneo', 'id,numero,nom,statut,type_centre,client', q => q.order('numero')); }   // colonne code_pointages absente : HI / FORMATION / VISITEMEDICALE reconnus par leur numéro
   _pl.centres = cs; _rangs = null;
   // interventions SAV (SAV26xxx) : toutes, pour afficher les anciennes ; seules les ouvertes sont proposées
+  // habilitations importantes (électrique, PEMP, R19, échafaudage) : seulement quand / jusqu'à quand — rien d'autre des dossiers RH
+  _pl.habil = [];
+  try{ const r = await sb.rpc('planning_habilitations'); if(!r.error) _pl.habil = r.data || []; }catch(e){}
   _pl.ivOk = true;
   try{ _pl.ivs = await toutLire('interventions_sav', 'id,ref,statut,chantier_id,nom_site', q => q.order('ref', {ascending:false})); }
   catch(e){ _pl.ivs = []; _pl.ivOk = false; }
@@ -466,7 +476,9 @@ function avertissementsPersonne(empId){
   const jour = {};
   bs.forEach(b => { const iso = isoJ(new Date(b.debut)); (jour[iso] = jour[iso] || []).push(b);
     const ab = absencesDe(empId, iso); if(ab.length) ajout(b, (ab[0].nature || 'Absent') + ' ce jour-là' + (ab[0].partiel ? ' (demi-journée)' : ''));
-    if(_pl.feries[iso]) ajout(b, 'Jour férié : ' + _pl.feries[iso]); });
+    if(_pl.feries[iso]) ajout(b, 'Jour férié : ' + _pl.feries[iso]);
+    const g = genrePlanning(centreDe(b.chantier_id));
+    if(g === 'chantier' || g === 'sav') habilExpirees(empId, iso).forEach(h => ajout(b, `${h.formation} expirée le ${dateCourte(String(h.date_expiration).slice(0,10))} ${String(h.date_expiration).slice(0,4)}`)); });
   Object.keys(jour).forEach(iso => { const h = jour[iso].reduce((t,b)=>t+dureeH(b),0);
     if(h > CFG.limite_jour_h + 1e-9) jour[iso].forEach(b => ajout(b, `${fmtH(h)} prévues ce jour (limite ${fmtH(CFG.limite_jour_h)})`)); });
   // repos : les blocs à moins de 3 h d'écart forment une même journée de travail ; entre deux journées, au moins repos_min_h
@@ -481,6 +493,8 @@ function avertissementsPersonne(empId){
   }
   return par;
 }
+// habilitations expirées à une date donnée (avertissement seulement : le planning ne bloque rien)
+const habilExpirees = (empId, iso) => (_pl.habil||[]).filter(h => String(h.employe_id) === String(empId) && h.date_expiration && String(h.date_expiration).slice(0,10) < iso);
 function heuresSemaine(empId, lundi){
   const fin = plusJours(lundi, 7);
   return _pl.blocs.filter(b => String(b.employe_id) === String(empId) && isoJ(new Date(b.debut)) >= lundi && isoJ(new Date(b.debut)) < fin).reduce((t,b)=>t+dureeH(b),0);
@@ -521,7 +535,12 @@ async function demarrer(){
   await chargerConfig();
   try{ await chargerReferentiel(); }catch(e){ el('app').innerHTML = `<div class="carte al-rouge">Lecture impossible : ${escHtml(e.message||e)}</div>`; return; }
   window.addEventListener('hashchange', route);
-  document.addEventListener('keydown', e => { if(e.key === 'Escape'){ const v = document.querySelector('.voile'); if(v) v.remove(); } });
+  rtPInstaller();
+  document.addEventListener('keydown', e => { if(e.key === 'Escape'){ const v = document.querySelector('.voile'); if(v) v.remove(); }
+    if((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === 'z' || e.key === 'Z')){
+      const t = e.target, tag = t && t.tagName; if(tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable) || document.querySelector('.voile')) return;
+      if(!(location.hash || '#/').match(/^#\/?$/)) return;
+      e.preventDefault(); annulerDerniere(); } });
   route();
 }
 function nav(actif){
@@ -548,6 +567,7 @@ async function pagePlanning(){
     <button class="btn" id="pl-prec" title="Période précédente">◀</button>
     <button class="btn" id="pl-auj">Aujourd'hui</button>
     <button class="btn" id="pl-suiv" title="Période suivante">▶</button>
+    <input type="date" id="pl-date" title="Aller à la date" aria-label="Aller à la date" style="width:140px">
     <strong id="pl-titre" style="font-size:15px;margin:0 6px"></strong>
     <select id="pl-nb"><option value="7">Semaine</option><option value="14">2 semaines</option></select>
     <select id="pl-regroup"><option value="personne">Par personne</option><option value="chantier">Par chantier</option></select>
@@ -555,7 +575,8 @@ async function pagePlanning(){
     <input id="pl-q" placeholder="Chercher une personne, un chantier…" style="min-width:220px">
     <label class="aide" style="display:flex;gap:4px;align-items:center"><input type="checkbox" id="pl-we"> week-end</label>
     <span style="flex:1"></span>
-    ${_pl.peut ? `<button class="btn" id="pl-copier" title="Recopie les blocs de la semaine précédente sur la première semaine affichée">⧉ Copier la semaine précédente</button>` : ''}
+    ${_pl.peut ? `<button class="btn" id="pl-annuler" disabled title="Annuler la dernière action (Ctrl+Z)">↶ Annuler</button><button class="btn" id="pl-copier" title="Copier une semaine (la précédente vers celle-ci, ou celle-ci vers les suivantes)">⧉ Copier…</button>` : ''}
+    <button class="btn" id="pl-fiches" title="Planning de la semaine de chaque personne : image pour WhatsApp, ou PDF">📄 Fiches</button>
     <button class="btn" id="pl-imprimer" title="Imprimer ou enregistrer en PDF">🖨 Imprimer</button>
   </div>
   ${_pl.peut ? '' : `<div class="aide" id="pl-lecture" style="margin:-4px 0 8px">Lecture seule : seuls les planificateurs (Jonathan, Manuel, Christopher) et les administrateurs modifient le planning.</div>`}
@@ -576,7 +597,11 @@ async function pagePlanning(){
   el('pl-equipe').onchange = () => { _pl.equipe = el('pl-equipe').value; dessiner(); };
   el('pl-we').onchange = () => { _pl.weekend = el('pl-we').checked; memoVue(); dessiner(); };
   let tm = null; el('pl-q').oninput = () => { clearTimeout(tm); tm = setTimeout(()=>{ _pl.q = el('pl-q').value; dessiner(); }, 200); };
-  if(el('pl-copier')) el('pl-copier').onclick = copierSemainePrecedente;
+  if(el('pl-copier')) el('pl-copier').onclick = dialogueCopier;
+  if(el('pl-annuler')) el('pl-annuler').onclick = annulerDerniere;
+  el('pl-fiches').onclick = () => { const vis = personnesVisibles().map(e => String(e.id)); const sel = vis.filter(id => _pl.sel.has(id)); dialogueFiches(sel.length ? sel : vis); };
+  el('pl-date').onchange = () => { const v = el('pl-date').value; if(/^\d{4}-\d{2}-\d{2}$/.test(v)){ _pl.debut = lundiDe(v); rafraichir(); } };
+  majBoutonAnnuler();
   el('pl-imprimer').onclick = () => window.print();
   await rafraichir();
 }
@@ -598,6 +623,7 @@ function personnesVisibles(){
 function dessiner(){
   const fin = plusJours(_pl.debut, _pl.nbJours - 1);
   el('pl-titre').textContent = `du ${dateCourte(_pl.debut)} au ${dateCourte(fin)} ${fin.slice(0,4)}`;
+  if(el('pl-date') && document.activeElement !== el('pl-date')) el('pl-date').value = _pl.debut;
   el('pl-abs-zone').innerHTML = _pl.sqlOk && !_pl.absOk ? `<div class="aide al-orange" style="padding:6px 10px;border-radius:6px;margin-bottom:8px" id="pl-abs-ko">Congés et absences illisibles : ils n'apparaissent pas ci-dessous.</div>` : '';
   if(_pl.regroup === 'chantier') dessinerParChantier(); else dessinerParPersonne();
   dessinerCote();
@@ -628,7 +654,7 @@ function dessinerParPersonne(){
     const r = resDe(e.id) || {}, eq = (r.equipe||'').trim() || 'Sans équipe';
     if(eq !== eqPrec){ html += `<tr class="pl-eq"><td colspan="${jours.length+2}">${escHtml(eq)}</td></tr>`; eqPrec = eq; }
     const av = avertissementsPersonne(e.id), ht = horaireType(e.id);
-    html += `<tr data-e="${escHtml(e.id)}"><td class="pl-p">${_pl.peut ? `<input type="checkbox" class="pl-chk" data-e="${escHtml(e.id)}" ${_pl.sel.has(String(e.id))?'checked':''}> ` : ''}<span class="pl-nom">${escHtml(nomEmp(e))}</span><div class="aide">${ht.debut}–${ht.fin}</div></td>`;
+    html += `<tr data-e="${escHtml(e.id)}"><td class="pl-p">${_pl.peut ? `<input type="checkbox" class="pl-chk" data-e="${escHtml(e.id)}" ${_pl.sel.has(String(e.id))?'checked':''}> ` : ''}<span class="pl-nom">${escHtml(nomEmp(e))}</span>${(() => { const hx = habilExpirees(e.id, isoJ(new Date()) < _pl.debut ? _pl.debut : isoJ(new Date())); return hx.length ? ` <span class="pl-habil" title="${escHtml(hx.map(h => h.formation + ' expirée le ' + String(h.date_expiration).slice(0,10).split('-').reverse().join('/')).join('\n'))}">⚠ habilitation</span>` : ''; })()}<div class="aide">${ht.debut}–${ht.fin} · <a href="#" class="pl-fiche" data-e="${escHtml(e.id)}" title="Planning de la semaine de cette personne (image / PDF)">fiche</a></div></td>`;
     jours.forEach(iso => {
       const bs = blocsDe(e.id, iso), ab = absencesDe(e.id, iso), h = bs.reduce((t,b)=>t+dureeH(b),0);
       const wd = jourDe(iso).getDay();
@@ -689,6 +715,7 @@ function dessinerCote(){
 
 // ── interactions ──
 function brancherGrille(){
+  document.querySelectorAll('#pl-table .pl-fiche').forEach(a => a.addEventListener('click', ev => { ev.preventDefault(); dialogueFiches([a.dataset.e]); }));
   document.querySelectorAll('#pl-table .pl-chk').forEach(c => c.addEventListener('change', () => { const id = c.dataset.e; if(c.checked) _pl.sel.add(id); else _pl.sel.delete(id);
     const n = el('pl-nbsel'); if(n) n.textContent = _pl.sel.size ? `· ${_pl.sel.size} cochée(s)` : ''; }));
   document.querySelectorAll('#pl-table .pl-bloc').forEach(d => {
@@ -717,6 +744,61 @@ const MSG_COL_IV = 'pour choisir l\'intervention SAV, exécutez à nouveau migra
 function chevauche(empId, debut, fin, sauf){
   return _pl.blocs.find(b => String(b.employe_id) === String(empId) && String(b.id) !== String(sauf||'') && new Date(b.debut) < fin && new Date(b.fin) > debut) || null;
 }
+// Annuler (Ctrl+Z) : chaque action de l'utilisateur garde de quoi revenir en arrière (créations, modifications, suppressions de CETTE session)
+let _annul = [], _txn = null;
+const CHAMPS_BLOC = ['employe_id','chantier_id','intervention_id','debut','fin','pause_min','libelle','note'];
+const champsDe = b => { const o = {}; CHAMPS_BLOC.forEach(k => { if(b[k] !== undefined) o[k] = b[k]; }); return o; };
+function noter(op){ if(_txn) _txn.ops.push(op); }
+// ── actualisation instantanée entre collègues (canal Realtime partagé avec l'ERP : seulement le nom des tables, aucune donnée) ──
+const _rtP = {ch:null, t:null, essais:0, der:0};
+function rtPInstaller(){
+  try{ if(typeof sb.channel !== 'function') return;
+    _rtP.ch = sb.channel('lyneo-erp-maj', {config:{broadcast:{self:false}}});
+    _rtP.ch.on('broadcast', {event:'maj'}, m => { const p = (m && m.payload) || {}, t = p.t || [];
+      if(t.some(x => /^(planning_|employes_rh$|chantiers_lyneo$|interventions_sav$|conges$|formations_)/.test(x))) rtPPlanifier(p.u); }).subscribe();
+  }catch(e){ _rtP.ch = null; }
+}
+function rtPDiffuser(tables){ try{ if(_rtP.ch) _rtP.ch.send({type:'broadcast', event:'maj', payload:{t:tables, u:currentUser ? [currentUser.prenom, currentUser.nom].filter(Boolean).join(' ') : ''}}); }catch(e){} }
+function rtPPlanifier(qui){
+  clearTimeout(_rtP.t);
+  _rtP.t = setTimeout(async () => {
+    const a = document.activeElement, saisie = a && (['INPUT','TEXTAREA','SELECT'].includes(a.tagName)) && a.type !== 'checkbox';
+    if(document.querySelector('.voile') || saisie || document.hidden){ if(++_rtP.essais < 60) rtPPlanifier(qui); return; }
+    _rtP.essais = 0;
+    if(!(location.hash || '#/').match(/^#\/?$/)) return;
+    await rafraichir();
+    if(qui && Date.now() - _rtP.der > 15000){ _rtP.der = Date.now(); showToast('Planning mis à jour : modification de ' + qui, 'success', 2500); }
+  }, 1200);
+}
+async function act(label, fn){
+  const prec = _txn; if(prec) return fn();          // déjà dans une action : on y ajoute
+  _txn = {label, ops:[]};
+  try{ return await fn(); }
+  finally { const t = _txn; _txn = null; if(t.ops.length){ _annul.push(t); if(_annul.length > 30) _annul.shift(); rtPDiffuser(['planning_blocs']); } majBoutonAnnuler(); }
+}
+function majBoutonAnnuler(){ const bt = el('pl-annuler'); if(!bt) return; const d = _annul[_annul.length-1];
+  bt.disabled = !d; bt.title = d ? `Annuler : ${d.label} (Ctrl+Z)` : 'Rien à annuler'; }
+async function annulerDerniere(){
+  if(!_pl.peut) return;
+  const t = _annul.pop(); majBoutonAnnuler();
+  if(!t){ showToast('Rien à annuler.', 'warn'); return; }
+  let ok = 0; const ko = [];
+  for(const op of t.ops.slice().reverse()){
+    if(op.t === 'create'){
+      const {data, error} = await sb.from('planning_blocs').delete().eq('id', op.id).select('id');
+      if(error) ko.push(messageErreur(error)); else { _pl.blocs = _pl.blocs.filter(x => String(x.id) !== String(op.id)); if(data && data.length) ok++; }
+    } else if(op.t === 'update'){
+      const {data, error} = await sb.from('planning_blocs').update(op.avant).eq('id', op.id).select('*');
+      if(error) ko.push(messageErreur(error, op.avant.employe_id)); else if(data && data[0]){ const b = _pl.blocs.find(x => String(x.id) === String(op.id)); if(b) Object.assign(b, data[0]); else _pl.blocs.push(data[0]); ok++; }
+    } else if(op.t === 'delete'){
+      const {data, error} = await sb.from('planning_blocs').insert(op.row).select('*');
+      if(error) ko.push(messageErreur(error, op.row.employe_id)); else if(data && data[0]){ _pl.blocs.push(data[0]); ok++; }
+    }
+  }
+  dessiner(); rtPDiffuser(['planning_blocs']);
+  if(ko.length) showToast(`Annulation partielle de « ${t.label} » : ${ko.slice(0,2).join(' ; ')}`, 'error', 9000);
+  else showToast(`Annulé : ${t.label}.`);
+}
 async function creerBlocs(lignes){
   let ok = 0; const refus = [];
   for(const l of lignes){
@@ -726,7 +808,7 @@ async function creerBlocs(lignes){
     const {data, error} = await sb.from('planning_blocs').insert({employe_id:l.employe_id, chantier_id:l.chantier_id||null, debut:l.debut.toISOString(), fin:l.fin.toISOString(), ...(l.intervention_id ? {intervention_id:l.intervention_id} : {}),
       pause_min:l.pause_min||0, libelle:l.libelle||null, note:l.note||null}).select('*');
     if(error){ refus.push(`${nomEmp(empDe(l.employe_id))} : ${messageErreur(error, l.employe_id)}`); continue; }
-    if(data && data[0]) _pl.blocs.push(data[0]); ok++;
+    if(data && data[0]){ _pl.blocs.push(data[0]); noter({t:'create', id:data[0].id}); } ok++;
   }
   return {ok, refus};
 }
@@ -734,7 +816,8 @@ function annoncer(r, quoi){
   if(r.refus.length) showToast(`${r.ok ? r.ok + ' ' + quoi + ' · ' : ''}Non planifié : ${r.refus.slice(0,4).join(' ; ')}${r.refus.length > 4 ? ' …' : ''}`, r.ok ? 'warn' : 'error', 9000);
   else if(r.ok) showToast(r.ok > 1 ? `${r.ok} ${quoi}.` : quoi.replace(/s$/,'') + '.');
 }
-async function lacher(d, cible, copie){
+async function lacher(d, cible, copie){ return act(d.k === 'centre' ? 'planification' : copie ? 'copie du bloc' : 'déplacement du bloc', () => lacher0(d, cible, copie)); }
+async function lacher0(d, cible, copie){
   if(d.k === 'centre'){
     if(!cible.employe_id){ showToast('Passez en vue « Par personne » pour planifier une personne.', 'warn'); return; }
     const pers = _pl.sel.has(String(cible.employe_id)) ? [..._pl.sel] : [String(cible.employe_id)];
@@ -757,10 +840,61 @@ async function lacher(d, cible, copie){
   }
 }
 async function majBloc(b, champs){
+  const avant = champsDe(b); Object.keys(avant).forEach(k => { if(!(k in champs)) delete avant[k]; });
   const {data, error} = await sb.from('planning_blocs').update(champs).eq('id', b.id).select('*');
   if(error){ showToast(messageErreur(error, champs.employe_id || b.employe_id), 'error'); return false; }
   if(!data || !data.length){ showToast('Ce bloc n\'existe plus (supprimé par quelqu\'un d\'autre ?). Le planning est rechargé.', 'warn'); await rafraichir(); return false; }
+  noter({t:'update', id:b.id, avant});
   Object.assign(b, data[0]); dessiner(); showToast('Bloc modifié.'); return true;
+}
+function dialogueCopier(){
+  const lundi = _pl.debut, avant = plusJours(lundi, -7);
+  const vis = personnesVisibles().map(e => String(e.id)), coch = vis.filter(id => _pl.sel.has(id));
+  const v = document.createElement('div'); v.className = 'voile'; v.id = 'dlg-copier';
+  v.innerHTML = `<div class="boite" style="width:min(520px,94vw)"><h2>Copier des semaines</h2>
+    <fieldset style="border:0;padding:0;margin:0 0 10px"><legend style="font-weight:700;margin-bottom:4px">Quoi</legend>
+      <label style="display:block"><input type="radio" name="dc-sens" value="prec" checked> La semaine du ${dateCourte(avant)} → la semaine du ${dateCourte(lundi)}</label>
+      <label style="display:block"><input type="radio" name="dc-sens" value="suiv"> La semaine du ${dateCourte(lundi)} → les <input type="number" id="dc-n" min="1" max="12" value="1" style="width:56px"> semaine(s) suivante(s)</label></fieldset>
+    <fieldset style="border:0;padding:0;margin:0"><legend style="font-weight:700;margin-bottom:4px">Pour qui</legend>
+      <label style="display:block"><input type="radio" name="dc-qui" value="coch" ${coch.length ? 'checked' : 'disabled'}> Les personnes cochées (${coch.length})</label>
+      <label style="display:block"><input type="radio" name="dc-qui" value="vis" ${coch.length ? '' : 'checked'}> Toutes les personnes affichées (${vis.length})${_pl.equipe ? ' — équipe ' + escHtml(_pl.equipe) : ''}</label></fieldset>
+    <p class="aide">Les créneaux déjà occupés, les absences et les jours fériés sont laissés tels quels. Annulable avec Ctrl+Z.</p>
+    <div class="barre" style="justify-content:flex-end"><button class="btn" id="dc-annuler">Annuler</button><button class="btn pri" id="dc-ok">Copier</button></div></div>`;
+  document.body.appendChild(v);
+  el('dc-annuler').onclick = () => v.remove();
+  el('dc-ok').onclick = async () => {
+    const sens = document.querySelector('input[name=dc-sens]:checked').value, qui = document.querySelector('input[name=dc-qui]:checked').value;
+    const n = Math.round(Number(el('dc-n').value));
+    if(sens === 'suiv' && !(n >= 1 && n <= 12)){ showToast('Entre 1 et 12 semaines.', 'error'); return; }
+    const pers = qui === 'coch' ? coch : vis;
+    const src = sens === 'prec' ? avant : lundi, dests = sens === 'prec' ? [lundi] : Array.from({length:n}, (_, i) => plusJours(lundi, 7*(i+1)));
+    el('dc-ok').disabled = true;
+    await act('copie de semaine', () => copierSemaines(src, dests, pers));
+    v.remove();
+  };
+}
+async function copierSemaines(srcLundi, dests, pers){
+  const deb = new Date(srcLundi+'T00:00:00').toISOString(), fin = new Date(plusJours(srcLundi,7)+'T00:00:00').toISOString();
+  let src = [];
+  try{ src = await toutLire('planning_blocs', '*', q => q.gte('debut', deb).lt('debut', fin).order('debut')); }catch(e){ showToast('Lecture impossible : ' + (e.message||e), 'error'); return; }
+  const ens = new Set(pers.map(String)); src = src.filter(b => ens.has(String(b.employe_id)));
+  if(!src.length){ showToast(`Rien à copier : la semaine du ${dateCourte(srcLundi)} est vide pour ces personnes.`, 'warn'); return; }
+  // les absences et les blocs des semaines de destination hors de l'écran doivent être connus pour ne rien écraser
+  const finDest = plusJours(dests[dests.length-1], 7);
+  let deja = [], abs = [];
+  try{ deja = await toutLire('planning_blocs', '*', q => q.lt('debut', new Date(finDest+'T00:00:00').toISOString()).gt('fin', new Date(dests[0]+'T00:00:00').toISOString())); }catch(e){}
+  try{ const r = await sb.rpc('planning_absences', {p_debut:dests[0], p_fin:plusJours(finDest,-1)}); if(!r.error) abs = r.data || []; }catch(e){}
+  deja.forEach(b => { if(!_pl.blocs.some(x => String(x.id) === String(b.id))) _pl.blocs.push(b); });
+  const absent = (empId, iso) => abs.some(a => String(a.employe_id) === String(empId) && String(a.date_debut).slice(0,10) <= iso && String(a.date_fin).slice(0,10) >= iso) || absencesDe(empId, iso).length > 0;
+  const feries = {}; for(let y = +dests[0].slice(0,4); y <= +finDest.slice(0,4); y++) Object.assign(feries, feriesLux(y));
+  const lignes = [], ignores = [];
+  dests.forEach(dl => { const decal = Math.round((jourDe(dl) - jourDe(srcLundi))/86400000);
+    src.forEach(b => { const d = new Date(b.debut), f = new Date(b.fin); d.setDate(d.getDate()+decal); f.setDate(f.getDate()+decal); const iso = isoJ(d);
+      if(absent(b.employe_id, iso)){ ignores.push(`${nomEmp(empDe(b.employe_id))} absent(e) le ${dateCourte(iso)}`); return; }
+      if(feries[iso]){ ignores.push(`${dateCourte(iso)} férié`); return; }
+      lignes.push({employe_id:b.employe_id, chantier_id:b.chantier_id, intervention_id:b.intervention_id || null, debut:d, fin:f, pause_min:b.pause_min, libelle:b.libelle, note:b.note}); }); });
+  const r = await creerBlocs(lignes); r.refus.unshift(...[...new Set(ignores)]);
+  annoncer(r, 'blocs copiés'); await rafraichir();
 }
 async function copierSemainePrecedente(){
   const lundi = _pl.debut, avant = plusJours(lundi, -7);
@@ -779,12 +913,92 @@ async function copierSemainePrecedente(){
   annoncer(r, 'blocs copiés'); dessiner();
 }
 
+// ── fiche de la semaine d'une personne : image (WhatsApp) ou PDF ──
+function lignesFiche(empId, lundi){
+  const jours = [];
+  for(let i = 0; i < 7; i++){
+    const iso = plusJours(lundi, i), wd = jourDe(iso).getDay();
+    const bs = _pl.blocs.filter(b => String(b.employe_id) === String(empId) && isoJ(new Date(b.debut)) === iso).sort((a,b)=>new Date(a.debut)-new Date(b.debut));
+    const ab = absencesDe(empId, iso), fe = _pl.feries[iso];
+    if(!bs.length && !ab.length && !fe && (wd === 0 || wd === 6)) continue;
+    jours.push({iso, titre:dateLongue(iso), ferie:fe || '', abs:ab.map(a => a.nature + (a.partiel ? ' (½)' : '')),
+      blocs:bs.map(b => { const c = centreDe(b.chantier_id), iv = ivDe(b.intervention_id);
+        return {h:`${hhmm(b.debut)}–${hhmm(b.fin)}${estNuit(b) ? ' (nuit)' : ''}`, quoi:libBloc(b) + (c && c.nom && !iv ? ' — ' + c.nom : ''), ou:[iv && iv.nom_site, b.libelle].filter(Boolean).join(' · '), note:b.note || '', couleur:couleurCentre(c), duree:dureeH(b)}; })});
+  }
+  return jours;
+}
+function dessinerFiche(canvas, empId, lundi){
+  const jours = lignesFiche(empId, lundi), W = 1080, P = 48, ctx0 = canvas.getContext('2d');
+  // hauteur : en-tête + par jour (titre + blocs, 2 lignes de plus par note/précision)
+  let H = 190; jours.forEach(j => { H += 58 + Math.max(1, j.blocs.length + j.abs.length + (j.ferie ? 1 : 0)) * 70; }); H += 70; if(!jours.length) H += 60;
+  canvas.width = W; canvas.height = H; const c = ctx0;
+  c.fillStyle = '#FBF8F3'; c.fillRect(0,0,W,H);
+  c.fillStyle = '#2F2A25'; c.font = '700 44px system-ui, sans-serif'; c.fillText(nomEmp(empDe(empId)), P, 76);
+  c.fillStyle = '#6E655A'; c.font = '28px system-ui, sans-serif'; c.fillText(`Planning — semaine du ${dateCourte(lundi)} au ${dateCourte(plusJours(lundi,6))} ${plusJours(lundi,6).slice(0,4)}`, P, 122);
+  const tot = jours.reduce((t,j) => t + j.blocs.reduce((s,b) => s + b.duree, 0), 0);
+  c.fillText(`${fmtH(tot)} prévues`, P, 160);
+  let y = 200;
+  const coupe = (txt, max) => { let t = String(txt); while(t && c.measureText(t).width > max) t = t.slice(0,-2); return t === String(txt) ? t : t + '…'; };
+  if(!jours.length){ c.fillStyle = '#6E655A'; c.font = 'italic 28px system-ui, sans-serif'; c.fillText('Rien de planifié cette semaine.', P, y + 30); }
+  jours.forEach(j => {
+    c.fillStyle = '#E8E1D6'; c.fillRect(P, y, W - 2*P, 2); y += 40;
+    c.fillStyle = '#2F2A25'; c.font = '700 30px system-ui, sans-serif'; c.fillText(j.titre.charAt(0).toUpperCase() + j.titre.slice(1), P, y); y += 18;
+    const lignes = [...(j.ferie ? [{t:'Jour férié : ' + j.ferie, gris:true}] : []), ...j.abs.map(a => ({t:a, gris:true})), ...j.blocs];
+    if(!lignes.length) lignes.push({t:'—', gris:true});
+    lignes.forEach(l => {
+      y += 50;
+      if(l.gris){ c.fillStyle = '#8A8073'; c.font = 'italic 28px system-ui, sans-serif'; c.fillText(l.t, P + 24, y); y += 20; return; }
+      c.fillStyle = l.couleur; c.fillRect(P, y - 26, 10, 54);
+      c.fillStyle = '#2F2A25'; c.font = '700 28px system-ui, sans-serif'; c.fillText(l.h, P + 24, y);
+      c.font = '28px system-ui, sans-serif'; c.fillText(coupe(l.quoi, W - 2*P - 300), P + 290, y);
+      c.fillStyle = '#6E655A'; c.font = '24px system-ui, sans-serif'; c.fillText(coupe([l.ou, l.note].filter(Boolean).join(' · ') || ' ', W - 2*P - 300), P + 290, y + 30); y += 20;
+    });
+    y += 8;
+  });
+  c.fillStyle = '#A0968A'; c.font = '22px system-ui, sans-serif'; c.fillText(`LYNEO · planning prévisionnel · ${new Date().toLocaleDateString('fr-LU')}`, P, H - 28);
+  return canvas;
+}
+function htmlFiche(empId, lundi){
+  const jours = lignesFiche(empId, lundi);
+  return `<section class="pl-fiche-print"><h2>${escHtml(nomEmp(empDe(empId)))}</h2><p class="aide">Planning — semaine du ${dateCourte(lundi)} au ${dateCourte(plusJours(lundi,6))} ${plusJours(lundi,6).slice(0,4)}</p>
+    <table class="liste"><tbody>${jours.map(j => `<tr><th style="text-align:left;vertical-align:top;width:200px">${escHtml(j.titre)}</th><td>${[j.ferie ? `<div><em>Jour férié : ${escHtml(j.ferie)}</em></div>` : '', ...j.abs.map(a => `<div><em>${escHtml(a)}</em></div>`),
+      ...j.blocs.map(b => `<div><strong>${escHtml(b.h)}</strong> ${escHtml(b.quoi)}${b.ou ? ' · ' + escHtml(b.ou) : ''}${b.note ? `<div class="aide">${escHtml(b.note)}</div>` : ''}</div>`)].join('') || '—'}</td></tr>`).join('') || '<tr><td>Rien de planifié cette semaine.</td></tr>'}</tbody></table></section>`;
+}
+function dialogueFiches(ids){
+  ids = (ids || []).filter(id => empDe(id));
+  if(!ids.length){ showToast('Aucune personne à afficher.', 'warn'); return; }
+  const lundi = lundiDe(_pl.debut);
+  const v = document.createElement('div'); v.className = 'voile'; v.id = 'dlg-fiches';
+  v.innerHTML = `<div class="boite" style="width:min(760px,96vw);max-height:92vh;overflow:auto"><h2>Fiche${ids.length > 1 ? 's' : ''} de la semaine du ${dateCourte(lundi)}</h2>
+    <p class="aide">${ids.length > 1 ? `${ids.length} personnes. ` : ''}Image à envoyer par WhatsApp, ou PDF (Imprimer → Enregistrer en PDF).</p>
+    <div id="df-liste" style="display:flex;flex-direction:column;gap:14px"></div>
+    <div class="barre" style="justify-content:flex-end;margin-top:12px;position:sticky;bottom:0;background:#fff;padding-top:8px">
+      <button class="btn" id="df-fermer">Fermer</button>${ids.length === 1 && navigator.clipboard && window.ClipboardItem ? '<button class="btn" id="df-copier">Copier l\'image</button>' : ''}<button class="btn" id="df-pdf">🖨 Imprimer / PDF</button><button class="btn pri" id="df-png">Télécharger ${ids.length > 1 ? 'les images' : 'l\'image'}</button></div></div>`;
+  document.body.appendChild(v);
+  const canvases = ids.map(id => { const cv = document.createElement('canvas'); cv.className = 'pl-fiche-img'; cv.dataset.e = id; cv.setAttribute('role','img'); cv.setAttribute('aria-label', 'Planning de ' + nomEmp(empDe(id)));
+    cv.style.width = '100%'; cv.style.maxWidth = '540px'; cv.style.border = '1px solid #ddd'; cv.style.borderRadius = '6px'; dessinerFiche(cv, id, lundi); el('df-liste').appendChild(cv); return cv; });
+  const nomFichier = id => `planning-${nomEmp(empDe(id)).replace(/[^A-Za-z0-9À-ÿ]+/g,'-').replace(/^-|-$/g,'')}-${lundi}.png`;
+  el('df-fermer').onclick = () => v.remove();
+  el('df-png').onclick = () => canvases.forEach((cv, i) => { const a = document.createElement('a'); a.download = nomFichier(ids[i]); a.href = cv.toDataURL('image/png'); document.body.appendChild(a); a.click(); a.remove(); });
+  if(el('df-copier')) el('df-copier').onclick = () => canvases[0].toBlob(async bl => { try{ await navigator.clipboard.write([new ClipboardItem({'image/png': bl})]); showToast('Image copiée : collez-la dans WhatsApp.'); }catch(e){ showToast('Copie impossible ici : utilisez « Télécharger l\'image ».', 'warn'); } });
+  el('df-pdf').onclick = () => { let z = el('pl-fiches-print'); if(!z){ z = document.createElement('div'); z.id = 'pl-fiches-print'; document.body.appendChild(z); }
+    z.innerHTML = ids.map(id => htmlFiche(id, lundi)).join(''); document.body.classList.add('impr-fiches');
+    const fin = () => { document.body.classList.remove('impr-fiches'); window.removeEventListener('afterprint', fin); }; window.addEventListener('afterprint', fin);
+    window.print(); setTimeout(fin, 1500); };
+}
+
 // ── dialogue d'un bloc (création / modification) ──
 function optionsCentres(sel){
   const actifs = _pl.centres.filter(c => (!['termine','archive','annule'].includes(String(c.statut||'').toLowerCase()) && genrePlanning(c)) || String(c.id) === String(sel||''));
   const ordre = {chantier:0, sav:1, hors:2};
   actifs.sort((a,b) => (ordre[genrePlanning(a)] ?? 3) - (ordre[genrePlanning(b)] ?? 3) || String(a.numero||'').localeCompare(String(b.numero||''), 'fr', {numeric:true}));
   return (sel ? '' : `<option value="">— choisir —</option>`) + actifs.map(c => `<option value="${escHtml(c.id)}" ${String(c.id)===String(sel||'')?'selected':''}>${escHtml(libCentre(c))}</option>`).join('');
+}
+function listePersonnesDialogue(nouveau){
+  const coche = new Set(); if(nouveau && nouveau.employe_id){ coche.add(String(nouveau.employe_id)); if(_pl.sel.has(String(nouveau.employe_id))) _pl.sel.forEach(x => coche.add(x)); }
+  const vis = _pl.emps.filter(e => !(resDe(e.id)||{}).masque)
+    .sort((a,b) => { const ra = resDe(a.id) || {}, rb = resDe(b.id) || {}; return (ra.equipe||'~').localeCompare(rb.equipe||'~') || ((ra.ordre||0)-(rb.ordre||0)) || nomEmp(a).localeCompare(nomEmp(b)); });
+  return vis.map(e => `<label><input type="checkbox" value="${escHtml(e.id)}" ${coche.has(String(e.id))?'checked':''}> ${escHtml(nomEmp(e))}${(resDe(e.id)||{}).equipe ? ` <span class="aide">${escHtml(resDe(e.id).equipe)}</span>` : ''}</label>`).join('');
 }
 function dialogueBloc(b, nouveau){
   if(!b && !nouveau) return;
@@ -795,7 +1009,8 @@ function dialogueBloc(b, nouveau){
   const av = b ? (avertissementsPersonne(b.employe_id)[b.id] || []) : [];
   v.innerHTML = `<div class="boite" style="width:min(560px,94vw)"><h2>${b ? (lecture ? 'Bloc planifié' : 'Modifier le bloc') : 'Planifier'}</h2>
     <div class="param-grid" style="grid-template-columns:1fr 1fr">
-      <div style="grid-column:1/-1"><label>Personne</label><select id="db-emp" ${lecture?'disabled':''}>${(empId ? '' : '<option value="">— choisir —</option>') + _pl.emps.filter(e => !(resDe(e.id)||{}).masque || String(e.id)===String(empId)).map(e=>`<option value="${escHtml(e.id)}" ${String(e.id)===String(empId)?'selected':''}>${escHtml(nomEmp(e))}</option>`).join('')}</select></div>
+      ${!b && !lecture ? `<div style="grid-column:1/-1"><label>Personnes <span class="aide">(cochez-en plusieurs pour les planifier ensemble)</span></label><div id="db-emps" class="pl-emps">${listePersonnesDialogue(nouveau)}</div></div>` : ''}
+      <div style="grid-column:1/-1;${!b && !lecture ? 'display:none' : ''}"><label>Personne</label><select id="db-emp" ${lecture?'disabled':''}>${(empId ? '' : '<option value="">— choisir —</option>') + _pl.emps.filter(e => !(resDe(e.id)||{}).masque || String(e.id)===String(empId)).map(e=>`<option value="${escHtml(e.id)}" ${String(e.id)===String(empId)?'selected':''}>${escHtml(nomEmp(e))}</option>`).join('')}</select></div>
       <div style="grid-column:1/-1"><label>Chantier / centre</label><select id="db-centre" ${lecture?'disabled':''}>${optionsCentres(b ? b.chantier_id : nouveau.chantier_id)}</select></div>
       <div style="grid-column:1/-1" id="db-iv-zone"><label>Intervention SAV <span class="aide">(SAV26… ; facultatif si pas encore connue)</span></label><select id="db-iv" ${lecture?'disabled':''}></select></div>
       <div><label>Jour</label><input type="date" id="db-jour" value="${iso}" ${lecture?'disabled':''}></div>
@@ -832,11 +1047,14 @@ function dialogueBloc(b, nouveau){
     const {data, error} = await sb.from('planning_blocs').delete().eq('id', b.id).select('id');
     if(error){ showToast(messageErreur(error, b.employe_id), 'error'); return; }
     if(!data || !data.length){ showToast('Rien supprimé (droits ou bloc déjà supprimé). Le planning est rechargé.', 'warn'); v.remove(); await rafraichir(); return; }
+    _annul.push({label:'suppression du bloc', ops:[{t:'delete', row:champsDe(b)}]}); if(_annul.length > 30) _annul.shift(); majBoutonAnnuler(); rtPDiffuser(['planning_blocs']);
     _pl.blocs = _pl.blocs.filter(x => String(x.id) !== String(b.id)); v.remove(); dessiner(); showToast('Bloc supprimé.');
   };
-  el('db-ok').onclick = async () => {
-    const emp = el('db-emp').value, iv = intervalle(el('db-jour').value, el('db-deb').value, el('db-fin').value);
-    if(!emp){ showToast('Choisissez la personne.', 'error'); return; }
+  el('db-ok').onclick = () => act(b ? 'modification du bloc' : 'planification', okDialogue);
+  const okDialogue = async () => {
+    const emps = b ? [el('db-emp').value].filter(Boolean) : [...document.querySelectorAll('#db-emps input:checked')].map(c => c.value);
+    const emp = emps[0], iv = intervalle(el('db-jour').value, el('db-deb').value, el('db-fin').value);
+    if(!emp){ showToast(b ? 'Choisissez la personne.' : 'Cochez au moins une personne.', 'error'); return; }
     if(!el('db-centre').value){ showToast('Choisissez le chantier, le centre SAV ou le centre hors chantier.', 'error'); return; }
     if(!iv){ showToast('Heures invalides.', 'error'); return; }
     const pause = Math.round(Number(el('db-pause').value) || 0);
@@ -855,16 +1073,18 @@ function dialogueBloc(b, nouveau){
         ok = await majBloc(b, champs);
       }
       const lignes = [];
-      if(!b) lignes.push({...champs, debut:iv.debut, fin:iv.fin});
+      const jours = [iv];
       if(el('db-rep').checked){
         const jusqu = el('db-rep-fin').value;
         if(!jusqu || jusqu <= el('db-jour').value){ showToast('Date de fin de répétition invalide.', 'error'); return; }
         if((jourDe(jusqu) - jourDe(el('db-jour').value))/86400000 > 62){ showToast('Répétition limitée à 2 mois.', 'error'); return; }
         for(let j = plusJours(el('db-jour').value, 1); j <= jusqu; j = plusJours(j, 1)){
           const wd = jourDe(j).getDay(); if(wd === 0 || wd === 6 || _pl.feries[j]) continue;
-          const ij = intervalle(j, el('db-deb').value, el('db-fin').value); lignes.push({...champs, debut:ij.debut, fin:ij.fin});
+          jours.push(intervalle(j, el('db-deb').value, el('db-fin').value));
         }
       }
+      // création : chaque personne cochée × chaque jour ; modification : le bloc est déjà mis à jour, la répétition ajoute les jours suivants
+      (b ? [emp] : emps).forEach(e => jours.forEach((ij, k) => { if(b && k === 0) return; lignes.push({...champs, employe_id:e, debut:ij.debut, fin:ij.fin}); }));
       if(lignes.length){
         const hors = lignes.filter(l => isoJ(l.debut) < _pl.debut || isoJ(l.debut) >= periodeFin());
         const r = await creerBlocs(lignes); annoncer(r, 'blocs créés');
@@ -944,7 +1164,7 @@ async function pageParametres(){
     if(!changes.length){ showToast('Rien à enregistrer.'); return; }
     const {data, error} = await sb.from('planning_ressources').upsert(changes, {onConflict:'employe_id'}).select('*');
     if(error){ showToast(messageErreur(error), 'error'); return; }
-    (data||[]).forEach(r => { _pl.res[String(r.employe_id)] = r; });
+    (data||[]).forEach(r => { _pl.res[String(r.employe_id)] = r; }); rtPDiffuser(['planning_ressources']);
     showToast(`${changes.length} personne(s) enregistrée(s).`);
   };
   if(el('pa-cfg-ok')) el('pa-cfg-ok').onclick = async () => {
