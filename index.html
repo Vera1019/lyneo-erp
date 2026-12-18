@@ -2,7 +2,7 @@
 <html lang="fr" spellcheck="true">
 <head>
 <meta charset="UTF-8"/>
-<meta name="lyneo-build" content="BUILD:2026-12-17-48ce063"/>
+<meta name="lyneo-build" content="BUILD:2026-12-18-71f76d4"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0"/>
 <title>Lyneo ERP</title>
 <link rel="manifest" href="manifest.webmanifest"/>
@@ -779,6 +779,13 @@ button.frm-pill:hover{filter:brightness(.96)}
 .frm-mat .frm-sticky{position:sticky;left:0;z-index:1;background:#fff;min-width:160px;text-align:left;border-right:1px solid var(--gray-2)}
 .frm-mat th.frm-sticky{z-index:3;background:var(--gray-1)}
 .frm-cell{text-align:center;cursor:pointer;white-space:nowrap;font-weight:600}
+.frm-planif{font-size:10.5px;font-weight:600;color:#1E40AF;margin-top:2px}
+.frm-b-planif{background:#DBEAFE;color:#1E40AF}
+.frm-s-planifiee{background:#DBEAFE;color:#1E40AF}.frm-s-terminee{background:#D1FAE5;color:#065F46}.frm-s-annulee{background:#F3F4F6;color:#6B7280}
+.frm-ses-emps{max-height:200px;overflow:auto;border:1px solid var(--gray-3);border-radius:6px;padding:6px 10px;display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:2px 12px}
+.frm-ses-emps label{display:flex;gap:6px;align-items:center;font-weight:400;font-size:13px;text-transform:none;letter-spacing:0;margin:0}
+.frm-ses-emps input{width:auto;margin:0}
+.frm-fiche-planif{font-size:13px;background:#EFF6FF;color:#1E3A8A;border-radius:6px;padding:5px 9px}
 .frm-pos{white-space:nowrap;font-variant-numeric:tabular-nums}
 .frm-cell:hover{outline:2px solid var(--blue);outline-offset:-2px}
 .frm-c-exp{background:#FEE2E2;color:#991B1B}
@@ -3174,7 +3181,7 @@ async function doLogout(){
 // Une page ouverte AVANT une mise à jour garde l'ancien code (le navigateur ne recharge pas tout seul) : d'où des comportements
 // « incompréhensibles » (numérotation, boutons…). Ici : chaque page relit le début de son propre fichier sur le serveur, compare le
 // numéro de version (balise <meta name="lyneo-build">, fixé à la livraison) et affiche un bandeau « Recharger » s'il a changé.
-const APP_BUILD = 'BUILD:2026-12-17-48ce063';
+const APP_BUILD = 'BUILD:2026-12-18-71f76d4';
 const VERIF_VERSION_MS = 10*60*1000, VERIF_VERSION_MIN_MS = 2*60*1000, BANNIERE_RAPPEL_MS = 30*60*1000;
 let _verifVersionDernier = 0, _verifVersionTimer = null, _versionServeur = null, _banniereFermeeSrv = null, _banniereFermeeA = 0;
 function buildCourant(){ return APP_BUILD; }
@@ -4280,6 +4287,7 @@ window.addEventListener('popstate', ()=>{
   navigate(p, true);
 });
 function navigate(page, depuisAdresse){
+  if(currentUser && !_rt.pret) rtInstaller();
   if(page !== 'dashboard' && typeof neigeArreter === 'function'){ try{ setTimeout(()=>{ if(currentPage !== 'dashboard') neigeArreter(false); }, 0); }catch(e){} }
   currentPage = page;
   try{ const h = '#/'+page; if(location.hash!==h) history[depuisAdresse==='remplacer' ? 'replaceState' : 'pushState'](null,'',h); }catch(e){}
@@ -4308,6 +4316,121 @@ function navigate(page, depuisAdresse){
   if(typeof dfMajChrome==='function') dfMajChrome();   // bandeau « demandes de facturation » : pas sur sa propre page
   if(typeof havMajChrome==='function') havMajChrome();   // bandeau « heures à valider » : pas sur l'écran de validation lui-même
   if(typeof ptiMajChrome==='function') ptiMajChrome();   // bandeau « pointages à compléter » : pas sur sa propre page
+}
+
+// ═══ Actualisation instantanée (18/12/2026) ═══════════════════════════════════════════════════════════════
+// · Après une écriture réussie (insert/update/upsert/delete), si l'écran n'a pas été redessiné par l'action elle-même,
+//   on redessine la page affichée — ou on rouvre la fiche ouverte au même onglet. Jamais pendant une saisie.
+// · Chaque écriture est annoncée aux autres écrans ouverts (canal Realtime « broadcast » : aucune donnée, seulement le nom des tables) ;
+//   ils se mettent à jour quand c'est sans risque (pas de saisie en cours, fenêtre fermée ou fiche rouvrable).
+const RT_DETAILS = ['openChantierDetail','openFourDetail','openPODetail','openBLDetail','openFacDetail','openClientDetail','openDevisDetail','openFactureVenteDetail','openEmployeDetail','openInterventionDetail'];
+const RT_IGNORE = new Set(['journal_audit']);
+const _rt = {pret:false, ch:null, auto:0, mutPage:false, mutModal:false, tEcr:null, tRecu:null, tables:new Set(), detail:null, seq:0, derToast:0, essais:0, attente:false};
+function rtInstaller(){
+  if(_rt.pret || typeof sb==='undefined' || !sb || typeof sb.from!=='function') return;
+  _rt.pret = true;
+  const from0 = sb.from.bind(sb);
+  sb.from = function(table){
+    const qb = from0(table);
+    ['insert','update','upsert','delete'].forEach(m=>{
+      if(typeof qb[m]!=='function') return;
+      const f = qb[m].bind(qb);
+      qb[m] = function(){ const b = f.apply(null, arguments); return rtSurveiller(b, table); };
+    });
+    return qb;
+  };
+  RT_DETAILS.forEach(nom=>{
+    const f = window[nom]; if(typeof f!=='function' || f.__rt) return;
+    const g = async function(){ const args = Array.from(arguments), seq = ++_rt.seq; const r = await f.apply(this, args);
+      const m = el('modal-container'); const o = m && m.firstElementChild; if(o){ o.dataset.rtDetail = String(seq); _rt.detail = {nom, args, seq}; }
+      return r; };
+    g.__rt = true; window[nom] = g;
+  });
+  const obs = (id, k) => { const n = el(id); if(n && window.MutationObserver) new MutationObserver(()=>{ _rt[k] = true; }).observe(n, {childList:true, subtree:true}); };
+  obs('page-content','mutPage'); obs('modal-container','mutModal');
+  try{
+    if(typeof sb.channel==='function'){
+      _rt.ch = sb.channel('lyneo-erp-maj', {config:{broadcast:{self:false}}});
+      _rt.ch.on('broadcast', {event:'maj'}, msg=>rtRecu(msg && msg.payload)).subscribe();
+    }
+  }catch(e){ _rt.ch = null; }
+  document.addEventListener('visibilitychange', ()=>{ if(!document.hidden && _rt.attente){ _rt.attente = false; rtPlanifier('autre', null, 400); } });
+  ['keydown','input','paste'].forEach(ev=>document.addEventListener(ev, ()=>{ _rt.frappe = Date.now(); }, true));
+}
+function rtSurveiller(b, table){
+  if(!b || typeof b.then!=='function' || b.__rt) return b;
+  b.__rt = true;
+  const t0 = b.then.bind(b);
+  b.then = function(ok, ko){
+    return t0(r=>{ try{ if(r && !r.error && !RT_IGNORE.has(table)) rtEcrit(table); }catch(e){} return ok ? ok(r) : r; }, ko);
+  };
+  return b;
+}
+function rtEcrit(table){
+  if(Date.now() < _rt.auto) return;                 // écriture faite pendant une actualisation automatique : ni nouvelle actualisation, ni annonce
+  _rt.tables.add(table);
+  if(!_rt.tEcr){ _rt.mutPage = false; _rt.mutModal = false; }
+  clearTimeout(_rt.tEcr);
+  _rt.tEcr = setTimeout(()=>{ _rt.tEcr = null; const tables = [..._rt.tables]; _rt.tables.clear(); rtDiffuser(tables); rtApresMonAction(); }, 700);
+}
+function rtDiffuser(tables){
+  if(!_rt.ch || !tables.length) return;
+  try{ _rt.ch.send({type:'broadcast', event:'maj', payload:{t:tables.slice(0,20), u:currentUser ? ([currentUser.prenom, currentUser.nom].filter(Boolean).join(' ') || currentUser.email || '') : '', id:currentUser ? String(currentUser.id||'') : ''}}); }catch(e){}
+}
+// « en train d'écrire » = un champ a le curseur ET on y a tapé il y a moins de 8 s (un champ de recherche resté sélectionné ne bloque rien)
+const rtSaisieEnCours = () => { const a = document.activeElement; if(!a || a===document.body) return false;
+  const tag = a.tagName, champ = (tag==='INPUT' && !['checkbox','radio','button','submit','file'].includes(a.type)) || tag==='TEXTAREA' || tag==='SELECT' || a.isContentEditable;
+  return champ && Date.now() - (_rt.frappe||0) < 8000; };
+const rtModalOuverte = () => { const m = el('modal-container'); return !!(m && m.firstElementChild); };
+// Mon action : si l'écran n'a pas bougé, on le met à jour
+function rtApresMonAction(){
+  if(rtModalOuverte()){
+    if(_rt.mutModal) return;                       // la fenêtre s'est déjà redessinée (ou en a ouvert une autre)
+    return rtRouvrirDetail();
+  }
+  if(_rt.mutPage) return;                          // la page s'est déjà redessinée
+  if(rtSaisieEnCours()){ rtPlanifier('moi', null, 2000); return; }
+  rtRedessinerPage();
+}
+function rtRecu(p){
+  if(!p || !currentUser) return;
+  if(document.hidden){ _rt.attente = true; _rt.qui = p.u; return; }
+  _rt.qui = p.u; rtPlanifier('autre', p.u, 1500);
+}
+function rtPlanifier(origine, qui, delai){
+  clearTimeout(_rt.tRecu);
+  _rt.tRecu = setTimeout(()=>rtAppliquerAutre(qui || _rt.qui), delai);
+}
+function rtAppliquerAutre(qui){
+  if(rtSaisieEnCours()){ if(++_rt.essais < 30) rtPlanifier('autre', qui, 2000); return; }      // jamais pendant une saisie : on réessaie
+  _rt.essais = 0;
+  if(rtModalOuverte()){
+    const m = el('modal-container').firstElementChild;
+    if(m && _rt.detail && m.dataset.rtDetail===String(_rt.detail.seq)) rtRouvrirDetail();
+    else rtPlanifier('autre', qui, 2000);                                                   // autre fenêtre ouverte : après sa fermeture
+    return;
+  }
+  rtRedessinerPage();
+  if(qui && qui!==true && Date.now() - _rt.derToast > 15000){ _rt.derToast = Date.now(); showToast('Mis à jour : modification de ' + qui, 'success', 2500); }
+}
+async function rtRedessinerPage(){
+  if(!currentUser || typeof currentPage==='undefined' || !currentPage) return;
+  const y = window.scrollY, pc = el('page-content'), yc = pc ? pc.scrollTop : 0;
+  _rt.auto = Date.now() + 2500;
+  try{ await rafraichirPage(); }catch(e){}
+  _rt.auto = Date.now() + 300;
+  requestAnimationFrame(()=>{ window.scrollTo(0, y); if(pc) pc.scrollTop = yc; });
+}
+async function rtRouvrirDetail(){
+  const m = el('modal-container'), o = m && m.firstElementChild, d = _rt.detail;
+  if(!o || !d || o.dataset.rtDetail!==String(d.seq) || rtSaisieEnCours()) return;
+  const onglet = o.querySelector('.tab-btn.active, [data-tab].active'), idOnglet = onglet && onglet.id, corps = o.querySelector('.modal-body'), y = corps ? corps.scrollTop : 0;
+  _rt.auto = Date.now() + 2500;
+  try{ await rafraichirPage(); }catch(e){}           // la liste derrière (et ses données en mémoire) d'abord : la fiche se rouvre sur des données fraîches
+  try{ await window[d.nom].apply(null, d.args); }catch(e){}
+  _rt.auto = Date.now() + 300;
+  if(idOnglet){ const b = document.getElementById(idOnglet); if(b && !b.classList.contains('active')) b.click(); }
+  requestAnimationFrame(()=>{ const c = el('modal-container').querySelector('.modal-body'); if(c) c.scrollTop = y; });
 }
 
 function pageRenderers(){
@@ -22029,7 +22152,8 @@ const FRM_STATUTS = {expiree:'Expirée', renouveler:'À renouveler', valide:'Val
 const FRM_ORDRE = {expiree:0, renouveler:1, valide:2, sans:3, historique:4};
 let _frmInfoExport = new Map();          // id d'attestation → {t,e,st,courante,code} : rempli au chargement de l'export Excel
 const frmInfo = r => (r && _frmInfoExport.get(String(r.id))) || null;
-let _frm = {etat:'', msg:'', types:[], lignes:[], emps:[], vue:'suivi', f:{q:'', statut:'', type:'', emp:'', anciens:false, sans:false}, imp:null};
+const SQL_FO_SESSIONS = 'migration-formations-planifiees.sql';
+let _frm = {sessions:[], parts:[], sessEtat:'', sessMsg:'', etat:'', msg:'', types:[], lignes:[], emps:[], vue:'suivi', f:{q:'', statut:'', type:'', emp:'', anciens:false, sans:false}, imp:null};
 
 const frmISO = v => /^\d{4}-\d{2}-\d{2}/.test(String(v||'')) ? String(v).slice(0,10) : '';
 const frmFmt = v => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v||'')); return m ? m[3]+'/'+m[2]+'/'+m[1] : '—'; };    // sans fuseau horaire
@@ -22115,6 +22239,7 @@ async function frmCharger(){
     _frm.types = frmTypesTries(t.data||[]); _frm.lignes = lignes;
     _frm.emps = emps.sort((a,b)=>nomPers(a).localeCompare(nomPers(b),'fr'));
     _frm.etat = 'ok';
+    await frmChargerSessions();
     await carteChargerEtat();              // carte d'habilitation : ne bloque jamais la page (état « absente » sans le script SQL)
     return true;
   }catch(e){
@@ -22122,6 +22247,23 @@ async function frmCharger(){
     return false;
   }
 }
+
+async function frmChargerSessions(){
+  _frm.sessions = []; _frm.parts = []; _frm.sessEtat = 'ok'; _frm.sessMsg = '';
+  try{
+    const [se, pa] = await Promise.all([lireTableComplete('formations_sessions'), lireTableComplete('formations_sessions_participants', 'session_id')]);
+    _frm.sessions = se; _frm.parts = pa;
+  }catch(e){ const m = (e && e.message) || String(e); _frm.sessEtat = migrationEmployeAbsente(m) || /formations_sessions/.test(m) && /exist|schema cache|find/i.test(m) ? 'absente' : 'erreur'; _frm.sessMsg = m; }
+}
+// sessions à venir ou en cours (pas terminées, pas annulées)
+const frmSessionOuverte = s => s && s.statut === 'planifiee';
+const frmPartsDe = sid => _frm.parts.filter(p=>String(p.session_id)===String(sid));
+function frmSessionsPlanifiees(empId, typeId){
+  const auj = today();
+  return _frm.sessions.filter(s=>frmSessionOuverte(s) && frmISO(s.date_fin)>=auj && (typeId==null || String(s.type_id)===String(typeId))
+    && (empId==null || frmPartsDe(s.id).some(p=>String(p.employe_id)===String(empId)))).sort((a,b)=>frmISO(a.date_debut)<frmISO(b.date_debut)?-1:1);
+}
+const frmPeriode = s => frmISO(s.date_debut)===frmISO(s.date_fin) ? frmFmt(s.date_debut) : `${frmFmt(s.date_debut).slice(0,5)} → ${frmFmt(s.date_fin)}`;
 
 // ── Page ──
 async function renderFormations(vue){
@@ -22131,7 +22273,7 @@ async function renderFormations(vue){
   await frmCharger();
   frmAfficher();
 }
-function frmVue(v){ _frm.vue = ['suivi','liste','types','carte'].includes(v) ? v : 'suivi'; frmAfficher(); }
+function frmVue(v){ _frm.vue = ['suivi','liste','types','carte','sessions','aplanifier'].includes(v) ? v : 'suivi'; frmAfficher(); }
 function frmEntete(actions){
   return `<div class="page-header">
     <div class="page-header-left"><h1>Formations</h1><p>Suivi des attestations du personnel et de leur validité</p></div>
@@ -22156,7 +22298,8 @@ function frmAfficher(){
     ${_frm.vue==='types'
       ? `<button class="btn btn-primary" id="btn-frm-nouveau-type" onclick="openFormationTypeModal()"><i class="ti ti-plus"></i> Nouveau type</button>`
       : _frm.vue==='carte' ? ''
-      : `<button class="btn btn-primary" id="btn-frm-nouvelle" onclick="openFormationModal()"><i class="ti ti-plus"></i> Nouvelle formation</button>`}`;
+      : `<button class="btn btn-secondary" id="btn-frm-planifier" onclick="openSessionModal()" title="Une formation à venir, pour une ou plusieurs personnes (elle s'inscrit aussi dans le Planning)"><i class="ti ti-calendar-plus"></i> Planifier une formation</button>
+         <button class="btn btn-primary" id="btn-frm-nouvelle" onclick="openFormationModal()" title="Une formation déjà faite (attestation)"><i class="ti ti-plus"></i> Nouvelle attestation</button>`}`;
   const pill = (code, lib, cls) => `<button class="frm-pill ${cls}" id="frm-cpt-${code}" onclick="frmVoirListe('${code}')" title="Voir dans la liste"><strong>${cpt[code]}</strong> ${lib}</button>`;
   el('page-content').innerHTML = frmEntete(actions) + `
     <div class="frm-compteurs" id="frm-compteurs">
@@ -22164,10 +22307,11 @@ function frmAfficher(){
       ${pill('renouveler', cpt.renouveler>1?'à renouveler':'à renouveler', 'frm-b-renouveler')}
       ${pill('valide', cpt.valide>1?'valides':'valide', 'frm-b-valide')}
       ${pill('sans', 'sans expiration', 'frm-b-sans')}
+      <button class="frm-pill frm-b-planif" id="frm-cpt-planifiees" onclick="frmVue('sessions')" title="Formations planifiées à venir"><strong>${frmSessionsPlanifiees().length}</strong> planifiée${frmSessionsPlanifiees().length>1?'s':''}</button>
       <span style="font-size:12px;color:var(--gray-5)">Employés actifs (${nbActifs}) · seule l'attestation la plus récente de chaque formation compte</span>
     </div>
     <div class="card"><div style="display:flex;gap:4px;border-bottom:2px solid var(--gray-2);padding:0 8px;flex-wrap:wrap">
-      ${onglet('suivi','Suivi',null)}${onglet('liste','Liste',_frm.lignes.length)}${onglet('types','Types de formation',_frm.types.length)}${onglet('carte',"Carte d'habilitation",null)}
+      ${onglet('suivi','Suivi',null)}${onglet('sessions','Planifiées',frmSessionsPlanifiees().length)}${onglet('aplanifier','À planifier',frmAPlanifier(C).reduce((n,g)=>n+g.items.length,0))}${onglet('liste','Liste',_frm.lignes.length)}${onglet('types','Types de formation',_frm.types.length)}${onglet('carte',"Carte d'habilitation",null)}
     </div>
     <div id="frm-corps"></div></div>`;
   frmAfficherCorps();
@@ -22175,7 +22319,8 @@ function frmAfficher(){
 function frmAfficherCorps(){
   const c = el('frm-corps'); if(!c) return;
   const C = frmCalcul();
-  c.innerHTML = _frm.vue==='liste' ? frmHtmlListe(C) : _frm.vue==='types' ? frmHtmlTypes(C) : _frm.vue==='carte' ? carteHtmlOnglet() : frmHtmlSuivi(C);
+  c.innerHTML = _frm.vue==='liste' ? frmHtmlListe(C) : _frm.vue==='types' ? frmHtmlTypes(C) : _frm.vue==='carte' ? carteHtmlOnglet()
+    : _frm.vue==='sessions' ? frmHtmlSessions() : _frm.vue==='aplanifier' ? frmHtmlAPlanifier(C) : frmHtmlSuivi(C);
 }
 // Clic sur un compteur : la liste, filtrée sur cet état
 function frmVoirListe(code){ _frm.f = {q:'', statut:code, type:'', emp:'', anciens:false, sans:false}; _frm.vue = 'liste'; frmAfficher(); }
@@ -22184,11 +22329,13 @@ function frmVoirListe(code){ _frm.f = {q:'', statut:code, type:'', emp:'', ancie
 function frmHtmlSuivi(C){
   const tous = _frm.emps.filter(e=>_frm.f.anciens || e.actif!==false);
   const avecFormation = new Set(C.items.map(it=>String(it.l.employe_id)));       // au moins une attestation (historique compris)
+  frmSessionsPlanifiees().forEach(se=>frmPartsDe(se.id).forEach(p=>avecFormation.add(String(p.employe_id))));      // … ou une formation planifiée
   const emps = _frm.f.sans ? tous : tous.filter(e=>avecFormation.has(String(e.id)));
   const nbMasques = tous.length - emps.length;                                    // employés sans aucune formation, cachés par défaut
   const cur = new Map(); C.items.forEach(it=>{ if(it.courante) cur.set(String(it.l.employe_id)+'|'+String(it.l.type_id), it); });
   const affiches = new Set(emps.map(e=>String(e.id)));
   const typesUtilises = new Set(C.items.filter(it=>it.courante && affiches.has(String(it.l.employe_id))).map(it=>String(it.l.type_id)));
+  frmSessionsPlanifiees().forEach(se=>typesUtilises.add(String(se.type_id)));
   const types = _frm.types.filter(t=>t.actif!==false || typesUtilises.has(String(t.id)));
   if(!_frm.types.length) return `<div class="empty" id="frm-vide"><div class="empty-icon"><i class="ti ti-certificate"></i></div><p>Aucune formation enregistrée</p><p style="font-size:12px;color:var(--gray-5)">Commencez par « Importer Excel » (fichier LYNEO-formations) ou créez un type de formation (onglet Types).</p></div>`;
   if(!tous.length) return `<div class="empty"><div class="empty-icon"><i class="ti ti-id-badge-2"></i></div><p>Aucun employé actif</p></div>`;
@@ -22203,15 +22350,259 @@ function frmHtmlSuivi(C){
   const lignes = emps.map(e=>{
     const cells = types.map(t=>{
       const it = cur.get(String(e.id)+'|'+String(t.id));
-      if(!it) return `<td class="frm-cell frm-c-vide" data-emp="${escHtml(e.id)}" data-type="${escHtml(t.id)}" onclick="frmOuvrirCellule('${escHtml(e.id)}','${escHtml(t.id)}')" title="Ajouter cette formation">—</td>`;
+      const pl = frmSessionsPlanifiees(e.id, t.id)[0], plH = pl ? `<div class="frm-planif" title="Formation planifiée ${escHtml(frmPeriode(pl))}${pl.lieu?' — '+escHtml(pl.lieu):''}"><i class="ti ti-calendar-event"></i> ${frmFmt(pl.date_debut).slice(0,5)}</div>` : '';
+      if(!it) return `<td class="frm-cell frm-c-vide" data-emp="${escHtml(e.id)}" data-type="${escHtml(t.id)}" onclick="frmOuvrirCellule('${escHtml(e.id)}','${escHtml(t.id)}')" title="Ajouter cette formation">${pl ? plH : '—'}</td>`;
       const texte = it.st.code==='sans' ? 'Sans exp.' : frmFmt(it.st.exp);
       const titre = `${nomPers(e)} — ${t.nom} : formation du ${frmFmt(it.l.date_formation)}`+(it.st.exp?`, valable jusqu'au ${frmFmt(it.st.exp)}`:' (n\'expire pas)')+(it.l.organisme?` · ${it.l.organisme}`:'');
-      return `<td class="frm-cell ${cls[it.st.code]}" data-code="${it.st.code}" data-emp="${escHtml(e.id)}" data-type="${escHtml(t.id)}" onclick="frmOuvrirCellule('${escHtml(e.id)}','${escHtml(t.id)}')" title="${escHtml(titre)}">${texte}</td>`;
+      return `<td class="frm-cell ${cls[it.st.code]}" data-code="${it.st.code}" data-emp="${escHtml(e.id)}" data-type="${escHtml(t.id)}" onclick="frmOuvrirCellule('${escHtml(e.id)}','${escHtml(t.id)}')" title="${escHtml(titre)}">${texte}${plH}</td>`;
     }).join('');
     return `<tr><td class="frm-sticky"><strong>${escHtml(nomPers(e))}</strong>${e.actif===false?' <span class="badge badge-non" style="font-size:9px">inactif</span>':''}</td>${cells}</tr>`;
   }).join('');
   return barre + `<div class="table-wrap" style="overflow:auto;max-height:70vh;-webkit-overflow-scrolling:touch">
       <table class="frm-mat" id="frm-matrice"><thead><tr><th class="frm-sticky">Employé</th>${tete}</tr></thead><tbody>${lignes}</tbody></table></div>`;
+}
+// ── Planifiées ──
+function frmBandeauSessions(){
+  if(_frm.sessEtat==='absente') return `<div class="alert alert-warning" id="frm-sessions-sql" style="margin:12px"><i class="ti ti-database-exclamation"></i><span>Pour planifier des formations, exécutez d'abord <strong>${SQL_FO_SESSIONS}</strong> dans Supabase (SQL Editor). Le reste du module fonctionne normalement.</span></div>`;
+  if(_frm.sessEtat==='erreur') return `<div class="alert alert-error" style="margin:12px"><i class="ti ti-alert-triangle"></i><span>Formations planifiées illisibles : ${escHtml(_frm.sessMsg)}</span></div>`;
+  return '';
+}
+const FRM_SESS_STATUTS = {planifiee:'Planifiée', terminee:'Terminée', annulee:'Annulée'};
+function frmHtmlSessions(){
+  const b = frmBandeauSessions(); if(_frm.sessEtat!=='ok') return b;
+  const auj = today(), T = {}, E = {}; _frm.types.forEach(t=>{ T[String(t.id)] = t; }); _frm.emps.forEach(e=>{ E[String(e.id)] = e; });
+  const liste = _frm.sessions.slice().sort((a,b)=>{ const fa = frmSessionOuverte(a) && frmISO(a.date_fin)>=auj, fb = frmSessionOuverte(b) && frmISO(b.date_fin)>=auj;
+    if(fa!==fb) return fa ? -1 : 1; return fa ? (frmISO(a.date_debut)<frmISO(b.date_debut)?-1:1) : (frmISO(a.date_debut)>frmISO(b.date_debut)?-1:1); });
+  const lignes = liste.map(se=>{
+    const ps = frmPartsDe(se.id), t = T[String(se.type_id)], noms = ps.map(p=>{ const e = E[String(p.employe_id)]; return (e?nomPers(e):'?') + (p.present===false?' (absent)':''); }).join(', ');
+    const enRetard = frmSessionOuverte(se) && frmISO(se.date_fin)<auj;
+    return `<tr data-session="${escHtml(se.id)}" style="cursor:pointer${se.statut==='annulee'?';opacity:.55':''}" onclick="openSessionModal('${escHtml(se.id)}')">
+      <td style="white-space:nowrap"><strong>${frmPeriode(se)}</strong>${se.heure_debut?`<div style="font-size:11px;color:var(--gray-5)">${escHtml(String(se.heure_debut).slice(0,5))}–${escHtml(String(se.heure_fin||'').slice(0,5))}</div>`:''}</td>
+      <td><strong>${escHtml(t?t.nom:'?')}</strong>${se.reference?`<div style="font-size:11px;color:var(--gray-5)">${escHtml(se.reference)}</div>`:''}</td>
+      <td>${escHtml(se.organisme||'')}${se.lieu?`<div style="font-size:11px;color:var(--gray-5)">${escHtml(se.lieu)}</div>`:''}</td>
+      <td>${escHtml(noms)||'—'}</td>
+      <td><span class="badge frm-s-${se.statut}">${FRM_SESS_STATUTS[se.statut]||escHtml(se.statut)}</span>${enRetard?' <span style="font-size:11px;color:var(--orange)">à clôturer</span>':''}</td>
+      <td><div class="td-actions">${se.statut==='planifiee'?`<button class="btn btn-primary btn-sm" id="btn-sess-terminee-${escHtml(se.id)}" onclick="event.stopPropagation();openSessionTermineeModal('${escHtml(se.id)}')" title="Enregistrer les attestations des présents"><i class="ti ti-certificate"></i> Terminée</button>`:''}
+        <button class="btn btn-secondary btn-sm" onclick="event.stopPropagation();openSessionModal('${escHtml(se.id)}')" title="Modifier"><i class="ti ti-edit"></i></button></div></td></tr>`;
+  }).join('');
+  return `<div style="padding:10px 14px;font-size:12px;color:var(--gray-5)">Une formation planifiée s'inscrit dans le Planning (centre FORMATION) pour chaque participant. Après la formation, « Terminée » crée les attestations des présents.</div>
+    <div class="table-wrap" style="overflow-x:auto"><table id="frm-sessions-table"><thead><tr><th>Dates</th><th>Formation</th><th>Organisme / lieu</th><th>Participants</th><th>État</th><th></th></tr></thead>
+    <tbody>${lignes || `<tr><td colspan="6"><div class="empty" id="frm-sessions-vide"><div class="empty-icon"><i class="ti ti-calendar"></i></div><p>Aucune formation planifiée</p><button class="btn btn-primary" onclick="openSessionModal()"><i class="ti ti-calendar-plus"></i> Planifier une formation</button></div></td></tr>`}</tbody></table></div>`;
+}
+// ── À planifier : ce qui expire dans les 6 mois (ou a expiré), sans formation planifiée, regroupé par formation ──
+function frmAPlanifier(C){
+  const limite = frmAjouterMois(today(), 6) || today(), g = {};
+  C.items.forEach(it=>{
+    if(!it.courante || !it.e || it.e.actif===false || !it.st.exp || it.st.exp>limite) return;
+    if(frmSessionsPlanifiees(it.l.employe_id, it.l.type_id).length) return;
+    const k = String(it.l.type_id); (g[k] = g[k] || {t:it.t, items:[]}).items.push(it);
+  });
+  return Object.values(g).filter(x=>x.t).sort((a,b)=>frmTypesTries([a.t,b.t])[0]===a.t ? -1 : 1)
+    .map(x=>({t:x.t, items:x.items.sort((a,b)=>a.st.exp<b.st.exp?-1:a.st.exp>b.st.exp?1:nomPers(a.e).localeCompare(nomPers(b.e),'fr'))}));
+}
+function frmHtmlAPlanifier(C){
+  const grp = frmAPlanifier(C);
+  if(!grp.length) return `<div class="empty" id="frm-aplanifier-vide"><div class="empty-icon"><i class="ti ti-circle-check"></i></div><p>Rien à planifier : aucune formation n'expire dans les 6 prochains mois sans session prévue.</p></div>`;
+  return `<div style="padding:10px 14px;font-size:12px;color:var(--gray-5)">Formations expirées ou qui expirent dans les 6 prochains mois, sans formation planifiée. Regroupez les personnes d'une même formation en une seule session.</div>`
+    + grp.map(x=>`<div class="frm-groupe" data-type="${escHtml(x.t.id)}" style="padding:10px 14px;border-top:1px solid var(--gray-2)">
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><strong>${escHtml(x.t.nom)}</strong><span style="font-size:12px;color:var(--gray-5)">${x.items.length} personne${x.items.length>1?'s':''}</span>
+        ${_frm.sessEtat==='ok' ? `<button class="btn btn-primary btn-sm frm-planifier-groupe" style="margin-left:auto" onclick="openSessionModal(null,{type_id:'${escHtml(x.t.id)}',emps:[${x.items.map(it=>`'${escHtml(it.l.employe_id)}'`).join(',')}]})"><i class="ti ti-calendar-plus"></i> Planifier une session pour ${x.items.length>1?'ces '+x.items.length+' personnes':'cette personne'}</button>` : ''}</div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">${x.items.map(it=>`<span class="badge frm-b-${it.st.code}" title="${escHtml(FRM_STATUTS[it.st.code])}">${escHtml(nomPers(it.e))} · ${it.st.code==='expiree'?'expirée le':'expire le'} ${frmFmt(it.st.exp)}</span>`).join('')}</div></div>`).join('')
+    + frmBandeauSessions();
+}
+
+// ── Fenêtre : planifier / modifier une formation ──
+function openSessionModal(id, preset){
+  if(_frm.sessEtat!=='ok'){ showToast(_frm.sessEtat==='absente' ? `Exécutez d'abord ${SQL_FO_SESSIONS} dans Supabase.` : 'Formations planifiées illisibles : '+_frm.sessMsg, 'error'); return; }
+  const se = id ? _frm.sessions.find(x=>String(x.id)===String(id)) : null;
+  if(id && !se){ showToast('Formation introuvable — rechargez la page','error'); return; }
+  const p = se || Object.assign({heure_debut:'08:00', heure_fin:'16:30', pause_min:30}, preset||{});
+  const choisis = new Set(se ? frmPartsDe(se.id).map(x=>String(x.employe_id)) : (preset && preset.emps || []).map(String));
+  const optT = frmTypesTries(_frm.types).filter(t=>t.actif!==false || String(t.id)===String(p.type_id)).map(t=>`<option value="${escHtml(t.id)}"${String(t.id)===String(p.type_id)?' selected':''}>${escHtml(t.nom)}</option>`).join('');
+  const emps = _frm.emps.filter(e=>e.actif!==false || choisis.has(String(e.id)));
+  const fige = se && se.statut!=='planifiee';
+  showModal(`<div class="modal-overlay"><div class="modal modal-lg">
+    <div class="modal-header"><h3>${se ? (fige ? 'Formation '+(se.statut==='terminee'?'terminée':'annulée') : 'Modifier la formation planifiée') : 'Planifier une formation'}</h3><button class="modal-close" onclick="closeModal()"><i class="ti ti-x"></i></button></div>
+    <div class="modal-body"><div class="form-grid">
+      <div class="form-group full"><label class="field-label" for="ses-type">Formation *</label><select id="ses-type" ${fige?'disabled':''}><option value="">— Sélectionner —</option>${optT}</select>
+        <span style="font-size:12px;color:var(--gray-5)">Formation absente de la liste ? Créez-la d'abord dans « Types de formation ».</span></div>
+      <div class="form-group"><label class="field-label" for="ses-ref">Référence / n° de session</label><input id="ses-ref" maxlength="200" value="${escHtml(p.reference||'')}" placeholder="ex. 2886 / AFC_002428" ${fige?'disabled':''}/></div>
+      <div class="form-group"><label class="field-label" for="ses-org">Organisme</label><input id="ses-org" maxlength="200" value="${escHtml(p.organisme||'')}" ${fige?'disabled':''}/></div>
+      <div class="form-group full"><label class="field-label" for="ses-lieu">Lieu</label><input id="ses-lieu" maxlength="300" value="${escHtml(p.lieu||'')}" ${fige?'disabled':''}/></div>
+      <div class="form-group"><label class="field-label" for="ses-debut">Du *</label><input type="date" id="ses-debut" value="${escHtml(frmISO(p.date_debut))}" ${fige?'disabled':''}/></div>
+      <div class="form-group"><label class="field-label" for="ses-fin">Au *</label><input type="date" id="ses-fin" value="${escHtml(frmISO(p.date_fin))}" ${fige?'disabled':''}/></div>
+      <div class="form-group"><label class="field-label" for="ses-hd">Horaire</label><div style="display:flex;gap:6px;align-items:center"><input type="time" id="ses-hd" value="${escHtml(String(p.heure_debut||'').slice(0,5))}" ${fige?'disabled':''}/> → <input type="time" id="ses-hf" value="${escHtml(String(p.heure_fin||'').slice(0,5))}" ${fige?'disabled':''}/></div></div>
+      <div class="form-group"><label class="field-label" for="ses-pause">Pause (min)</label><input type="number" id="ses-pause" min="0" max="240" step="5" value="${escHtml(p.pause_min!=null?p.pause_min:30)}" ${fige?'disabled':''}/></div>
+      <div class="form-group full"><label class="field-label">Participants *</label>
+        <div id="ses-emps" class="frm-ses-emps">${emps.map(e=>`<label><input type="checkbox" value="${escHtml(e.id)}" ${choisis.has(String(e.id))?'checked':''} ${fige?'disabled':''}/> ${escHtml(nomPers(e))}</label>`).join('')}</div></div>
+      <div class="form-group full"><label class="field-label" for="ses-obs">Observations</label><textarea id="ses-obs" rows="2" maxlength="2000" ${fige?'disabled':''}>${escHtml(p.observations||'')}</textarea></div>
+      ${fige ? '' : `<div class="form-group full"><label style="display:flex;gap:8px;align-items:center;font-weight:400;text-transform:none;letter-spacing:0;cursor:pointer"><input type="checkbox" id="ses-planning" style="width:auto;margin:0" checked/> Inscrire dans le Planning (centre FORMATION, jours ouvrés, pour chaque participant)</label></div>`}
+    </div>
+    <div class="form-actions">
+      <button class="btn btn-secondary" onclick="closeModal()">${fige?'Fermer':'Annuler'}</button>
+      ${se && !fige ? `<button class="btn btn-danger" id="btn-ses-annuler" onclick="frmAnnulerSession('${escHtml(se.id)}')"><i class="ti ti-calendar-off"></i> Annuler la formation</button>` : ''}
+      ${se && se.statut==='planifiee' ? `<button class="btn btn-secondary" onclick="closeModal();openSessionTermineeModal('${escHtml(se.id)}')"><i class="ti ti-certificate"></i> Terminée…</button>` : ''}
+      ${fige ? '' : `<button class="btn btn-primary" id="btn-ses-save" onclick="frmEnregistrerSession(${se?`'${escHtml(se.id)}'`:'null'})"><i class="ti ti-check"></i> Enregistrer</button>`}
+    </div></div></div></div>`);
+}
+async function frmEnregistrerSession(id){
+  const v = i => ((el(i)||{}).value||'').trim();
+  const type = v('ses-type'), d1 = v('ses-debut'), d2 = v('ses-fin'), hd = v('ses-hd'), hf = v('ses-hf'), pause = Math.round(Number(v('ses-pause'))||0);
+  const emps = [...document.querySelectorAll('#ses-emps input:checked')].map(c=>c.value);
+  if(!type){ showToast('Choisissez la formation','error'); return; }
+  if(!d1 || !d2){ showToast('Indiquez les dates','error'); return; }
+  if(d2<d1){ showToast('La date de fin précède la date de début','error'); return; }
+  if(frmJours(d1,d2)>60){ showToast('Une session dure au maximum 60 jours','error'); return; }
+  if((hd && !hf) || (!hd && hf)){ showToast("Indiquez l'heure de début et l'heure de fin (ou aucune)",'error'); return; }
+  if(hd && hf && hf<=hd){ showToast("L'heure de fin doit suivre l'heure de début",'error'); return; }
+  if(pause<0 || pause>240){ showToast('Pause entre 0 et 240 minutes','error'); return; }
+  if(!emps.length){ showToast('Cochez au moins un participant','error'); return; }
+  const data = {type_id:type, reference:v('ses-ref')||null, organisme:v('ses-org')||null, lieu:v('ses-lieu')||null, date_debut:d1, date_fin:d2,
+    heure_debut:hd||null, heure_fin:hf||null, pause_min:pause, observations:v('ses-obs')||null};
+  const bt = el('btn-ses-save'); if(bt) bt.disabled = true;
+  const res = id ? await sb.from('formations_sessions').update(data).eq('id',id).select('*') : await sb.from('formations_sessions').insert({...data, statut:'planifiee'}).select('*');
+  if(res.error || !res.data || !res.data.length){ if(bt) bt.disabled = false; showToast('Formation non enregistrée : '+(res.error ? res.error.message : 'droits insuffisants'),'error'); return; }
+  const se = res.data[0];
+  // participants : on ajoute les nouveaux, on retire les décochés (les présences déjà notées restent)
+  const avant = new Set(frmPartsDe(se.id).map(p=>String(p.employe_id))), apres = new Set(emps.map(String));
+  const ajout = [...apres].filter(x=>!avant.has(x)), retrait = [...avant].filter(x=>!apres.has(x));
+  let errP = '';
+  if(ajout.length){ const r = await sb.from('formations_sessions_participants').insert(ajout.map(e=>({session_id:se.id, employe_id:e}))); if(r.error) errP = r.error.message; }
+  if(retrait.length){ const r = await sb.from('formations_sessions_participants').delete().eq('session_id', se.id).in('employe_id', retrait); if(r.error) errP = r.error.message; }
+  let msgPl = '';
+  if(el('ses-planning') && el('ses-planning').checked) msgPl = await frmSyncPlanning(se, emps);
+  closeModal();
+  showToast((id?'Formation planifiée mise à jour':'Formation planifiée')+(errP?' — participants non enregistrés : '+errP:'')+(msgPl?' · '+msgPl:''), errP || /non|impossible|refus/i.test(msgPl) ? 'error' : 'success', 9000);
+  _frm.vue = 'sessions'; await renderFormations();
+}
+// Planning : on remplace les blocs de la session (un par participant et par jour ouvré, hors fériés)
+async function frmSyncPlanning(se, emps){
+  const t = _frm.types.find(x=>String(x.id)===String(se.type_id));
+  let centre = null;
+  try{
+    const r = await sb.from('chantiers_lyneo').select('*');
+    if(r.error) return 'planning non mis à jour : centres illisibles';
+    const cle = x => String(x||'').toUpperCase().replace(/[\s_-]+/g,'');
+    centre = (r.data||[]).find(c=>cle(c.numero)==='FORMATION' || String(c.code_pointages||'').split(',').some(x=>cle(x)==='FORMATION'));
+  }catch(e){ return 'planning non mis à jour : '+e.message; }
+  if(!centre) return 'planning non mis à jour : centre « FORMATION » introuvable (Chantiers → Synchroniser les pointages)';
+  const del = await sb.from('planning_blocs').delete().eq('session_id', se.id);
+  if(del.error) return /planning_blocs|session_id/.test(del.error.message) && /exist|schema cache|column|find/i.test(del.error.message) ? 'planning non mis à jour : exécutez migration-planning-1.sql puis '+SQL_FO_SESSIONS : 'planning non mis à jour : '+del.error.message;
+  const hd = String(se.heure_debut||'08:00').slice(0,5), hf = String(se.heure_fin||'16:30').slice(0,5);
+  const feries = cgFeriesPlage(+frmISO(se.date_debut).slice(0,4), +frmISO(se.date_fin).slice(0,4));
+  const lignes = [];
+  for(let j = frmISO(se.date_debut); j && j <= frmISO(se.date_fin); j = frmAjouterJour(j)){
+    const wd = new Date(j+'T12:00:00').getDay(); if(wd===0 || wd===6 || feries[j]) continue;
+    const a = new Date(j+'T'+hd+':00'), b = new Date(j+'T'+hf+':00'); if(!(b>a)) continue;
+    emps.forEach(e=>lignes.push({employe_id:e, chantier_id:centre.id, session_id:se.id, debut:a.toISOString(), fin:b.toISOString(), pause_min:se.pause_min||0,
+      libelle:String(t?t.nom:'Formation').slice(0,200), note:[se.reference, se.organisme, se.lieu].filter(Boolean).join(' · ').slice(0,1000)||null}));
+  }
+  if(!lignes.length) return 'aucun jour ouvré : rien dans le planning';
+  // ce qui est déjà planifié pour ces personnes sur la période : on ne l'écrase jamais (la base le refuserait aussi)
+  let deja = [];
+  try{ const r = await sb.from('planning_blocs').select('employe_id,debut,fin').in('employe_id', emps).lt('debut', lignes[lignes.length-1].fin).gt('fin', lignes[0].debut); if(!r.error) deja = r.data||[]; }catch(e){}
+  let ok = 0; const refus = [];
+  const nomE = id => { const e = _frm.emps.find(x=>String(x.id)===String(id)); return e ? nomPers(e) : '?'; };
+  for(const l of lignes){
+    if(deja.some(d=>String(d.employe_id)===String(l.employe_id) && new Date(d.debut) < new Date(l.fin) && new Date(d.fin) > new Date(l.debut))){ refus.push(nomE(l.employe_id)+' le '+frmFmt(l.debut.slice(0,10))+' (déjà planifié ailleurs)'); continue; }
+    const r = await sb.from('planning_blocs').insert(l).select('id');
+    if(r.error){ const e = _frm.emps.find(x=>String(x.id)===String(l.employe_id));
+      refus.push((e?nomPers(e):'?')+' le '+frmFmt(l.debut.slice(0,10))+(/23P01|exclusion|chevauch/i.test(r.error.message+(r.error.code||'')) ? ' (déjà planifié ailleurs)' : /42501|security|permission/i.test(r.error.message+(r.error.code||'')) ? ' (pas le droit de modifier le planning)' : '')); }
+    else if(r.data && r.data.length) ok++;
+  }
+  return refus.length ? `${ok} bloc(s) dans le planning, non inscrits : ${refus.slice(0,4).join(', ')}${refus.length>4?'…':''}` : `${ok} bloc(s) dans le planning`;
+}
+const frmAjouterJour = iso => { const d = new Date(iso+'T12:00:00'); d.setDate(d.getDate()+1); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
+async function frmAnnulerSession(id){
+  const se = _frm.sessions.find(x=>String(x.id)===String(id)); if(!se) return;
+  if(!confirm('Annuler cette formation ?\n\nElle reste dans la liste (« Annulée ») et ses blocs sont retirés du Planning.')) return;
+  const r = await sb.from('formations_sessions').update({statut:'annulee'}).eq('id',id).select('id');
+  if(r.error || !r.data || !r.data.length){ showToast('Annulation impossible : '+(r.error?r.error.message:'droits insuffisants'),'error'); return; }
+  const d = await sb.from('planning_blocs').delete().eq('session_id', id);
+  closeModal(); showToast('Formation annulée'+(d.error && !/exist|schema cache|column/i.test(d.error.message) ? ' — mais les blocs du planning n\'ont pas pu être retirés : '+d.error.message : ''), d.error && !/exist|schema cache|column/i.test(d.error.message) ? 'error' : 'success');
+  await renderFormations();
+}
+// ── Fenêtre : formation terminée → une attestation par présent ──
+function openSessionTermineeModal(id){
+  const se = _frm.sessions.find(x=>String(x.id)===String(id));
+  if(!se){ showToast('Formation introuvable — rechargez la page','error'); return; }
+  const t = _frm.types.find(x=>String(x.id)===String(se.type_id)), ps = frmPartsDe(se.id);
+  const jours = []; for(let j = frmISO(se.date_debut); j && j<=frmISO(se.date_fin); j = frmAjouterJour(j)){ const wd = new Date(j+'T12:00:00').getDay(); if(wd!==0 && wd!==6) jours.push(j); }
+  const hParJour = se.heure_debut && se.heure_fin ? Math.max(0, (Date.parse('2000-01-01T'+String(se.heure_fin).slice(0,5))-Date.parse('2000-01-01T'+String(se.heure_debut).slice(0,5)))/3600000 - (se.pause_min||0)/60) : null;
+  const duree = hParJour!=null ? Math.round(hParJour*jours.length*2)/2 : '';
+  const expCalc = t && Number(t.validite_mois)>0 ? frmAjouterMois(se.date_fin, t.validite_mois) : '';
+  showModal(`<div class="modal-overlay"><div class="modal modal-lg">
+    <div class="modal-header"><h3>Formation terminée — ${escHtml(t?t.nom:'')}</h3><button class="modal-close" onclick="closeModal()"><i class="ti ti-x"></i></button></div>
+    <div class="modal-body">
+      <p style="font-size:13px;color:var(--gray-6);margin-top:0">${frmPeriode(se)}${se.organisme?' · '+escHtml(se.organisme):''}. Une attestation est créée pour chaque personne <strong>présente</strong>.</p>
+      <div class="form-grid">
+        <div class="form-group"><label class="field-label" for="sest-date">Date de l'attestation *</label><input type="date" id="sest-date" value="${escHtml(frmISO(se.date_fin))}"/></div>
+        <div class="form-group"><label class="field-label" for="sest-exp">Valide jusqu'au (si indiqué)</label><input type="date" id="sest-exp"/><span style="font-size:12px;color:var(--gray-5)">${expCalc ? 'Sinon : '+frmFmt(expCalc)+' (validité du type)' : "Sinon : n'expire pas (pas de validité sur ce type)"}</span></div>
+        <div class="form-group"><label class="field-label" for="sest-duree">Durée par personne (heures)</label><input type="number" id="sest-duree" min="0" step="0.5" value="${escHtml(duree)}"/></div>
+      </div>
+      <div class="table-wrap" style="overflow-x:auto"><table id="sest-table"><thead><tr><th>Présent</th><th>Employé</th><th>N° d'attestation</th><th>Attestation (PDF)</th></tr></thead><tbody>
+        ${ps.map(p=>{ const e = _frm.emps.find(x=>String(x.id)===String(p.employe_id)); return `<tr data-emp="${escHtml(p.employe_id)}">
+          <td style="text-align:center"><input type="checkbox" class="sest-present" style="width:auto" ${p.present===false?'':'checked'}/></td><td><strong>${escHtml(e?nomPers(e):'?')}</strong></td>
+          <td><input class="sest-num" maxlength="100"/></td><td><input type="file" class="sest-file" accept=".pdf,.jpg,.jpeg,.png"/></td></tr>`; }).join('')}
+      </tbody></table></div>
+      <div class="form-actions"><button class="btn btn-secondary" onclick="closeModal()">Annuler</button><button class="btn btn-primary" id="btn-sest-save" onclick="frmEnregistrerTerminee('${escHtml(se.id)}')"><i class="ti ti-certificate"></i> Créer les attestations</button></div>
+    </div></div></div>`);
+}
+async function frmEnregistrerTerminee(id){
+  const se = _frm.sessions.find(x=>String(x.id)===String(id)); if(!se) return;
+  const date = (el('sest-date').value||''), exp = (el('sest-exp').value||'');
+  if(!date){ showToast("Indiquez la date de l'attestation",'error'); return; }
+  if(exp && exp<date){ showToast('La date de validité ne peut pas précéder la date de la formation','error'); return; }
+  const duree = frmNombreOuNul(el('sest-duree').value);
+  if(Number.isNaN(duree) || (duree!==null && duree<0)){ showToast('La durée doit être un nombre positif','error'); return; }
+  const rows = [...document.querySelectorAll('#sest-table tbody tr')].map(tr=>({emp:tr.dataset.emp, present:tr.querySelector('.sest-present').checked,
+    num:tr.querySelector('.sest-num').value.trim(), file:tr.querySelector('.sest-file').files[0]||null}));
+  if(!rows.some(r=>r.present) && !confirm("Personne n'était présent ? La formation sera marquée « Terminée » sans attestation.")) return;
+  const bt = el('btn-sest-save'); if(bt) bt.disabled = true;
+  let crees = 0, deja = 0; const erreurs = [];
+  for(const r of rows){
+    let feId = null;
+    if(r.present){
+      const data = {employe_id:r.emp, type_id:se.type_id, date_formation:date, date_expiration:exp||null, organisme:se.organisme||null, numero_attestation:r.num||null,
+        duree_heures:duree, observations:['Formation planifiée', se.reference, se.lieu].filter(Boolean).join(' · ')};
+      const ins = await sb.from('formations_employes').insert(data).select('id').single();
+      if(ins.error){
+        if(/duplicate|unique/i.test(ins.error.message)){ const x = _frm.lignes.find(l=>String(l.employe_id)===String(r.emp) && String(l.type_id)===String(se.type_id) && frmISO(l.date_formation)===date); feId = x ? x.id : null; deja++; }
+        else { const e = _frm.emps.find(x=>String(x.id)===String(r.emp)); erreurs.push((e?nomPers(e):'?')+' : '+ins.error.message); continue; }
+      } else { feId = ins.data.id; crees++; }
+      if(r.file && feId){ const j = await frmJoindreAttestation(feId, r.emp, r.file); if(!j.ok){ const e = _frm.emps.find(x=>String(x.id)===String(r.emp)); erreurs.push((e?nomPers(e):'?')+' : fichier non joint ('+j.msg+')'); } }
+    }
+    await sb.from('formations_sessions_participants').update({present:r.present, formation_employe_id:feId}).eq('session_id', se.id).eq('employe_id', r.emp);
+  }
+  const fin = await sb.from('formations_sessions').update({statut:'terminee'}).eq('id', se.id).select('id');
+  closeModal();
+  const msg = `${crees} attestation${crees>1?'s':''} créée${crees>1?'s':''}`+(deja?` · ${deja} déjà enregistrée${deja>1?'s':''}`:'')+(erreurs.length?` · erreurs : ${erreurs.slice(0,3).join(' ; ')}`:'')+(fin.error?' · état de la formation non mis à jour : '+fin.error.message:'');
+  showToast(msg, erreurs.length || fin.error ? 'error' : 'success', 9000);
+  _frm.vue = 'suivi'; await renderFormations();
+}
+// ── Fiche de l'employé : ses formations et celles qui viennent ──
+async function frmChargerPourFiche(empId){
+  try{
+    const [t, l] = await Promise.all([sb.from('formations_types').select('*'), sb.from('formations_employes').select('*').eq('employe_id', empId)]);
+    if(t.error || l.error) return {etat:'indisponible'};
+    let ses = [];
+    const p = await sb.from('formations_sessions_participants').select('session_id').eq('employe_id', empId);
+    if(!p.error && p.data && p.data.length){ const s2 = await sb.from('formations_sessions').select('*').in('id', p.data.map(x=>x.session_id)); if(!s2.error) ses = s2.data||[]; }
+    return {etat:'ok', types:t.data||[], lignes:l.data||[], sessions:ses};
+  }catch(e){ return {etat:'indisponible'}; }
+}
+function frmHtmlFicheEmploye(d){
+  if(!d || d.etat!=='ok') return '';
+  const T = {}; d.types.forEach(t=>{ T[String(t.id)] = t; });
+  const der = frmDernieres(d.lignes, T), auj = today();
+  const items = [...der.values()].map(l=>({l, t:T[String(l.type_id)], st:frmStatut(l, T[String(l.type_id)], auj)})).filter(x=>x.t)
+    .sort((a,b)=>(FRM_ORDRE[a.st.code]-FRM_ORDRE[b.st.code]) || (frmTypesTries([a.t,b.t])[0]===a.t ? -1 : 1));
+  const futures = d.sessions.filter(s=>s.statut==='planifiee' && frmISO(s.date_fin)>=auj).sort((a,b)=>frmISO(a.date_debut)<frmISO(b.date_debut)?-1:1);
+  if(!items.length && !futures.length) return `<div id="emp-formations" style="margin-bottom:20px"><strong style="font-size:13px">Formations</strong><p style="font-size:13px;color:var(--gray-4);margin:6px 0 0">Aucune formation enregistrée.</p></div>`;
+  return `<div id="emp-formations" style="margin-bottom:20px"><strong style="font-size:13px">Formations</strong>
+    ${futures.length ? `<div style="margin:8px 0;display:flex;flex-direction:column;gap:4px">${futures.map(s=>`<div class="frm-fiche-planif"><i class="ti ti-calendar-event"></i> <strong>${escHtml((T[String(s.type_id)]||{}).nom||'Formation')}</strong> — ${frmPeriode(s)}${s.lieu?' · '+escHtml(s.lieu):''}</div>`).join('')}</div>` : ''}
+    ${items.length ? `<table style="width:100%;border-collapse:collapse;margin-top:6px"><tbody>${items.map(x=>`<tr><td style="padding:5px 8px;border-bottom:1px solid var(--gray-2)">${escHtml(x.t.nom)}</td><td style="padding:5px 8px;border-bottom:1px solid var(--gray-2);white-space:nowrap">${frmFmt(x.l.date_formation)}</td><td style="padding:5px 8px;border-bottom:1px solid var(--gray-2);white-space:nowrap">${x.st.exp?'jusqu\'au '+frmFmt(x.st.exp):'—'}</td><td style="padding:5px 8px;border-bottom:1px solid var(--gray-2)">${frmBadge(x.st.code)}</td></tr>`).join('')}</tbody></table>` : ''}
+    <a href="#" onclick="closeModal();navigate('formations');return false" style="font-size:12px">Ouvrir le suivi des formations →</a></div>`;
 }
 function frmOuvrirCellule(empId, typeId){
   const C = frmCalcul();
@@ -25069,6 +25460,7 @@ async function openEmployeDetail(employeId){
 
   // Semaines d'astreinte cochées dans les pointages (lecture seule ; ne bloque jamais la fiche)
   const astrEmp = emp.pointage_employe_id ? await astrLireEmploye(emp.pointage_employe_id) : {etat:'ok', msg:'', lignes:[]};
+  const foEmp = await frmChargerPourFiche(employeId);           // formations (lecture RH) : rien n'est affiché si illisible
 
   const initiales = ((emp.prenom||'')[0]||'')+((emp.nom||'')[0]||'');
   // `cat` : type de document relié à cette ligne → petite flèche ↗ vers le(s) fichier(s) chargé(s)
@@ -25180,7 +25572,7 @@ async function openEmployeDetail(employeId){
           </details>`}
       </div>
 
-      ${astrHtmlFiche(emp, astrEmp)}<strong style="font-size:13px">Documents (contrat, permis, certificats...)</strong>
+      ${frmHtmlFicheEmploye(foEmp)}${astrHtmlFiche(emp, astrEmp)}<strong style="font-size:13px">Documents (contrat, permis, certificats...)</strong>
       <p style="font-size:12px;color:var(--gray-5);margin-top:4px">Choisissez le type avant de charger : le document sera relié à la ligne correspondante de la fiche (flèche <i class="ti ti-arrow-up-right"></i>).</p>
       <div style="display:flex;gap:10px;align-items:center;margin-top:8px;flex-wrap:wrap">
         <label class="field-label" style="margin:0">Type du document</label>
